@@ -286,7 +286,7 @@ impl GameWorld {
                 let d = &mut self.dropped_items[i];
                 d.reserved_by = None;
                 d.haul_retry_at = 0.0;
-                (self.drop_owner(&self.dropped_items[i]), self.dropped_items[i].kind)
+                (self.drop_owner(&self.dropped_items[i]).unwrap(), self.dropped_items[i].kind)
             }
             ItemSource::Container(box_id, ..) => {
                 let Some(f) = self.furniture.iter_mut().find(|f| f.id == box_id) else { return; };

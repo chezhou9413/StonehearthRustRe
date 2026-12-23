@@ -57,8 +57,7 @@ pub struct Site {
     pub radius: u32,
     pub groups: Vec<Group>,
     pub fire: Option<Piece>,
-    pub supplies: Vec<([i32; 2], crate::defs::ResourceId)>,
-    pub stock: Option<CampStockpile>,
+    pub stores: Vec<CampStockpile>,
     pub raids: Option<Sorties>,
     pub alert: Option<String>,
 }
@@ -118,16 +117,14 @@ impl Scenes<'_> {
     }
 }
 
-//火塘使用实际碰撞范围，周围原木以可搬运的物品落地。
+//火塘使用实际碰撞范围，周围原木与堆场物资同属营地。
 fn camp_parts(reader: &TableReader<'_>, layout: &Value, site: &mut Site) -> Result<()> {
     let path = layout["info"].as_str().ok_or_else(|| invalid(lang::tr("assets.vanilla.camp_fire")))?;
     let piece = reader.registry.load_merged_json(reader.vfs, path)?;
     let entities = &piece["entities"];
     let fire = Piece::read(reader, layout, &entities["campfire"])?;
     for v in entities.as_object().ok_or_else(|| invalid(path))?.values().filter(|v| v["lootable"] == true) {
-        let offset = super::parties::position(&v["location"], path)?;
-        let item = v["uri"].as_str().and_then(|key| reader.resources.find(key)).ok_or_else(|| invalid(path))?;
-        site.supplies.push(([fire.offset[0] + offset[0], fire.offset[1] + offset[1]], item));
+        site.stores.push(CampStockpile::loose(reader, layout, v)?);
     }
     site.fire = Some(fire);
     Ok(())
@@ -186,7 +183,7 @@ impl Rules {
                     excluded_kingdom,
                     delay, at_clock, distance: range(&info["spawn_range"], key)?,
                     radius: info.get("radius").map(number).transpose()?.unwrap_or(0),
-                    fire: None, stock: None, supplies: Vec::new(), groups: Vec::new(), raids: None,
+                    fire: None, stores: Vec::new(), groups: Vec::new(), raids: None,
                     alert: data["combat_bulletin"]["title"].as_str().map(str::to_owned),
                 };
                 if kind != Kind::Crypt {
@@ -202,7 +199,7 @@ impl Rules {
                     Kind::Scouts => camp_parts(reader, &pieces["kobold_camp_structures"], &mut site)?,
                     Kind::Thieves | Kind::Raiders => {
                         camp_parts(reader, &pieces["campfire"], &mut site)?;
-                        site.stock = Some(CampStockpile::read(reader, pieces, "stockpile")?);
+                        site.stores.push(CampStockpile::read(reader, pieces, "stockpile")?);
                         site.raids = Some(scenes.sorties(if kind == Kind::Thieves { "spawn_thieves" } else { "spawn_raiders" })?);
                     }
                     _ => {}

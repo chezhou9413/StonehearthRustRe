@@ -151,9 +151,6 @@ impl Outpost {
         let reach = |v: &Value| v["range"].as_i64().and_then(|n| i32::try_from(n).ok())
             .filter(|n| *n > 0).ok_or_else(|| invalid("from_population.range"));
         let fire = Piece::read(reader, &pieces["campfire"], &fire_doc["entities"]["campfire"])?;
-        let wood = &fire_doc["entities"]["wood"];
-        let [dx, dz] = point(&wood["location"], "z")?;
-        let log = wood["uri"].as_str().and_then(|s| reader.resources.find(s)).ok_or_else(|| invalid("campfire.wood"))?;
         let root = "stonehearth/data/rigs/entities/critters/wolf";
         let effect = reader.registry.load_merged_json(reader.vfs, &format!("{root}/effects/sleep.json"))?;
         let file = effect["tracks"]["animation"]["animation"].as_str().ok_or_else(|| invalid("wolf.sleep"))?;
@@ -173,7 +170,7 @@ impl Outpost {
             wolves: counts, wolf_range: reach(wolves)?, wolf_offset: [wx, wy, wz],
             cage: Piece::read(reader, &pieces["wolf_cage"], &cage_doc["entities"]["wolf_cage"])?,
             tent: Piece::read(reader, &pieces["goblin_tent_1"], tent)?,
-            firewood: CampStockpile { offset: [fire.offset[0] + dx, fire.offset[1] + dz], size: [1, 1], filled: [1, 1], initial: Some(log) },
+            firewood: CampStockpile::loose(reader, &pieces["campfire"], &fire_doc["entities"]["wood"])?,
             fire, store: CampStockpile::read(reader, pieces, "stockpile")?,
             tent_loot: reader.read("goblin_tent_1", &tent["loot_drops"])?,
             raid: Mission::read(mission)?, sleep,

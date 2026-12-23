@@ -4,6 +4,7 @@
   "scouts": "army_forward_scouts",
   "invasion": "ogos_army",
   "expedition": {
+    "camp": "stonehearth/data/gm/campaigns/goblin_war/arcs/climax/ogo_invasion/encounters/create_ogo_camp.json",
     "chime": "stonehearth:mountains_windchime",
     "mountain": "stonehearth:monsters:ogres:ogre",
     "retry_hours": 3

@@ -93,7 +93,6 @@ impl GameWorld {
         camp.props = spec.props.iter().map(prop).collect();
         camp.peaceful_truce = spec.neutral;
         let boss = self.place_khan_units(owner, tier, self.wave_counter, members, rules);
-        self.install_raid_stores(id, &spec.stores);
         self.scout_camp(id);
         let state = &mut self.towns[owner as usize].story.khan;
         state.boss = Some(boss);

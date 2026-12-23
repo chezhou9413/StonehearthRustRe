@@ -610,4 +610,6 @@ pub enum PlayerCommand {
     ForageRect { a: [i32; 2], b: [i32; 2], floor_y: i32 },
     //提交包含当前箱的完整名单，空名单只让当前箱退出。
     LinkStorage { anchor: u32, members: Vec<u32> },
+    //单独拾取只作用于点选的实物。
+    LootItem { id: u32 },
 }

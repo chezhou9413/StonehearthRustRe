@@ -294,7 +294,8 @@ impl Rules {
         }
         let raid_delay = super::raids::duration(&generator["delay"], 1.0)?;
         let cleanup_hours = super::raids::duration(&scene("wait_to_destroy_city_raid")?["wait_info"]["duration"], 1.0)?;
-        let stockpiles = d.orders.stores(reader, &camp["pieces"])?;
+        let mut stockpiles = d.orders.stores(reader, &camp["pieces"])?;
+        stockpiles.push(CampStockpile::firewood(reader, &camp["pieces"])?);
         let aftermath = Aftermath::load(reader, gm, campaign, &d, scene("boss_death_dialog")?)?;
         Ok(Self {
             orders: d.orders, stockpiles, cleanup_hours, aftermath, motions: Motions::load(reader)?,

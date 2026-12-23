@@ -272,7 +272,6 @@ impl GameWorld {
                 self.towns[owner as usize].story.tribute.camp = Some(id);
                 self.towns[owner as usize].story.tribute.paid = 0;
                 self.towns[owner as usize].story.tribute.raid_runs = vec![0; rules.raids.len()];
-                self.install_raid_stores(id, &rules.stockpiles);
                 self.remember_chief(owner, id);
                 self.ask_tribute(owner, rules);
             }

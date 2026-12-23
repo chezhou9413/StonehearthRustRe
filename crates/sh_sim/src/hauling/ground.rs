@@ -85,7 +85,11 @@ impl GameWorld {
         }
         if let Some(s) = item.stored_slot {
             self.stockpile_slots[s].occupied_by = None;
-            self.request_hauling(self.drop_owner(&item));
+            self.request_hauling(self.drop_owner(&item).unwrap());
+        } else if let Some(loot) = item.camp_loot
+            && let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == loot.camp)
+            && let Some(slot) = camp.store_slots.iter_mut().find(|s| s.item == Some(item.id)) {
+            slot.item = None;
         }
         self.spatial.layout.items += 1;
         item

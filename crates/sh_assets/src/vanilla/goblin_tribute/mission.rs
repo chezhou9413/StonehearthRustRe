@@ -87,9 +87,11 @@ pub struct Orders {
     pub depart_range: [u8; 2],
 }
 
-//位置相对营地中心，预置物资占用与赃物相同的格子。
-#[derive(Clone, Debug, Serialize)]
+//物资位置相对营地中心，堆场空位可用于接收赃物。
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct CampStockpile {
+    pub is_stockpile: bool,
+    pub lootable: bool,
     pub offset: [i32; 2],
     pub size: [u8; 2],
     pub initial: Option<ResourceId>,
@@ -110,6 +112,28 @@ impl Orders {
 }
 
 impl CampStockpile {
+    //部件在平面上使用 x、y，实物相对部件的位置使用 x、z。
+    pub(in crate::vanilla) fn loose(reader: &TableReader<'_>, part: &Value, entity: &Value) -> Result<Self> {
+        let uri = entity["uri"].as_str().ok_or_else(|| invalid("camp_piece.uri"))?;
+        let item = reader.resources.find(uri).ok_or_else(|| invalid(uri))?;
+        let axis = |v: &Value| v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| invalid(uri));
+        let p = &part["position"];
+        let q = &entity["location"];
+        Ok(Self {
+            is_stockpile: false, lootable: entity["lootable"] == true,
+            offset: [axis(&p["x"])? + axis(&q["x"])?, axis(&p["y"])? + axis(&q["z"])?],
+            size: [1, 1], initial: Some(item), filled: [1, 1],
+        })
+    }
+
+    //哥布林主营和入侵营地的火塘木料独立于堆场。
+    pub(super) fn firewood(reader: &TableReader<'_>, pieces: &Value) -> Result<Self> {
+        let fire = &pieces["campfire"];
+        let path = fire["info"].as_str().ok_or_else(|| invalid("campfire.info"))?;
+        let doc = reader.registry.load_merged_json(reader.vfs, path)?;
+        Self::loose(reader, fire, &doc["entities"]["wood"])
+    }
+
     //掠夺营地和前锋营地共用同一套部件坐标和预置物资定义。
     pub(in crate::vanilla) fn read(reader: &TableReader<'_>, pieces: &Value, name: &str) -> Result<Self> {
         let piece = &pieces[name];
@@ -133,6 +157,7 @@ impl CampStockpile {
             uri.as_str().and_then(|u| reader.resources.find(u)).ok_or_else(|| invalid("stockpile_contents"))
         }).transpose()?;
         Ok(Self {
+            is_stockpile: true, lootable: spec["lootable"] == true,
             offset: [axis("x")?, axis("y")?], size, initial, filled,
         })
     }

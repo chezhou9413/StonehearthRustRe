@@ -126,7 +126,7 @@ impl GameWorld {
         };
         for d in &self.dropped_items {
             if d.food.portions > 0 && d.build_voxels == 0 && d.reserved_by.is_none()
-                && !d.food.expired(self.tick_count) && self.drop_owner(d) == owner {
+                && !d.food.expired(self.tick_count) && self.drop_owner(d) == Some(owner) {
                 visit(d.kind, u32::from(d.food.portions), d.food, &regions.ground(self, d.cell));
             }
         }

@@ -112,8 +112,8 @@ pub(super) fn steal(world: &mut GameWorld, thieves: Vec<(usize, [f32; 3])>, near
         world.spatial.loose_items.query_radius(pos, 2.6, nearby);
         let found = nearby.iter().copied().filter(|&i| {
             let it = &world.dropped_items[i];
-            it.reserved_by.is_none() && it.pos.distance_squared(pos) <= 2.6 * 2.6
-                && thief.target_town.is_none_or(|owner| world.drop_owner(it) == owner)
+            it.camp_loot.is_none() && it.reserved_by.is_none() && it.pos.distance_squared(pos) <= 2.6 * 2.6
+                && thief.target_town.is_none_or(|owner| world.drop_owner(it) == Some(owner))
         }).min();
         if let Some(i) = found {
             world.dropped_items[i].reserved_by = Some(thief.id);

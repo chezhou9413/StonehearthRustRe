@@ -42,6 +42,6 @@ Hover over the bar above the speed controls to see timings for each stage. Press
 
 ## Multiplayer
 
-Use the same 0.1.18 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 37 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.18 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 38 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

@@ -86,7 +86,7 @@ impl GameWorld {
             raid_interval: if kind == CampKind::TitanRift { crate::calendar::SIM_SECONDS_PER_HOUR / 360.0 } else { 75.0 },
             peaceful_truce: false,
             reward_gold,
-            stores: Vec::new(),
+            store_slots: Vec::new(),
             stolen_loot: Vec::new(),
         });
 
@@ -138,6 +138,7 @@ impl GameWorld {
                 path: VecDeque::new(),
             });
         }
+        self.install_raid_stores(camp_id, kind);
         camp_id
     }
 

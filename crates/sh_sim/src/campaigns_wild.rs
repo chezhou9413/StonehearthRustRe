@@ -8,7 +8,6 @@ use crate::{BulletinKind, CampKind, GameWorld};
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::campaigns_step::CampRaider;
 use crate::campaigns_tribute::scouts::{footprint, prop};
-use crate::storage::{CarriedItem, ItemQuality};
 
 mod golem;
 
@@ -100,8 +99,7 @@ impl GameWorld {
 
     //有火塘的营地预留整块占地。宝箱在选址时先检查所属王国和实际可放置的地面。
     fn wild_site(&mut self, owner: u8, kind: Kind, site: &Site, data: &VanillaData) -> Option<([f32; 3], Vec<[i32; 2]>)> {
-        let mut blocked: Vec<_> = site.supplies.iter().map(|&(offset, _)| offset).collect();
-        if let Some(stock) = &site.stock { blocked.push(stock.offset); }
+        let mut blocked: Vec<_> = site.stores.iter().map(|s| s.offset).collect();
         let center = if let Some(fire) = &site.fire {
             let (lo, hi) = footprint(fire);
             for x in lo.x..hi.x {
@@ -148,14 +146,7 @@ impl GameWorld {
                 camp.props.push(prop(fire));
                 camp.install_layout(&mut self.terrain, data);
             }
-            if let Some(stock) = &site.stock { self.install_raid_stores(id, std::slice::from_ref(stock)); }
             self.scout_camp(id);
-            for &([dx, dz], rid) in &site.supplies {
-                let (x, z) = (origin.x + dx, origin.z + dz);
-                let y = self.terrain.surface_y(x, z).expect_text("sim.campaigns_wild.camp_materials_verified_ground");
-                let item = CarriedItem::new(rid, ItemQuality::Normal, 1);
-                crate::scheduler::drop_carried_for(self, IVec3::new(x, y + 1, z), item, Some(owner));
-            }
             Some(id)
         } else { None };
         let walk = (kind == Kind::Golem).then(|| golem::Walk::new(self, origin, &rules.golem));

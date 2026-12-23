@@ -12,7 +12,7 @@ impl GameWorld {
         let c = &self.citizens[i];
         match source {
             Source::Ground(id) => self.dropped_items.iter().any(|d| d.id == id && d.kind == feed
-                && d.reserved_by == Some(c.id) && self.drop_owner(d) == c.owner && self.intact_unit(d)),
+                && d.reserved_by == Some(c.id) && self.drop_owner(d) == Some(c.owner) && self.intact_unit(d)),
             Source::Container(id, grade) => self.reserved_unit_in_box(c, id, feed, grade),
         }
     }

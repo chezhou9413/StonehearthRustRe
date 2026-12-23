@@ -23,7 +23,7 @@ impl GameWorld {
             return;
         };
         let (id, center) = (camp.id, camp.center);
-        let has_space = camp.stolen_loot.len() < camp.stores.len();
+        let has_space = camp.free_stores().next().is_some();
         let available: Vec<_> = rules.raids.iter().enumerate().filter(|(_, r)| {
             (has_space || !r.mission.require_free_stockpile_space)
                 && !r.denied_hours.is_some_and(|hours| self.calendar.in_encounter_hours(hours))
@@ -54,7 +54,7 @@ impl GameWorld {
         let Some(camp) = self.enemy_camps.iter().find(|c| c.id == id) else { return };
         let raid = &rules.missions[index].1;
         if self.towns[owner as usize].story.tribute.invasion.parley || camp.peaceful_truce || camp.alive_props() == 0
-            || raid.mission.require_free_stockpile_space && camp.stolen_loot.len() >= camp.stores.len() { return; }
+            || raid.mission.require_free_stockpile_space && camp.free_stores().next().is_none() { return; }
         if self.queue_raid_members(id, camp.center, raid, 1, waves) {
             self.new_raid_party(owner, id, Source::Wild(kind, index), [rules.cleanup, 0.0]);
         }

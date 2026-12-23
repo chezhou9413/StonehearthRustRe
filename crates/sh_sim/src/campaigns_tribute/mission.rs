@@ -253,10 +253,10 @@ impl Party {
         let mission = self.mission(data);
         let khan_origin = if let Source::Khan(origin) = self.source { Some(origin) } else { None };
         let ci = world.enemy_camps.iter().position(|c| c.id == self.camp);
-        let mut free = ci.map_or(0, |i| world.enemy_camps[i].stores.len().saturating_sub(world.enemy_camps[i].stolen_loot.len()));
+        let mut free = ci.map_or(0, |i| world.enemy_camps[i].free_stores().count());
         if let Some(origin) = khan_origin {
             self.select_zone(world, owner, origin, rules);
-            if ci.is_none_or(|i| world.enemy_camps[i].stores.is_empty()) { free = self.members.len(); }
+            if ci.is_none_or(|i| world.enemy_camps[i].store_slots.is_empty()) { free = self.members.len(); }
         } else if let Some(i) = ci {
             self.select_zone(world, owner, Vec3::from_array(world.enemy_camps[i].center).floor().as_ivec3(), rules);
         }
@@ -294,7 +294,7 @@ impl Party {
                 world.announce_raid(owner, h.wave_id, progress, resolve_text(&b.title), resolve_text(&b.message), pos.to_array());
             }
             if world.hostiles[hi].carried_loot.is_some() {
-                if let Some(i) = ci && !world.enemy_camps[i].stores.is_empty() {
+                if let Some(i) = ci && !world.enemy_camps[i].store_slots.is_empty() {
                     world.deposit_raid_item(hi, i, m, rules);
                 } else if let Some(origin) = khan_origin {
                     m.direct(&mut world.hostiles[hi], origin);

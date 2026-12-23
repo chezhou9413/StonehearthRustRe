@@ -948,7 +948,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
     let object = std::cell::LazyCell::new(|| match selected? {
         SelectedTarget::DroppedItem(id) => {
             let d = world.dropped_items.iter().find(|d| d.id == id)?;
-            (world.drop_owner(d) == owner).then(|| (d.component_id.map_or(id, |n| n.get()), world.resources.get(d.kind).uri.as_str()))
+            (world.drop_owner(d) == Some(owner)).then(|| (d.component_id.map_or(id, |n| n.get()), world.resources.get(d.kind).uri.as_str()))
         }
         SelectedTarget::Furniture(_) => {
             let f = (*furniture)?;

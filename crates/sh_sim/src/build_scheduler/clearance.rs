@@ -9,7 +9,7 @@ impl GameWorld {
     //只清理本城落在施工格上的散货，已预约但尚未取走的实物仍占据工地。
     pub(crate) fn clearance_items<'a>(&'a self, site: &'a ConstructionSite) -> impl Iterator<Item = &'a DroppedItem> {
         self.dropped_items.iter().filter(move |d| d.stored_slot.is_none()
-            && self.site_occupies(site, d.cell) && self.drop_owner(d) == site.owner)
+            && self.site_occupies(site, d.cell) && self.drop_owner(d) == Some(site.owner))
     }
 
     //开工和暂停清障期间共用同一份剩余件数。
@@ -72,7 +72,7 @@ pub(super) fn advance(world: &mut GameWorld, worker: usize, site_id: u32, item_i
     }
     let site = world.building(site_id).filter(|s| s.owner == owner && s.phase == ConstructionPhase::Clearing);
     let Some(index) = world.dropped_items.iter().position(|d| d.id == item_id && d.reserved_by == Some(who)
-        && d.stored_slot.is_none() && world.drop_owner(d) == owner
+        && d.stored_slot.is_none() && world.drop_owner(d) == Some(owner)
         && site.is_some_and(|s| world.site_occupies(s, d.cell))
         && crate::hauling::within_haul_reach(feet, d.cell)) else {
         interrupt_citizen_task(world, worker, true);

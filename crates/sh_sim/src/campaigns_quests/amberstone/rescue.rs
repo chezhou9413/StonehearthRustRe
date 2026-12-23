@@ -19,7 +19,8 @@ impl GameWorld {
     fn has_crystal(&self, owner: u8, id: sh_assets::defs::ResourceId) -> bool {
         self.furniture.iter().any(|f| f.owner == owner && (f.uri == CRYSTAL
             || f.storage.as_ref().is_some_and(|s| s.items.iter().any(|it| it.resource_id() == id))))
-            || self.dropped_items.iter().any(|d| d.kind == id && self.drop_owner(d) == owner)
+            || self.dropped_items.iter().any(|d| d.kind == id && (self.drop_owner(d) == Some(owner)
+                || d.camp_loot.is_some_and(|loot| loot.stolen_from == Some(owner))))
             || self.citizens.iter().any(|c| c.owner == owner
                 && (c.carrying == Some(id) || c.packed_items().any(|it| it.resource_id() == id)))
             || self.hostiles.iter().any(|m| m.target_town == Some(owner) && m.carried_loot.is_some_and(|it| it.resource_id() == id))

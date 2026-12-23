@@ -91,7 +91,7 @@ pub(super) fn reserve(world: &mut GameWorld, owner: u8, who: u32, claims: &[Ingr
             }
             ClaimSource::Item(Source::Ground(id), kind) => {
                 let Some(index) = world.dropped_items.iter().position(|d| d.id == *id && d.kind == *kind
-                    && d.reserved_by.is_none() && world.drop_owner(d) == owner && world.intact_unit(d))
+                    && d.reserved_by.is_none() && world.drop_owner(d) == Some(owner) && world.intact_unit(d))
                     else { return false };
                 ground.push(index);
             }
@@ -199,7 +199,7 @@ fn pickup_goals(
         Some((Source::Ground(id), kind)) => {
             let d = world.dropped_items.iter().find(|d| {
                 d.id == id && d.kind == kind && d.reserved_by == Some(who)
-                    && world.drop_owner(d) == owner && world.intact_unit(d)
+                    && world.drop_owner(d) == Some(owner) && world.intact_unit(d)
             })?;
             crate::scheduler::adjacent_or_self_cells(&world.terrain, d.cell)
         }

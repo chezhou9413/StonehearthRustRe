@@ -23,15 +23,23 @@ impl GameWorld {
             .map_or(0, |p| p.player_id)
     }
 
-    //入库按仓区归属，采收物按指令归属，其余散货按所在营地划分。
-    pub fn drop_owner(&self, item: &DroppedItem) -> PlayerId {
+    //先排除敌营物资，再按仓区、采收指令或领地划分玩家库存。
+    pub fn drop_owner(&self, item: &DroppedItem) -> Option<PlayerId> {
+        if item.camp_loot.is_some() { return None; }
         if self.players.len() <= 1 {
-            return 0;
+            return Some(0);
         }
-        item.stored_slot
+        let owner = item.stored_slot
             .and_then(|idx| self.stockpile_slots.get(idx))
             .and_then(|slot| self.stockpile_zones.iter().find(|z| z.id == slot.zone_id))
-            .map_or_else(|| item.harvest_owner.unwrap_or_else(|| self.territory_at(item.pos)), |z| z.owner)
+            .map(|z| z.owner)
+            .or(item.harvest_owner);
+        Some(owner.unwrap_or_else(|| self.territory_at(item.pos)))
+    }
+
+    //拾取标记只授予搬运权，工坊和工地仍需等工人取回实物。
+    pub fn haul_owner(&self, item: &DroppedItem) -> Option<PlayerId> {
+        self.drop_owner(item).or(item.loot_requested_by)
     }
 
     //模拟每步只读取等级，避免为移动和生产复制祝福文字。
@@ -72,7 +80,7 @@ impl GameWorld {
     pub(crate) fn owned_units(&self, owner: u8, accepts: impl Fn(ResourceId) -> bool) -> u32 {
         let ground = self.dropped_items.iter()
             .filter(|d| d.reserved_by.is_none() && accepts(d.kind)
-                && self.drop_owner(d) == owner && self.intact_unit(d))
+                && self.drop_owner(d) == Some(owner) && self.intact_unit(d))
             .count() as u32;
         ground + self.free_box_items(owner).filter(|lot| accepts(lot.kind)).map(|lot| lot.units).sum::<u32>()
     }
@@ -87,7 +95,7 @@ impl GameWorld {
             StockSelection::Quality(q) => q == quality,
         };
         let ground = self.dropped_items.iter().position(|d| d.kind == kind && d.reserved_by.is_none()
-            && accepts(ItemSource::Ground(d.id), d.quality) && self.drop_owner(d) == owner && self.intact_unit(d));
+            && accepts(ItemSource::Ground(d.id), d.quality) && self.drop_owner(d) == Some(owner) && self.intact_unit(d));
         let lot = ground.map(StoredLot::Ground).or_else(|| {
             self.free_box_items(owner).filter(|lot| lot.kind == kind && lot.units > 0).find_map(|lot| {
                 let f = &self.furniture[lot.furniture];
@@ -114,7 +122,7 @@ impl GameWorld {
             return Some(item);
         }
         let at = self.dropped_items.iter().position(|d| d.kind == kind && d.reserved_by.is_none()
-            && self.drop_owner(d) == owner && self.intact_unit(d))?;
+            && self.drop_owner(d) == Some(owner) && self.intact_unit(d))?;
         let d = self.remove_ground_item(at);
         self.workshop_item_used(owner, kind);
         self.ledger.mark_dirty();

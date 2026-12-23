@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Dialog, LootTable, Result, TableReader, dialog, invalid, parse_duration_hours, range};
+use super::{CampStockpile, Dialog, LootTable, Result, TableReader, dialog, invalid, parse_duration_hours, range};
 use crate::vanilla::raids::duration;
 
 //观察器和行军脚本中指定的对象与超时，放在核心包中供扩展替换。
 #[derive(Deserialize)]
 pub(super) struct Settings {
+    camp: String,
     chime: String,
     mountain: String,
     retry_hours: f32,
@@ -53,6 +54,7 @@ pub struct Army {
 //终幕使用的判定、动画、台词和掉落均在挂载时读取。
 #[derive(Clone, Debug, Serialize)]
 pub struct Invasion {
+    pub stores: [CampStockpile; 2],
     pub main: Army,
     pub revenge: Army,
     pub retry_hours: f32,
@@ -156,6 +158,8 @@ impl Invasion {
                 return Err(invalid(uri));
             }
         }
+        let camp = reader.registry.load_merged_json(reader.vfs, &settings.camp)?;
+        let pieces = &camp["create_camp_info"]["pieces"];
         let chime = reader.registry.load_merged_json(reader.vfs, &settings.chime)?;
         let mountain = reader.registry.load_merged_json(reader.vfs, &settings.mountain)?;
         let constants = reader.registry.load_merged_json(reader.vfs, "stonehearth/data/constants.json")?;
@@ -164,6 +168,7 @@ impl Invasion {
             .filter(|n| *n > 0.0).ok_or_else(|| invalid("mountain.sight"))? as f32;
         let page = |key: &str| dialog(scene(key)?, key);
         Ok(Self {
+            stores: [CampStockpile::read(reader, pieces, "stockpile")?, CampStockpile::firewood(reader, pieces)?],
             main: Army::load(reader, scene("ogo_army_raid")?, true)?,
             revenge: Army::load(reader, scene("goblin_retribution_raid")?, false)?,
             retry_hours: settings.retry_hours,

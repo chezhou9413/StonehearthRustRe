@@ -18,7 +18,7 @@ impl GameWorld {
         let items = self.dropped_items.iter().enumerate().filter_map(|(i, item)| {
             if !inside(item.cell) || item.reserved_by.is_some() { return None; }
             let slot = &self.stockpile_slots[item.stored_slot?];
-            (slot.occupied_by == Some(item.id) && slot.reserved_by.is_none() && self.drop_owner(item) == owner).then_some(i)
+            (slot.occupied_by == Some(item.id) && slot.reserved_by.is_none() && self.drop_owner(item) == Some(owner)).then_some(i)
         }).collect();
         (nodes, items)
     }
@@ -66,7 +66,7 @@ impl GameWorld {
             item.clear_requested_by = None;
             if let Some(id) = item.reserved_by.take() && id != item.id { workers.insert(id); }
             self.spatial.cargo.get_mut().unwrap().clearing.remove(&item.id);
-            if item.stored_slot.is_none() { self.request_hauling(self.drop_owner(&self.dropped_items[i])); }
+            if item.stored_slot.is_none() && let Some(owner) = self.haul_owner(&self.dropped_items[i]) { self.request_hauling(owner); }
         }
         for i in 0..self.citizens.len() {
             if workers.contains(&self.citizens[i].id) && matches!(self.citizens[i].task, CitizenTask::ClearItem { .. }) {

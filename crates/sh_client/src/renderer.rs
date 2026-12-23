@@ -1168,17 +1168,6 @@ impl VulkanRenderer {
             });
         }
 
-        //敌营存放的物品沿用原件模型，只有酋长离场返还后才进入玩家的物资列表。
-        for (cell, kind) in world.raid_store_items() {
-            let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-            if !main_frustum.intersects_sphere(pos, 1.5)
-                && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(pos, 1.5)) { continue; }
-            let model = Mat4::from_translation(pos) * Mat4::from_scale(Vec3::splat(world.resources.get(kind).iconic_scale));
-            push_res_instance(kind, InstanceRaw {
-                model: model.to_cols_array_2d(), tint: vision.probe.tint(cell, [1.0, 1.0, 1.0, 0.0]),
-            });
-        }
-
         //同批物品使用工作台的统一落点和物品自身的模型比例。
         for order in world.workshops.iter().flat_map(|w| &w.orders).filter(|o| o.laid > 0 || !o.products.is_empty()) {
             let Some((cell, base, yaw)) = Self::ingredient_surface(

@@ -182,7 +182,7 @@ impl GameWorld {
     pub fn mod_object(&self, owner: u8, id: u32) -> Option<Object> {
         if let Some(o) = self.bench_products(owner).find(|o| o.id == id) { return Some(o); }
         if let Some(d) = self.dropped_items.iter().rev().find(|d| d.component_id.map_or(d.id, |v| v.get()) == id) {
-            return (self.drop_owner(d) == owner).then(|| Object::ground(d));
+            return (self.drop_owner(d) == Some(owner)).then(|| Object::ground(d));
         }
         let mut found = None;
         self.visit_held_objects(Some(owner), |o| { if o.id == id { found = Some(o); } });
@@ -201,7 +201,7 @@ impl GameWorld {
     //权威端与界面共用相同的归属筛选。清理时只关注已保存组件的物品。
     pub fn visit_mod_objects(&self, owner: Option<u8>, mut visit: impl FnMut(Object)) {
         for d in &self.dropped_items {
-            if owner.is_none() && d.component_id.is_none() || owner.is_some_and(|id| self.drop_owner(d) != id) { continue; }
+            if owner.is_none() && d.component_id.is_none() || owner.is_some_and(|id| self.drop_owner(d) != Some(id)) { continue; }
             visit(Object::ground(d));
         }
         if let Some(owner) = owner { self.bench_products(owner).for_each(&mut visit); }

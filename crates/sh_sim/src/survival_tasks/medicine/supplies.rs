@@ -85,7 +85,7 @@ impl MedicinePickup {
     pub(super) fn available(self, world: &GameWorld, c: &Citizen) -> bool {
         match self.source {
             Source::Ground(id) => world.dropped_items.iter().any(|d| d.id == id && d.kind == self.kind && d.quality == self.grade
-                && d.reserved_by == Some(c.id) && world.drop_owner(d) == c.owner && world.intact_unit(d)),
+                && d.reserved_by == Some(c.id) && world.drop_owner(d) == Some(c.owner) && world.intact_unit(d)),
             Source::Container(id, grade) => world.reserved_unit_in_box(c, id, self.kind, grade),
         }
     }

@@ -20,7 +20,7 @@ impl Source {
     pub(crate) fn contact(self, world: &GameWorld, owner: u8, feet: IVec3) -> Option<glam::Vec3> {
         match self {
             Self::Ground(id) => world.dropped_items.iter()
-                .find(|d| d.id == id && world.drop_owner(d) == owner && crate::hauling::within_haul_reach(feet, d.cell))
+                .find(|d| d.id == id && world.drop_owner(d) == Some(owner) && crate::hauling::within_haul_reach(feet, d.cell))
                 .map(|d| d.pos),
             Self::Container(id, _) => world.furniture.iter()
                 .find(|f| f.id == id && f.built && f.owner == owner && !f.should_restock

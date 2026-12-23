@@ -226,7 +226,7 @@ impl GameWorld {
     pub fn fixture_stock_by_quality(&self, owner: u8) -> Vec<[u32; 4]> {
         let mut counts = vec![[0; 4]; self.resources.len()];
         for item in &self.dropped_items {
-            if item.reserved_by.is_none() && self.drop_owner(item) == owner && self.intact_unit(item) {
+            if item.reserved_by.is_none() && self.drop_owner(item) == Some(owner) && self.intact_unit(item) {
                 counts[item.kind.0 as usize][item.quality as usize - 1] += 1;
             }
         }

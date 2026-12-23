@@ -580,7 +580,15 @@ impl GameWorld {
         Some(id)
     }
 
-    //只给本城的地面物资提高拾取优先级，跨城框选不改变归属和预约。
+    //标记只记录请求方，实物离地时才交给工人。
+    pub(crate) fn mark_loot(&mut self, owner: u8, index: usize) {
+        let item = &mut self.dropped_items[index];
+        item.loot_requested_by = Some(owner);
+        item.haul_retry_at = 0.0;
+        self.spatial.layout.items += 1;
+    }
+
+    //允许主动拾取敌营物资，本城散货只提高优先级，不能抢走其他城镇的货物或标记。
     pub fn loot_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
         let min_x = a.x.min(b.x);
         let max_x = a.x.max(b.x);
@@ -591,17 +599,38 @@ impl GameWorld {
             let item = &self.dropped_items[i];
             if item.stored_slot.is_some() || item.loot_requested_by.is_some() || item.clear_requested_by.is_some()
                 || !(min_x..=max_x).contains(&item.cell.x) || !(min_z..=max_z).contains(&item.cell.z)
-                || self.drop_owner(item) != owner { continue; }
-            let item = &mut self.dropped_items[i];
-            item.loot_requested_by = Some(owner);
-            item.haul_retry_at = 0.0;
-            self.spatial.layout.items += 1;
+                || self.drop_owner(item).is_some_and(|id| id != owner) { continue; }
+            self.mark_loot(owner, i);
             count += 1;
+        }
+        if count > 0 { self.request_hauling(owner); }
+        count
+    }
+
+    //撤销敌营拾取时立即复核正在赶路和顺路取货的工人，保留其余合法预约。
+    pub(crate) fn cancel_loot_requests(&mut self, owner: Option<u8>, inside: impl Fn(IVec3) -> bool) -> usize {
+        let mut workers = std::collections::HashSet::new();
+        let mut count = 0;
+        for item in &mut self.dropped_items {
+            if item.loot_requested_by.is_some_and(|id| owner.is_none_or(|o| o == id)) && inside(item.cell) {
+                item.loot_requested_by = None;
+                if item.camp_loot.is_some() && let Some(worker) = item.reserved_by { workers.insert(worker); }
+                count += 1;
+            }
+        }
+        if count > 0 { self.spatial.layout.items += 1; }
+        if !workers.is_empty() {
+            for i in 0..self.citizens.len() {
+                let c = &mut self.citizens[i];
+                if workers.contains(&c.id) && let Some(&mut slot) = c.task.haul_slot_mut() {
+                    crate::hauling::recheck(self, i, slot);
+                }
+            }
         }
         count
     }
 
-    // 按归属过滤取消框选范围内的指令（联机隔离矿区、狩猎区与独立木梯）
+    //按归属过滤取消框选范围内的指令。
     pub fn cancel_all_tasks_rect_owned(&mut self, owner: Option<u8>, a: IVec2, b: IVec2) -> usize {
         let mut count = self.cancel_orders_rect(owner, a, b);
         count += self.cancel_item_clearing(owner, |cell| {
@@ -612,14 +641,9 @@ impl GameWorld {
         let min_z = a.y.min(b.y);
         let max_z = a.y.max(b.y);
 
-        for item in &mut self.dropped_items {
-            if item.loot_requested_by.is_some_and(|id| owner.is_none_or(|o| o == id))
-                && (min_x..=max_x).contains(&item.cell.x) && (min_z..=max_z).contains(&item.cell.z) {
-                item.loot_requested_by = None;
-                self.spatial.layout.items += 1;
-                count += 1;
-            }
-        }
+        count += self.cancel_loot_requests(owner, |cell| {
+            (min_x..=max_x).contains(&cell.x) && (min_z..=max_z).contains(&cell.z)
+        });
 
         count += self.subtract_mining_volume_owned(
             owner,

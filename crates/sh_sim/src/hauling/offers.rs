@@ -127,13 +127,14 @@ impl HaulOffers {
             if let Some(&slot) = world.stockpile_lookup.get(&item.cell) {
                 loose[slot] = loose[slot].saturating_add(1);
             }
-            if item.ready_for_haul(world.sim_time) && !item.food.expired(world.tick_count) {
-                ground.push((index, world.drop_owner(item), false));
+            if item.ready_for_haul(world.sim_time) && !item.food.expired(world.tick_count)
+                && let Some(owner) = world.haul_owner(item) {
+                ground.push((index, owner, false));
             }
         }
         let loose_len = ground.len();
         for (&(zone, kind), entries) in &cargo.stored {
-            let owner = world.drop_owner(&world.dropped_items[*entries.first().unwrap()]);
+            let owner = world.drop_owner(&world.dropped_items[*entries.first().unwrap()]).unwrap();
             add(owner, kind, entries.len() as u32);
             let input_only = world.stockpile_accepts(zone, kind);
             if input_only && !accepts_input(owner, kind) { continue; }

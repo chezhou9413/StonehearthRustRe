@@ -177,7 +177,14 @@ impl CampKind {
     }
 }
 
-// 地图上的活跃实体敌方营地
+//敌方堆场只登记货位和地面实物编号，拾取后原格可以继续使用。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CampSlot {
+    pub cell: glam::IVec3,
+    pub item: Option<u32>,
+}
+
+//地图上的活跃敌方营地。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnemyCamp {
     pub id: u32,
@@ -192,13 +199,27 @@ pub struct EnemyCamp {
     pub peaceful_truce: bool,
     pub reward_gold: u32,
     //每座据点单独维护货位，避免多支前锋共用同一片堆场。
-    pub(crate) stores: Vec<glam::IVec3>,
-    //营地保管实物，失窃时的品质、署名和开封状态随物品一起归还。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) store_slots: Vec<CampSlot>,
+    //没有堆场的据点单独保管带回的物品。
     #[serde(default)]
     pub stolen_loot: Vec<crate::storage::CarriedItem>,
 }
 
 impl EnemyCamp {
+    //按布局顺序寻找空位，散放在火塘旁的木料不占堆场。
+    pub(crate) fn free_stores(&self) -> impl Iterator<Item = &CampSlot> {
+        self.store_slots.iter().filter(|s| s.item.is_none())
+    }
+
+    //实体堆场满载或拆除后不能再上缴赃物，无堆场的特殊据点独立保管。
+    pub(crate) fn can_receive_loot(&self) -> bool {
+        match self.kind {
+            CampKind::TitanRift | CampKind::ForestWildsLair | CampKind::UndeadCrypt => self.stolen_loot.len() < 32,
+            _ => self.free_stores().next().is_some(),
+        }
+    }
+
     // 统计尚未被摧毁的营地建筑构件数量
     pub fn alive_props(&self) -> usize {
         self.props.iter().filter(|p| p.hp > 0.0).count()

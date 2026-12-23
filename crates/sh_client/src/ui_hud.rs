@@ -120,6 +120,8 @@ pub fn draw_original_unit_frame(
                 || (matches!(c.task, sh_sim::CitizenTask::Sleep { in_bed: true, .. })
                     && world.town(c.owner).medic_requests.contains(&c.id)) {
                 care_tip.as_ref().map(|s| s.label.clone()).unwrap_or_else(|| c.status_text(&world.resources))
+            } else if let Some(reason) = world.meal_wait_reason(c) {
+                reason.to_owned()
             } else { c.status_text(&world.resources) };
             (
                 c.name.clone(),
@@ -483,14 +485,17 @@ pub fn draw_original_unit_frame(
                 detail,
                 if d.clear_requested_by.is_some() { lang::tr("ui.hud.waiting_clearance") }
                 else if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
-                else if remote { lang::tr("ui.hud.materials_other_towns") } else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
-                else if tonic.is_some() && world.drop_owner(d) == owner { lang::tr("ui.hud.reagents_used_cover_city_s") }
+                else if remote { lang::tr("ui.hud.materials_other_towns") }
+                else if d.camp_loot.is_some() { lang::tr("ui.hud.camp_loot") }
+                else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
+                else if tonic.is_some() && world.drop_owner(d) == Some(owner) { lang::tr("ui.hud.reagents_used_cover_city_s") }
                 else if placeable { lang::tr("ui.hud.click_put_directly_right") }
                 else if d.stored_slot.is_some() { lang::tr("ui.hud.in_stockpile") }
                 else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
                 world.decay_stage(d.kind, d.food).and_then(|s| s.model.as_deref())
                     .and_then(|p| tex.subject_icon(ctx, assets, p)).or_else(|| Some(tex.resource_icon(ctx, assets, d.kind))),
-                usize::from((placeable || seed || tonic.is_some()) && d.reserved_by.is_none() && world.drop_owner(d) == owner),
+                usize::from(d.can_loot_directly() || (placeable || seed || tonic.is_some())
+                    && d.reserved_by.is_none() && world.drop_owner(d) == Some(owner)),
             )
         }
         SelectedTarget::Building(id) => {
@@ -1353,9 +1358,13 @@ pub fn draw_original_unit_frame(
                     }
                 }
                 SelectedTarget::DroppedItem(id) => {
-                    if let Some(d) = world.dropped_items.iter().find(|d| d.id == id && d.build_voxels == 0 && d.reserved_by.is_none())
-                        && world.drop_owner(d) == owner
-                    {
+                    let Some(d) = world.dropped_items.iter().find(|d| d.id == id && d.build_voxels == 0 && d.reserved_by.is_none()) else { return; };
+                    if d.can_loot_directly() {
+                        if command(ui, tex, "stonehearth/data/commands/loot_item/loot_item.png", lang::tr("ui.menu.loot_items")) {
+                            actions.player_commands.push(sh_sim::PlayerCommand::LootItem { id });
+                            actions.clicked_ui = true;
+                        }
+                    } else if world.drop_owner(d) == Some(owner) {
                         let source = StockSelection::Exact(ItemSource::Ground(id));
                         let def = world.resources.get(d.kind);
                         if world.can_use_seed(owner, d.kind) {

@@ -145,7 +145,7 @@ impl GameWorld {
         mut add: impl FnMut(ResourceId, u32, bool)) {
         let accepts = |id| only.is_none_or(|target| target == id);
         for d in &self.dropped_items {
-            if accepts(d.kind) && self.drop_owner(d) == owner && self.intact_unit(d) {
+            if accepts(d.kind) && self.drop_owner(d) == Some(owner) && self.intact_unit(d) {
                 add(d.kind, 1, true);
             }
         }

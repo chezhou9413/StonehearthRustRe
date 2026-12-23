@@ -71,8 +71,8 @@ impl GameWorld {
                 c.path.clear();
                 c.task = CitizenTask::HaulPickup { source, slot_idx };
             }
-            if !self.stock_ground_item(i) {
-                self.request_hauling(self.drop_owner(&self.dropped_items[i]));
+            if !self.stock_ground_item(i) && let Some(owner) = self.haul_owner(&self.dropped_items[i]) {
+                self.request_hauling(owner);
             }
             self.spatial.layout.items += 1;
             self.ledger.mark_dirty();

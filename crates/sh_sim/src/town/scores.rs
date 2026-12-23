@@ -97,8 +97,8 @@ impl GameWorld {
     //地面货物、容器、在途物和已部署家具共用一次归属判断。
     pub(crate) fn visit_inventory(&self, mut add: impl FnMut(u8, ResourceId, ItemQuality, u32, bool)) {
         for d in &self.dropped_items {
-            if d.build_voxels == 0 {
-                add(self.drop_owner(d), d.kind, d.quality, 1, false);
+            if d.build_voxels == 0 && let Some(owner) = self.drop_owner(d) {
+                add(owner, d.kind, d.quality, 1, false);
             }
         }
         for f in &self.furniture {
@@ -199,7 +199,7 @@ impl GameWorld {
         });
         //可领数量和位置共用同一次预约核算。箱柜内相邻货位合并到同一位置。
         for (index, d) in self.dropped_items.iter().enumerate() {
-            if d.build_voxels != 0 || self.drop_owner(d) != owner || d.reserved_by.is_some() { continue; }
+            if d.build_voxels != 0 || self.drop_owner(d) != Some(owner) || d.reserved_by.is_some() { continue; }
             let line = lines.entry((d.kind, d.quality)).or_default();
             let intact = self.intact_unit(d);
             let edible = d.food.portions > 0 && !d.food.expired(self.tick_count)

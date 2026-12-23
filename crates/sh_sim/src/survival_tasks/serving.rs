@@ -43,7 +43,7 @@ fn take_ground_food(world: &mut GameWorld, id: u32, kind: ResourceId, cid: u32, 
     let now = world.tick_count;
     let at = world.dropped_items.iter().position(|d| {
         d.id == id && d.kind == kind && d.reserved_by == Some(cid) && d.cell == cell
-            && world.drop_owner(d) == owner && d.build_voxels == 0
+            && world.drop_owner(d) == Some(owner) && d.build_voxels == 0
             && d.food.portions > 0 && !d.food.expired(now)
     })?;
     let d = world.remove_ground_item(at);
@@ -154,7 +154,7 @@ fn serve(world: &mut GameWorld, i: usize, id: u32, cell: IVec3, kind: ResourceId
     if !within_haul_reach(c.cell_pos(), cell) { return None; }
     let d_pos = world.dropped_items.iter().find(|d| d.id == id && d.kind == kind && d.cell == cell
         && d.reserved_by == Some(cid) && d.food.portions > 0 && !d.food.expired(world.tick_count)
-        && world.drop_owner(d) == owner)?.pos;
+        && world.drop_owner(d) == Some(owner))?.pos;
     if !serving_ready(world, i, kind, d_pos) { return Some(()); }
     let (_, quality) = take_physical_portion(world, owner, Some(cid), Source::Ground(id), kind, cell)?;
     begin_dining(world, i, kind, quality);

@@ -373,8 +373,10 @@ impl GameWorld {
                     }
                 }
                 self.cancel_item_clearing(Some(target), |_| true);
+                self.cancel_loot_requests(Some(target), |_| true);
                 for item in &mut self.dropped_items {
                     if item.harvest_owner == Some(target) { item.harvest_owner = None; }
+                    if let Some(loot) = &mut item.camp_loot && loot.stolen_from == Some(target) { loot.stolen_from = None; }
                 }
                 self.clear_player_trades(target);
                 self.remote_crews.remove(&target);
@@ -408,6 +410,7 @@ impl GameWorld {
                 for item in &mut self.dropped_items {
                     if item.harvest_owner == Some(target) { item.harvest_owner = Some(0); }
                     if item.loot_requested_by == Some(target) { item.loot_requested_by = Some(0); }
+                    if let Some(loot) = &mut item.camp_loot && loot.stolen_from == Some(target) { loot.stolen_from = Some(0); }
                     if item.clear_requested_by == Some(target) { item.clear_requested_by = Some(0); }
                 }
                 for b in &mut self.buildings {
@@ -559,6 +562,12 @@ impl GameWorld {
             }
             PlayerCommand::LootItemsRect { a, b } => {
                 self.loot_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
+            }
+            PlayerCommand::LootItem { id } => {
+                if let Some(i) = self.dropped_items.index_of(id) && self.dropped_items[i].can_loot_directly() {
+                    self.mark_loot(sender, i);
+                    self.request_hauling(sender);
+                }
             }
             PlayerCommand::ClearItemsRect { a, b, floor_y, targets } => {
                 self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y, targets);

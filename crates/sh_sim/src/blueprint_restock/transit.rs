@@ -67,7 +67,7 @@ impl Transit {
         if !ground.is_empty() {
             for item in &world.dropped_items {
                 if item.reserved_by.is_some_and(|who| ground.contains(&(item.id, who)))
-                    && world.drop_owner(item) == owner && (item.build_voxels > 0 || world.intact_unit(item)) {
+                    && world.drop_owner(item) == Some(owner) && (item.build_voxels > 0 || world.intact_unit(item)) {
                     add(item.kind, item.quality, item.build_voxels, 1);
                 }
             }

@@ -43,7 +43,7 @@ fn ground(world: &mut GameWorld, interrupted: &mut Vec<u32>) -> bool {
         if !item.food.expired(world.tick_count) { continue; }
         if let Some(cid) = item.reserved_by { lost.insert(item.id, cid); }
         let kind = item.kind;
-        world.workshop_item_used(world.drop_owner(item), kind);
+        if let Some(owner) = world.drop_owner(item) { world.workshop_item_used(owner, kind); }
         if let Some(rotten) = world.spoiled_item(kind, 1) {
             //变质产生的是另一件物品，不能再通过旧编号读到新鲜食物的组件。
             let component_id = if world.resources.get(rotten.resource_id()).tracked_object {

@@ -131,7 +131,8 @@ impl GameWorld {
     fn scout_site(&mut self, owner: u8, spec: &Outpost, distance: [u32; 2]) -> Option<[f32; 3]> {
         let [cx, cz] = spec.cage.offset;
         let [tx, tz] = spec.trainer_offset;
-        let pieces = [spec.cage.offset, spec.fire.offset, spec.tent.offset, [cx + tx, cz + tz]];
+        let pieces = [spec.cage.offset, spec.fire.offset, spec.tent.offset, [cx + tx, cz + tz],
+            spec.firewood.offset, spec.store.offset];
         let plots = spec.pieces().map(footprint);
         self.camp_on_plots(owner, distance, spec.radius, &pieces, &plots)
     }
@@ -200,7 +201,6 @@ impl GameWorld {
         let position = camp.prop_world_pos(&self.terrain, CAGE).to_array();
         let wake_at = self.sim_time + rules.wake_hours * SIM_SECONDS_PER_HOUR;
         self.towns[owner as usize].story.tribute.scouts.cages.push(Cage { camp: id, position, wake_at, wolves });
-        self.install_raid_stores(id, &[spec.store.clone(), spec.firewood.clone()]);
         self.scout_camp(id);
         let (speaker, portrait) = self.faction_herald_identity(owner);
         self.register_camp_quest(id, &format!("goblin_act2_{id}"), name.into(),

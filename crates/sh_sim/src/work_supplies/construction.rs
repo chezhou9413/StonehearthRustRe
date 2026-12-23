@@ -104,7 +104,7 @@ impl GameWorld {
             }
         };
         for item in &self.dropped_items {
-            if item.reserved_by.is_none() && self.drop_owner(item) == owner {
+            if item.reserved_by.is_none() && self.drop_owner(item) == Some(owner) {
                 count(item.kind, u32::from(self.intact_unit(item)), item.build_voxels);
             }
         }

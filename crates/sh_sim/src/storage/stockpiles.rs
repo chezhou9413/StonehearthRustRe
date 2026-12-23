@@ -81,7 +81,7 @@ impl GameWorld {
         let slot = &self.stockpile_slots[si];
         if slot.occupied_by.is_some() { return false; }
         let zone = self.stockpile_zones.iter().find(|z| z.id == slot.zone_id).expect_text("sim.storage.cargo_must_belong_registered_dump");
-        if zone.owner != self.drop_owner(d) || !zone.filter.accepts(d.kind, &self.resources) { return false; }
+        if self.drop_owner(d) != Some(zone.owner) || !zone.filter.accepts(d.kind, &self.resources) { return false; }
         let slot = &mut self.stockpile_slots[si];
         slot.occupied_by = Some(d.id);
         slot.reserved_by = None;
@@ -138,8 +138,8 @@ impl GameWorld {
             d.cell.y = y;
             d.pos.y = y as f32;
             d.haul_retry_at = 0.0;
-            if !self.stock_ground_item(i) {
-                self.request_hauling(self.drop_owner(&self.dropped_items[i]));
+            if !self.stock_ground_item(i) && let Some(owner) = self.haul_owner(&self.dropped_items[i]) {
+                self.request_hauling(owner);
             }
             moved = true;
         }

@@ -46,7 +46,7 @@ pub(crate) fn visit(
     for (idx, d) in world.dropped_items.iter().enumerate() {
         if d.reserved_by.is_none()
             && accepts(d.kind, d.quality)
-            && world.drop_owner(d) == owner
+            && world.drop_owner(d) == Some(owner)
             && (world.intact_unit(d) || (fragments && d.build_voxels > 0))
             && offer(Offer {
                 source: Source::Ground(d.id),

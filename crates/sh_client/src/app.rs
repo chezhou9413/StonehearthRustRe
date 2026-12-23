@@ -793,9 +793,9 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
             }
             if let Some(SelectedTarget::DroppedItem(id)) = state.selected
                 && let Some(d) = state.world.dropped_items.iter().find(|d| d.id == id)
-                && d.loot_requested_by.is_none() && d.reserved_by.is_none() && state.world.drop_owner(d) == state.world.viewer
+                && d.loot_requested_by.is_none() && d.reserved_by.is_none() && state.world.drop_owner(d) == Some(state.world.viewer)
                 && state.world.resources.get(d.kind).meta.furniture.is_some()
-                && !state.world.can_use_seed(state.world.drop_owner(d), d.kind)
+                && !state.world.can_use_seed(state.world.viewer, d.kind)
                 && state.world.resources.tonics().find(d.kind).is_none()
             {
                 begin_stored_placement(state, d.kind, StockSelection::Exact(ItemSource::Ground(id)));

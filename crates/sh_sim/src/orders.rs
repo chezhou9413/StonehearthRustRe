@@ -160,12 +160,15 @@ impl GameWorld {
         self.towns[c.owner as usize].orders.siege_blocks.remove(&c.id);
         if let Some(enemy) = self.ordered_enemy(c) && c.fighting_monster() == Some(enemy) { return; }
         //进攻和驻防不抢占战地治疗，新防区在选位时生效。强制行军和撤令仍会中断任务。
+        let order = self.current_order(c).0;
         if matches!(c.task, CitizenTask::ClericCare { .. })
-            && !matches!(self.current_order(c).0, PartyOrder::Move(_) | PartyOrder::None) { return; }
-        if matches!(self.current_order(c).0, PartyOrder::Attack(_) | PartyOrder::Siege { .. })
+            && !matches!(order, PartyOrder::Move(_) | PartyOrder::None) { return; }
+        let redirect_meal = matches!(order, PartyOrder::Defend(_) | PartyOrder::Patrol(_))
+            && matches!(c.task, CitizenTask::SeekFood { .. } | CitizenTask::Eat { .. });
+        if (redirect_meal || matches!(order, PartyOrder::Attack(_) | PartyOrder::Siege { .. }))
             && self.can_join_party(c) && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id)
             && !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Teleport { .. } | CitizenTask::Panic { .. }) {
-            //收到进攻令就交还日常工作的预约和手中物品，避免在下一轮派工前又被分配任务。
+            //新指令接管执行中的任务，归还工作或取餐预约，撤令时仍能继续吃饭。
             self.begin_fighter_task(i, None);
         } else if matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
             | CitizenTask::PatrolDuty { .. } | CitizenTask::ConsumeNeed(_) | CitizenTask::ClericCare { .. }) {

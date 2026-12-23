@@ -101,8 +101,10 @@ impl GameWorld {
     pub fn can_open_loot(&self, owner: u8, f: &PlacedFurniture) -> bool {
         f.built && match f.treasure {
             Some(TreasureSource::World) => true,
-            Some(TreasureSource::Camp { id, kind: CampKind::Khan(_), .. }) =>
-                f.owner == owner && self.town(owner).story.khan.camp != Some(id),
+            Some(TreasureSource::Camp { id, kind: CampKind::Khan(_), .. }) => {
+                let story = &self.town(owner).story;
+                f.owner == owner && story.khan.camp != Some(id) && !story.gm.guarding_camp(id)
+            }
             Some(TreasureSource::Camp { id, .. }) => f.owner == owner && !self.enemy_camps.iter().any(|c| c.id == id),
             None => false,
         }

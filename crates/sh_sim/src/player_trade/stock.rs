@@ -35,7 +35,7 @@ impl Plan {
         let mut drops = Vec::new();
         if !needs.is_empty() {
             for (idx, d) in world.dropped_items.iter().enumerate() {
-                if d.reserved_by.is_some() || world.drop_owner(d) != owner || !world.intact_unit(d) {
+                if d.reserved_by.is_some() || world.drop_owner(d) != Some(owner) || !world.intact_unit(d) {
                     continue;
                 }
                 if let Entry::Occupied(mut entry) = needs.entry((d.kind, d.quality)) {

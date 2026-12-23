@@ -249,7 +249,15 @@ impl HarvestNode {
     }
 }
 
-// 掉落在地或摆放在仓库里的资源实体
+//营地编号用于回收空位，失主只用于追踪任务物品。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CampLoot {
+    pub camp: u32,
+    pub lootable: bool,
+    pub stolen_from: Option<u8>,
+}
+
+//掉落在地或摆放在仓库里的资源实体。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DroppedItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -266,6 +274,9 @@ pub struct DroppedItem {
     pub stored_slot: Option<usize>,
     //野外采收的物资先归下达指令的城镇，入库后由仓区管理。
     pub harvest_owner: Option<u8>,
+    //营地物资在实际取走前不属于任何玩家，营地撤走也不改变归属。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camp_loot: Option<CampLoot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_by: Option<u32>,
     //拾取优先级标记归下令玩家，货物本身的归属不变。
@@ -284,6 +295,12 @@ impl ironvoxel::maps::Entity for DroppedItem {
 }
 
 impl DroppedItem {
+    //只有部件定义允许单独拾取的物资显示拾取按钮。
+    pub fn can_loot_directly(&self) -> bool {
+        self.camp_loot.is_some_and(|loot| loot.lootable)
+            && self.loot_requested_by.is_none() && self.reserved_by.is_none()
+    }
+
     //离开地面货位时保留原件的全部属性。
     pub(crate) fn as_carried(&self) -> crate::storage::CarriedItem {
         crate::storage::CarriedItem {
@@ -292,9 +309,10 @@ impl DroppedItem {
         }
     }
 
-    //散货只有在无人预约且重试间隔已到时才参与派工。
+    //营地物资仅在玩家主动标记后参与搬运。
     pub(crate) fn ready_for_haul(&self, now: f32) -> bool {
         self.stored_slot.is_none() && self.reserved_by.is_none() && self.haul_retry_at <= now
+            && (self.camp_loot.is_none() || self.loot_requested_by.is_some())
     }
 }
 

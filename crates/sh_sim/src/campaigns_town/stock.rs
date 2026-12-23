@@ -20,7 +20,7 @@ impl GameWorld {
     //仅核验本城拥有量，公共仓储要求容器已落位且食物整件未开封。
     fn trial_units(&self, owner: u8, public_only: bool, matches: impl Fn(ResourceId) -> bool) -> u32 {
         let mut count = self.dropped_items.iter().filter(|d| {
-            if !matches(d.kind) || self.drop_owner(d) != owner {
+            if !matches(d.kind) || self.drop_owner(d) != Some(owner) {
                 return false;
             }
             if public_only {

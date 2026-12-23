@@ -223,6 +223,41 @@ impl GameWorld {
         })
     }
 
+    //地面抬高一格时站回顶面。家具或植株占住身体时先找一步可达的出口。
+    pub(crate) fn blocked_stand_exit(&self, i: usize, feet: IVec3) -> Option<IVec3> {
+        let t = &self.terrain;
+        if t.fixture_support_at(feet) {
+            let above = feet + IVec3::Y;
+            return t.is_walkable(above.x, above.y, above.z).then_some(above);
+        }
+        let mut exits = crate::scheduler::adjacent_preferred_cells(t, feet);
+        exits.retain(|&p| crate::nav::topology::can_step_between(t, feet, p));
+        if !exits.is_empty() { return self.closest_exit(i, feet, exits); }
+
+        //困在大件家具中心时只沿同一件家具直走到边缘，逐格检查地面、净空和其他阻挡。
+        if !t.is_blocked(feet.x, feet.y, feet.z) || (self.tick_count + u64::from(self.citizens[i].id)) % 20 != 0 {
+            return None;
+        }
+        let (f, spec) = self.furniture.iter().find_map(|f| {
+            if !f.built || !f.blocks_walk { return None; }
+            let spec = f.shape(&self.resources)?;
+            (!spec.is_portal && f.occupied_count(spec, feet) > 0).then_some((f, spec))
+        })?;
+        for dir in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+            let mut p = feet + dir;
+            while f.occupied_count(spec, p) > 0 && t.is_solid_support(p.x, p.y - 1, p.z)
+                && (0..t.stand_clearance(p)).all(|dy| {
+                    let q = p + IVec3::Y * dy;
+                    !t.blocked_for_move(q, f.occupied_count(spec, q))
+                })
+            {
+                p += dir;
+            }
+            if t.is_walkable(p.x, p.y, p.z) { exits.push(p); }
+        }
+        self.closest_exit(i, feet, exits)
+    }
+
     //起身和规划下一段路使用同一格。原路被封时沿整件床椅外围找最近的出口。
     pub(crate) fn departure_cell(&self, i: usize) -> Option<IVec3> {
         let c = &self.citizens[i];

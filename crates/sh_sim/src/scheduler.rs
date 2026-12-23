@@ -677,16 +677,14 @@ pub fn step_citizens_and_jobs(
                 c.set_anim(AnimState::Idle, false);
             }
             CitizenTask::Idle => {
-                //已站在植株碰撞区里的居民先走到相邻空地，再从可通行格接单。
+                //脚下或头顶被占用时，先离开无效站位，取餐和派工才能找到连通区域。
                 let feet = world.citizens[i].cell_pos();
-                if world.terrain.is_blocked(feet.x, feet.y, feet.z) && world.terrain.harvest_at(feet) {
-                    let mut exits = adjacent_preferred_cells(&world.terrain, feet);
-                    exits.retain(|&p| crate::nav::topology::can_step_between(&world.terrain, feet, p));
-                    if let Some(exit) = world.closest_exit(i, feet, exits) {
-                        world.citizens[i].task = CitizenTask::MoveTo;
-                        world.citizens[i].path.push_back(exit);
-                        continue;
-                    }
+                if !world.terrain.is_walkable(feet.x, feet.y, feet.z)
+                    && let Some(exit) = world.blocked_stand_exit(i, feet)
+                {
+                    world.citizens[i].task = CitizenTask::MoveTo;
+                    world.citizens[i].path.push_back(exit);
+                    continue;
                 }
                 if world.citizens[i].conversation.is_some()
                     && !world.town(world.citizens[i].owner).town_alert { continue; }
@@ -1753,6 +1751,22 @@ pub(crate) fn place_owned_resource(
     stored_slot: Option<usize>,
     harvest_owner: Option<u8>,
 ) -> usize {
+    let index = place_ground_resource(world, kind, cell, stored_slot, harvest_owner);
+    if stored_slot.is_none() { world.stock_ground_item(index); }
+    let owner = world.drop_owner(&world.dropped_items[index]).unwrap();
+    if world.dropped_items[index].stored_slot.is_none() { world.request_hauling(owner); }
+    world.workshop_stock_added(owner, kind);
+    index
+}
+
+//只登记地面实体和空间索引，营地物资不触发城镇入库与补料。
+pub(crate) fn place_ground_resource(
+    world: &mut GameWorld,
+    kind: ResourceId,
+    cell: IVec3,
+    stored_slot: Option<usize>,
+    harvest_owner: Option<u8>,
+) -> usize {
     let id = world.alloc_entity_id();
     let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     if let Some(idx) = stored_slot {
@@ -1774,6 +1788,7 @@ pub(crate) fn place_owned_resource(
         pos,
         stored_slot,
         harvest_owner,
+        camp_loot: None,
         reserved_by: None,
         loot_requested_by: None,
         clear_requested_by: None,
@@ -1785,10 +1800,6 @@ pub(crate) fn place_owned_resource(
     if let Some(cargo) = world.spatial.cargo.get_mut() {
         cargo.add(index, &world.dropped_items[index], &world.stockpile_slots);
     }
-    if stored_slot.is_none() { world.stock_ground_item(index); }
-    let owner = world.drop_owner(&world.dropped_items[index]);
-    if world.dropped_items[index].stored_slot.is_none() { world.request_hauling(owner); }
-    world.workshop_stock_added(owner, kind);
     index
 }
 

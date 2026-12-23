@@ -252,7 +252,7 @@ impl CustomBuildConfig {
             } else if !site.clear_nodes.is_empty() {
                 lang::tr("ui.build.clear_barrier_points")
             } else if let Some(item) = world.dropped_items.iter().find(|d| d.cell == cell && d.stored_slot.is_none()
-                && world.drop_owner(d) == site.owner) {
+                && world.drop_owner(d) == Some(site.owner)) {
                 world.resources.get(item.kind).display_name.as_str()
             } else { lang::tr("ui.build.base") };
             let reason = site.missing_reason.as_deref().unwrap_or(lang::tr("ui.build.check_surrounding_footholds_roads_leading"));

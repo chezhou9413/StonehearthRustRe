@@ -885,6 +885,13 @@ impl GameWorld {
                 let pose = self.citizens[i].combat_idle_anim();
                 self.citizens[i].set_anim(pose, false);
             } else if let Some(goal) = party_target {
+                //定点驻防和巡逻没有结束时间。到位后允许严重饥饿的队员取餐，遇敌或警戒仍优先归队。
+                let c = &self.citizens[i];
+                let on_guard = matches!(party_order, crate::PartyOrder::Defend(_) | crate::PartyOrder::Patrol(_));
+                let can_eat = on_guard && target_id.is_none() && c.race != CitizenRace::Construct
+                    && c.food_energy <= self.resources.meal_rules().famished
+                    && !self.town(owner).town_alert && !self.town(owner).in_combat();
+                if can_eat && matches!(c.task, CitizenTask::SeekFood { .. } | CitizenTask::Eat { .. }) { continue; }
                 //旗帜在岸上时先完成登岸或离梯，避免隔着高度差提前结束行军。
                 let feet = standing_cell(cpos);
                 let end = standing_cell(goal);
@@ -896,8 +903,12 @@ impl GameWorld {
                     self.begin_fighter_task(i, None);
                     self.move_fighter(i, goal, dt, None);
                 } else {
-                    if matches!(party_order, crate::PartyOrder::Defend(_) | crate::PartyOrder::Patrol(_))
-                        && self.citizens[i].job.is_combat() && matches!(self.citizens[i].task, CitizenTask::Idle | CitizenTask::Fight { .. }) {
+                    if can_eat && matches!(c.task, CitizenTask::Idle) && c.path.is_empty()
+                        && (self.tick_count + u64::from(c.id)) % 20 == 0 && self.walk_response(c).is_none()
+                        && !c.buffs.has(crate::buffs::BuffKind::Lightning)
+                        && crate::survival_tasks::try_begin_eat(self, i) { continue; }
+                    if on_guard && self.citizens[i].job.is_combat()
+                        && matches!(self.citizens[i].task, CitizenTask::Idle | CitizenTask::Fight { .. }) {
                         self.accrue_protection(i, true);
                     }
                     if matches!(party_order, crate::PartyOrder::Attack(_)) && target_id.is_none()
@@ -955,7 +966,7 @@ impl GameWorld {
             .enemy_camps
             .iter()
             .filter(|c| self.towns[c.owner as usize].story.tribute.camp != Some(c.id) && c.kind != crate::CampKind::GoblinWolfOutpost
-                && c.stolen_loot.len() < 32)
+                && c.can_receive_loot())
             .map(|c| (c.id, c.owner, Vec3::from_array(c.center)))
             .collect();
         //窃贼只把物资送回本次出击所属的营地，营地已毁时选择同一战役最近的友军。
@@ -1168,8 +1179,8 @@ impl GameWorld {
                 && target.is_none_or(|ti| self.citizens[ti].pos.distance_squared(pos) > 25.0)
                 && let Some(idx) = self.spatial.loose_items.nearest(pos, |i| {
                     let it = &self.dropped_items[i];
-                    (it.reserved_by.is_none() && theft_owners.as_ref().is_none_or(|owners|
-                        m.target_town.is_none_or(|owner| owners[i] == owner))).then(|| it.pos.distance_squared(pos))
+                    (it.camp_loot.is_none() && it.reserved_by.is_none() && theft_owners.as_ref().is_none_or(|owners|
+                        m.target_town.is_none_or(|owner| owners[i] == Some(owner)))).then(|| it.pos.distance_squared(pos))
                 })
             {
                 goal_opt = Some(standing_cell(self.dropped_items[idx].pos));
@@ -1356,17 +1367,14 @@ impl GameWorld {
                 }
                 continue;
             }
-            // 窃贼型单位（哥布林窃贼/忍贼/兽人窃贼）携赃逃回敌方营地并上缴赃物
-            if m.kind.is_thief() && let Some(loot) = m.carried_loot {
+            //窃贼携赃逃回敌方营地，结算时复核同一批窃贼共用的空位。
+            if m.kind.is_thief() && m.carried_loot.is_some() {
                 let camp = retreat_camp(m, mpos);
                 let retreat = camp.map_or_else(|| Vec3::from_array(m.spawn_pos), |c| c.2);
                 if mpos.distance_squared(retreat) <= 12.25 {
                     m.path.clear();
                     //没有可以接收实物的营地时留在携带者手上，途中被击败仍能取回原件。
-                    if let Some((camp_id, owner, _)) = camp {
-                        m.carried_loot = None;
-                        thief_deposits.push((camp_id, owner, m.pos, loot));
-                    }
+                    if let Some((camp_id, _, _)) = camp { thief_deposits.push((camp_id, mi)); }
                 } else {
                     m.moving = step_along_voxel_path(&self.terrain, &mut m.pos, &mut m.yaw, &mut m.path, move_spd * 1.15, dt);
                 }
@@ -1444,13 +1452,10 @@ impl GameWorld {
         }
         self.finish_enemy_heals(&heals_due);
         pursuit::steal(self, thief_pickups, &mut nearby);
-        for (camp_id, owner, tpos_arr, item) in thief_deposits {
-            let tpos = Vec3::from_array(tpos_arr);
-            if let Some(c) = self.enemy_camps.iter_mut().find(|c| c.id == camp_id)
-                && c.stolen_loot.len() < 32 {
-                c.stolen_loot.push(item);
-            } else {
-                crate::scheduler::drop_carried_for(self, tpos.floor().as_ivec3(), item, Some(owner));
+        for (camp_id, mi) in thief_deposits {
+            if let Some(ci) = self.enemy_camps.iter().position(|c| c.id == camp_id && c.can_receive_loot()) {
+                let item = self.hostiles[mi].carried_loot.take().unwrap();
+                self.store_raid_item(ci, item);
             }
         }
         //双方行动结束后，旧箭、机关弹药与本步新箭共用目标位置和接触次序。

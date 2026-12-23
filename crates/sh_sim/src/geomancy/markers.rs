@@ -93,7 +93,7 @@ impl GameWorld {
                             hp: part.health, max_hp: part.health,
                         }],
                         raid_timer: 0.0, raid_interval: if ruin.guard.is_some() { 24.0 } else { 0.0 }, crypt: None, peaceful_truce: false,
-                        reward_gold: 0, stores: Vec::new(), stolen_loot: Vec::new(),
+                        reward_gold: 0, store_slots: Vec::new(), stolen_loot: Vec::new(),
                     };
                     camp.set_camp_piece(&mut self.terrain, &data, 0, true);
                     self.campaigns.crypt_ruins.push(camp);

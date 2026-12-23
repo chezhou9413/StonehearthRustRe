@@ -4,7 +4,7 @@ use glam::IVec3;
 use sh_assets::defs::ResourceId;
 use sh_assets::vanilla::MaterialMask;
 
-use crate::entity::CitizenTask;
+use crate::entity::{Citizen, CitizenTask};
 use crate::scheduler::{adjacent_or_self_cells, interrupt_citizen_task};
 use crate::storage::{FoodState, ItemQuality};
 use crate::survival::BubbleKind;
@@ -12,14 +12,38 @@ use crate::world::GameWorld;
 use crate::work_supplies::Source;
 
 //肉食者和素食者在没有合适餐食时也能吃饱，但会产生负面想法。
-fn unpalatable(c: &crate::entity::Citizen, diet: MaterialMask) -> bool {
+fn unpalatable(c: &Citizen, diet: MaterialMask) -> bool {
     (c.has_trait_uri("stonehearth:traits:carnivore") && diet.0 & MaterialMask::MEAT == 0)
         || (c.has_trait_uri("stonehearth:traits:herbivore") && diet.0 & MaterialMask::VEGETARIAN == 0)
 }
 
 //挑选时看整件货物的饮食标签，吃到嘴里时再按单份食物结算喜好。
-pub(crate) fn food_rating(c: &crate::entity::Citizen, tags: MaterialMask, quality: u8) -> u8 {
+pub(crate) fn food_rating(c: &Citizen, tags: MaterialMask, quality: u8) -> u8 {
     if unpalatable(c, tags) { 0 } else { quality }
+}
+
+impl GameWorld {
+    //选中栏只显示当前站位的取餐结果，走动或通路变化后不沿用旧的断路提示。
+    pub fn meal_wait_reason(&self, c: &Citizen) -> Option<&'static str> {
+        if !matches!(c.task, CitizenTask::Idle) || !c.path.is_empty() || c.carrying.is_some()
+            || c.conversation.is_some() || c.is_incapacitated() || c.anim_state == crate::AnimState::CarriedPanic
+            || c.race == crate::CitizenRace::Construct || c.buffs.has(crate::buffs::BuffKind::Lightning)
+            || c.food_energy > self.resources.meal_rules().hungry { return None; }
+        let feet = c.cell_pos();
+        let key = if self.town(c.owner).town_alert {
+            "sim.entity.meal_on_alert"
+        } else if !self.terrain.is_walkable(feet.x, feet.y, feet.z) {
+            "sim.entity.meal_stand_blocked"
+        } else if let Some(&(from, nav, _)) = self.spatial.blocked_meals.get(&c.id) {
+            if from != feet || nav != self.terrain.nav_revision { return None; }
+            "sim.entity.meal_unreachable"
+        } else if self.spatial.meal_search_started.contains_key(&c.id) {
+            "sim.entity.meal_unavailable"
+        } else {
+            return None;
+        };
+        Some(sh_assets::i18n::tr(key))
+    }
 }
 
 //按口味、开封状态、保质期与距离择餐，首选受阻后合并搜索其他取餐点。
@@ -42,12 +66,16 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             super::drop_held_item_now(world, i);
             return false;
         }
+        world.spatial.blocked_meals.remove(&cid);
         world.spatial.meal_search_started.remove(&cid);
         return true;
     }
-    //低处受困时不反复搜索同一片高地。居民移动或梯段接通后，下次需求检查立即重新寻路。
+    //需要出发取餐时先走出被占用的格子，避免从无效起点扫描全城食物并记作断路。
+    if !world.terrain.is_walkable(start.x, start.y, start.z) { return false; }
+    //普通饥饿沿用断路冷却，严重饥饿时按个人需求周期检查新送到的食物。
     if let Some(&(from, nav, until)) = world.spatial.blocked_meals.get(&cid)
-        && from == start && nav == world.terrain.nav_revision && world.tick_count < until {
+        && from == start && nav == world.terrain.nav_revision && world.tick_count < until
+        && c.food_energy > world.resources.meal_rules().famished {
         return false;
     }
     world.spatial.blocked_meals.remove(&cid);
@@ -77,7 +105,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     };
     for &idx in &world.spatial.meal_items {
         let it = &world.dropped_items[idx];
-        if it.build_voxels == 0 && it.food.portions > 0 && it.reserved_by.is_none() && world.drop_owner(it) == owner {
+        if it.build_voxels == 0 && it.food.portions > 0 && it.reserved_by.is_none() && world.drop_owner(it) == Some(owner) {
             consider(it.cell, it.kind, it.food, Some(it.id), None);
         }
     }
@@ -126,13 +154,12 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     }
     let Some((food_cell, food_item_id, container, resource, path)) = chosen else {
         //地面与容器都取不到食物，持续到下次寻路冷却结束才提醒一次。
-        if world.town(owner).preferences.show_food_unfindable_notification {
-            let started = world.spatial.meal_search_started.entry(cid).or_insert(world.tick_count);
-            if world.tick_count.saturating_sub(*started) >= crate::nav::FAILED_TARGET_COOLDOWN_TICKS {
-                *started = u64::MAX;
-                world.push_bulletin_for(owner, crate::BulletinKind::Info, sh_assets::i18n::tr("ace_no_food").into(),
-                    world.citizens[i].name.clone(), None, Vec::new());
-            }
+        let notify = world.town(owner).preferences.show_food_unfindable_notification;
+        let started = world.spatial.meal_search_started.entry(cid).or_insert(world.tick_count);
+        if notify && world.tick_count.saturating_sub(*started) >= crate::nav::FAILED_TARGET_COOLDOWN_TICKS {
+            *started = u64::MAX;
+            world.push_bulletin_for(owner, crate::BulletinKind::Info, sh_assets::i18n::tr("ace_no_food").into(),
+                world.citizens[i].name.clone(), None, Vec::new());
         }
         if has_food {
             world.spatial.blocked_meals.insert(cid, (start, world.terrain.nav_revision,
@@ -185,7 +212,7 @@ pub(crate) fn take_physical_portion(
     let mut empty_ground = None;
     let food = if let Source::Ground(id) = source {
         let at = world.dropped_items.iter().position(|it| it.id == id && it.reserved_by == reservation
-            && it.cell == food_cell && it.kind == kind && world.drop_owner(it) == owner
+            && it.cell == food_cell && it.kind == kind && world.drop_owner(it) == Some(owner)
             && it.food.portions > 0 && !it.food.expired(now))?;
         let it = &mut world.dropped_items[at];
         let food = (it.food, it.quality);

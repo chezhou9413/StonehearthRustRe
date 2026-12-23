@@ -76,7 +76,7 @@ impl GameWorld {
         mut visit: impl FnMut(ResourceId, ItemQuality, u32, StoredLot),
     ) {
         for (idx, d) in self.dropped_items.iter().enumerate() {
-            if d.stored_slot.is_some() && d.reserved_by.is_none() && self.drop_owner(d) == owner && self.intact_unit(d) {
+            if d.stored_slot.is_some() && d.reserved_by.is_none() && self.drop_owner(d) == Some(owner) && self.intact_unit(d) {
                 visit(d.kind, d.quality, 1, StoredLot::Ground(idx));
             }
         }
@@ -91,7 +91,7 @@ impl GameWorld {
         match lot {
             StoredLot::Ground(idx) => {
                 let item = self.remove_ground_item(idx);
-                self.workshop_item_used(self.drop_owner(&item), item.kind);
+                self.workshop_item_used(self.drop_owner(&item).unwrap(), item.kind);
             }
             StoredLot::Box(fi, idx) => {
                 let st = self.furniture[fi].storage.as_mut().unwrap();

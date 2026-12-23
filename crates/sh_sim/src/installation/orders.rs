@@ -50,7 +50,7 @@ impl GameWorld {
         };
         let ground = self.dropped_items.iter().enumerate()
             .filter(move |(_, d)| d.kind == rid && d.reserved_by.is_none() && self.intact_unit(d)
-                && accepts(ItemSource::Ground(d.id), d.quality) && self.drop_owner(d) == owner)
+                && accepts(ItemSource::Ground(d.id), d.quality) && self.drop_owner(d) == Some(owner))
             .map(|(index, d)| (d.cell, PlacementStock::Ground(index)));
         let boxes = self.ready_box_units(owner).filter(move |lot| lot.kind == rid)
             .filter_map(move |lot| {
@@ -259,8 +259,7 @@ impl GameWorld {
             self.reserve_installation(index, self.dropped_items[drop].kind, PlacementStock::Ground(drop));
             self.labor_requests[owner as usize].install += 1;
         } else {
-            let owner = self.drop_owner(&self.dropped_items[drop]);
-            self.dropped_items[drop].loot_requested_by = Some(owner);
+            self.dropped_items[drop].loot_requested_by = self.drop_owner(&self.dropped_items[drop]);
         }
     }
 

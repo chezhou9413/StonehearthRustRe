@@ -135,7 +135,7 @@ impl GameWorld {
     pub(super) fn age_meat(&mut self, owner: u8, chance: u8) {
         for i in 0..self.dropped_items.len() {
             let d = &self.dropped_items[i];
-            if self.drop_owner(d) != owner { continue; }
+            if self.drop_owner(d) != Some(owner) { continue; }
             if let Some(expiry) = self.aged_meat_expiry(d.kind, d.food, chance) {
                 self.dropped_items[i].food.expires_at = expiry;
             }

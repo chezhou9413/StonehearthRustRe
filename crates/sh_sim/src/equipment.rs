@@ -210,8 +210,8 @@ impl GameWorld {
             *best = std::cmp::max(*best, grade);
         };
         for d in &self.dropped_items {
-            if self.resources.get(d.kind).meta.equipment.is_some() {
-                record(self.drop_owner(d), d.kind, d.quality);
+            if self.resources.get(d.kind).meta.equipment.is_some() && let Some(owner) = self.drop_owner(d) {
+                record(owner, d.kind, d.quality);
             }
         }
         for f in &self.furniture {

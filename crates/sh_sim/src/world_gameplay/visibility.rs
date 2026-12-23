@@ -104,7 +104,10 @@ impl GameWorld {
                 for (lo, hi) in camp.piece_boxes(data, part) { mark(lo, hi); }
             }
         }
-        for &p in &camp.stores { mark(p, p); }
+        for slot in &camp.store_slots { mark(slot.cell, slot.cell); }
+        for item in &self.dropped_items {
+            if item.camp_loot.is_some_and(|loot| loot.camp == id) { mark(item.cell, item.cell); }
+        }
         for h in self.hostiles.iter().filter(|h| h.camp_id == Some(id)) {
             let p = Vec3::from_array(h.pos).floor().as_ivec3();
             mark(p, p);

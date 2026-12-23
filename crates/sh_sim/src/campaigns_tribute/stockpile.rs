@@ -1,8 +1,11 @@
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::goblin_tribute::{CampStockpile, Rules};
+use sh_assets::vanilla::orc_war::Tier;
 
-use super::{GameWorld, MonsterKind, ResourceId, mission::{Action, Member}};
-use crate::storage::{CarriedItem, ItemQuality};
+use super::{GameWorld, MonsterKind, mission::{Action, Member}};
+use crate::campaigns::{CampKind, CampSlot};
+use crate::resources::CampLoot;
+use crate::storage::CarriedItem;
 use crate::SimEvent;
 
 //移动目标与实际扣货共用同一份货位约束，居民预约后窃贼必须重选。
@@ -13,13 +16,25 @@ fn loose_in_zone(world: &GameWorld, index: usize, zone: u32) -> bool {
 }
 
 impl GameWorld {
-    //预置物从横纵偏移一格处开始摆放，空格与实物分开排列，依次接收后续物资。
-    pub(crate) fn install_raid_stores(&mut self, id: u32, stores: &[CampStockpile]) {
+    //剧情、开发工具和模组生成的同类营地使用相同的物资定义。
+    pub(crate) fn install_raid_stores(&mut self, id: u32, kind: CampKind) {
+        let Some(data) = self.resources.vanilla.clone() else { return };
+        let outpost = &data.tribute.aftermath.outpost;
+        let stores: &[CampStockpile] = match kind {
+            CampKind::GoblinRaidCamp => &data.tribute.stockpiles,
+            CampKind::GoblinWolfOutpost => &[outpost.store, outpost.firewood],
+            CampKind::OgoInvasionCamp => &data.tribute.aftermath.invasion.stores,
+            CampKind::KoboldOutpost => &data.orc_war.camps[&Tier::Green].stores,
+            CampKind::OrcWarchiefFortress => &data.orc_war.camps[&Tier::Warchief].stores,
+            CampKind::Khan(tier) => &data.orc_war.camps[&tier].stores,
+            CampKind::Wild(site) => &data.raid_parties.wild.sites[&site].stores,
+            _ => return,
+        };
         let i = self.enemy_camps.iter().position(|c| c.id == id).unwrap();
         let center = self.enemy_camps[i].center;
-        let mut stock = Vec::new();
-        let mut empty = Vec::new();
-        let mut goods = Vec::new();
+        let mut cells = Vec::new();
+        let mut slots = Vec::new();
+        //预置物按原位置落地，只有堆场部件提供接收赃物的货位。
         for store in stores {
             let [w, h] = store.size.map(i32::from);
             let [fw, fh] = store.filled.map(i32::from);
@@ -31,37 +46,44 @@ impl GameWorld {
                     let Some(p) = self.formation_ground(center, dx as f32, dz as f32) else { continue };
                     let cell = Vec3::from_array(p).floor().as_ivec3();
                     if p == center || self.stockpile_lookup.contains_key(&cell)
-                        || self.is_plot_blocked_by_obstacle(cell) || stock.contains(&cell) || empty.contains(&cell) { continue; }
-                    if let Some(kind) = store.initial && (x0..x0 + fw).contains(&x) && (z0..z0 + fh).contains(&z) {
-                        stock.push(cell);
-                        goods.push(CarriedItem::new(kind, ItemQuality::Normal, 1));
-                    } else {
-                        empty.push(cell);
-                    }
+                        || self.is_plot_blocked_by_obstacle(cell) || cells.contains(&cell) { continue; }
+                    cells.push(cell);
+                    let item = if let Some(kind) = store.initial && (x0..x0 + fw).contains(&x) && (z0..z0 + fh).contains(&z) {
+                        let at = crate::scheduler::place_ground_resource(self, kind, cell, None, None);
+                        self.dropped_items[at].camp_loot = Some(CampLoot { camp: id, lootable: store.lootable, stolen_from: None });
+                        Some(self.dropped_items[at].id)
+                    } else { None };
+                    if store.is_stockpile { slots.push(CampSlot { cell, item }); }
                 }
             }
         }
-        stock.extend(empty);
-        self.enemy_camps[i].stolen_loot = goods;
-        self.enemy_camps[i].stores = stock;
+        self.enemy_camps[i].store_slots = slots;
     }
 
-    //客户端读取敌营里实际存放的物品，不把它们当成本城可用库存。
-    pub fn raid_store_items(&self) -> impl Iterator<Item = (IVec3, ResourceId)> + '_ {
-        self.enemy_camps.iter().flat_map(|c| {
-            c.stores.iter().copied().zip(c.stolen_loot.iter().map(|item| item.resource_id()))
-        })
-    }
-
-    //酋长阵亡或狼笼消失时释放该营地库存，后续清剿不会再次掉落相同的物品。
-    pub(crate) fn release_raid_stores(&mut self, id: u32) {
-        let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == id) else { return };
-        let owner = camp.owner;
-        let slots = std::mem::take(&mut camp.stores);
-        let contents = std::mem::take(&mut camp.stolen_loot);
-        for (slot, item) in slots.into_iter().zip(contents) {
-            crate::scheduler::drop_carried_for(self, slot, item, Some(owner));
+    //送达敌方堆场的赃物保留原件属性，和预置物一样需要主动拾取。
+    pub(crate) fn store_raid_item(&mut self, ci: usize, item: CarriedItem) {
+        let camp = &mut self.enemy_camps[ci];
+        if camp.store_slots.is_empty() {
+            camp.stolen_loot.push(item);
+            return;
         }
+        let slot = camp.store_slots.iter().position(|s| s.item.is_none()).unwrap();
+        let loot = CampLoot { camp: camp.id, lootable: false, stolen_from: Some(camp.owner) };
+        let cell = camp.store_slots[slot].cell;
+        let at = crate::scheduler::place_ground_resource(self, item.resource_id(), cell, None, None);
+        let drop = &mut self.dropped_items[at];
+        drop.camp_loot = Some(loot);
+        drop.quality = item.quality;
+        drop.maker = item.maker;
+        drop.component_id = item.component_id.or(drop.component_id);
+        drop.food = item.food;
+        drop.build_voxels = item.build_voxels;
+        self.enemy_camps[ci].store_slots[slot].item = Some(drop.id);
+    }
+
+    //撤销堆场只停止收货，物品仍留在原地。
+    pub(crate) fn release_raid_stores(&mut self, id: u32) {
+        if let Some(camp) = self.enemy_camps.iter_mut().find(|c| c.id == id) { camp.store_slots.clear(); }
     }
 
     //从营地到堆场边界的距离决定先后顺序，不选邻城、空仓或不可达的地面。
@@ -105,8 +127,7 @@ impl GameWorld {
     //交到营地才产生失窃心情，窃贼在途中被击退时仍可追回原件。
     pub(super) fn deposit_raid_item(&mut self, hi: usize, ci: usize, member: &mut Member, rules: &Rules) {
         let owner = self.enemy_camps[ci].owner;
-        let slot = self.enemy_camps[ci].stolen_loot.len();
-        let Some(&goal) = self.enemy_camps[ci].stores.get(slot) else { return; };
+        let Some(goal) = self.enemy_camps[ci].free_stores().next().map(|s| s.cell) else { return; };
         let h = &mut self.hostiles[hi];
         if member.goal != goal { member.action = None; }
         member.direct(h, goal);
@@ -120,8 +141,9 @@ impl GameWorld {
         }
         member.action = None;
         let item = h.carried_loot.take().unwrap();
-        self.enemy_camps[ci].stolen_loot.push(item);
-        self.events.push(SimEvent::ItemDelivered { pos: Vec3::from_array(h.pos), kind: item.resource_id(), animated: false });
+        let pos = Vec3::from_array(h.pos);
+        self.store_raid_item(ci, item);
+        self.events.push(SimEvent::ItemDelivered { pos, kind: item.resource_id(), animated: false });
         let thoughts = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
         for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != crate::CitizenRace::Construct) {
             crate::survival::add_vanilla_thought(c, thoughts, &rules.orders.theft_thought, "i18n(sim.campaigns_tribute.stack_stolen)", -2, 48.0);

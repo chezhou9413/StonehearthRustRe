@@ -95,12 +95,7 @@ impl Camp {
             let doc = reader.registry.load_merged_json(reader.vfs, file)?;
             for entity in doc["entities"].as_object().ok_or_else(|| invalid(file))?.values() {
                 if entity["lootable"] == true {
-                    let uri = entity["uri"].as_str().ok_or_else(|| invalid(file))?;
-                    let item = reader.resources.find(uri).ok_or_else(|| invalid(uri))?;
-                    let p = &part["position"];
-                    let q = &entity["location"];
-                    let offset = [integer(&p["x"], file)? + integer(&q["x"], file)?, integer(&p["y"], file)? + integer(&q["z"], file)?];
-                    stores.push(CampStockpile { offset, size: [1, 1], initial: Some(item), filled: [1, 1] });
+                    stores.push(CampStockpile::loose(reader, part, entity)?);
                 } else {
                     props.push(Piece::read(reader, part, entity)?);
                 }

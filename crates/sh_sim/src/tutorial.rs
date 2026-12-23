@@ -58,7 +58,7 @@ impl GameWorld {
     fn tutorial_logs(&self) -> u8 {
         let wood = |id| self.tutorial_wood(id);
         let mut count = self.dropped_items.iter()
-            .filter(|d| d.build_voxels == 0 && wood(d.kind) && self.drop_owner(d) == 0).count() as u32;
+            .filter(|d| d.build_voxels == 0 && wood(d.kind) && self.drop_owner(d) == Some(0)).count() as u32;
         for f in self.furniture.iter().filter(|f| f.owner == 0) {
             if let Some(storage) = &f.storage {
                 count += storage.items.iter().filter(|i| i.build_voxels == 0 && wood(i.resource_id()))

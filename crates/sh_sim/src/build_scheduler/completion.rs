@@ -110,7 +110,7 @@ fn recover_materials(world: &mut GameWorld, index: usize) {
         .chain(site.scaffolds.iter().filter(|s| s.built && !s.removed).map(|s| s.cell)).collect();
     let loose: Vec<_> = world.dropped_items.iter().enumerate().filter(|(_, d)| {
         d.stored_slot.is_none() && d.reserved_by.is_none() && support.contains(&(d.cell - IVec3::Y))
-            && world.drop_owner(d) == owner
+            && world.drop_owner(d) == Some(owner)
             && world.resources.get(d.kind).meta.material_mask.contains_all(MaterialMask(MaterialMask::RESOURCE))
     }).map(|(i, _)| i).collect();
     let cells = crate::scheduler::drop_cells(world, camp, loose.len(), Some(owner));

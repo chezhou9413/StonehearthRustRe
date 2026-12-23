@@ -18,7 +18,7 @@ impl GameWorld {
         let mut seeds = BTreeMap::new();
         for d in &self.dropped_items {
             if d.reserved_by.is_none() && self.resources.get(d.kind).meta.unlock_crop.is_some()
-                && self.drop_owner(d) == owner && self.intact_unit(d) {
+                && self.drop_owner(d) == Some(owner) && self.intact_unit(d) {
                 *seeds.entry((d.kind, d.quality)).or_insert(0) += 1;
             }
         }

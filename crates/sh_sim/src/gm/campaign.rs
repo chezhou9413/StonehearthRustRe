@@ -23,6 +23,11 @@ pub(super) struct Fight {
 }
 
 impl super::GmGraphRunner {
+    //独立剧情使用兽人营地时，宝箱由该场战斗的结束条件解锁。
+    pub(crate) fn guarding_camp(&self, id: u32) -> bool {
+        self.fights.values().any(|f| f.camp == Some(id))
+    }
+
     //只在本城有首领战时查找角色模型。
     pub(crate) fn leader_model(&self, id: u32) -> Option<&str> {
         if let Some(model) = self.wave_members.get(&id).and_then(|v| v.model.as_deref()) { return Some(model); }
@@ -91,7 +96,6 @@ impl GameWorld {
             let camp = self.place_enemy_camp(owner, CampKind::Khan(tier), &b.title, center, guards);
             self.enemy_camps.last_mut().unwrap().props = spec.props.iter().map(prop).collect();
             self.tune_story_squad(owner, start, tier, &b.guards);
-            self.install_raid_stores(camp, &spec.stores);
             self.scout_camp(camp);
             Some(camp)
         } else {
@@ -178,7 +182,7 @@ impl GameWorld {
         self.bulletins[0].focus_pos = Some(f.center);
     }
 
-    //战斗结算后释放营地库存，下一节点可以在同一轮接续。
+    //战斗结算后撤销堆场并解锁宝箱，下一节点可以在同一轮接续。
     pub(super) fn step_story_battle(&mut self, owner: u8, id: &str, b: &Battle, now: u64) {
         let f = &self.town(owner).story.gm.fights[id];
         let alive = self.hostiles.iter().any(|h| h.hp > 0.0 && f.boss.map_or(h.wave_id == f.wave, |boss| h.id == boss));
