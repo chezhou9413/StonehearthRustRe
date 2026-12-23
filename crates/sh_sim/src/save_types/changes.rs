@@ -204,7 +204,8 @@ impl GameWorld {
         )) {
             layout.items += 1;
         }
-        if delta.furniture.as_ref().is_some_and(|d| d.changes_cells(&self.furniture, |f| (f.id, f.pos, f.yaw, f.built))) {
+        if delta.furniture.as_ref().is_some_and(|d| d.changes_cells(&self.furniture,
+            |f| (f.id, f.pos, f.yaw, f.built, f.should_restock, f.opening_pile()))) {
             layout.furniture += 1;
         }
         let slots = delta.stockpile_slots.as_ref().is_some_and(|d| d.changes_cells(&self.stockpile_slots, |s| s.cell));

@@ -42,6 +42,7 @@ impl CreatureRef {
 pub(super) struct MovingObjects {
     pub citizens: Vec<VisibleCitizen>,
     pub site_items: Vec<(IVec3, ResourceId, f32)>,
+    pub storage_items: Vec<(usize, ResourceId, glam::Mat4)>,
     sleeping_beds: HashSet<u32>,
     patients: HashSet<u32>,
     carried: sh_sim::nav::FastIdMap<usize>,
@@ -247,18 +248,31 @@ impl VulkanRenderer {
         }
         //配件交接完成后保留落地实物，使用蓝图的楼层和矿井剖切范围。
         self.moving.site_items.clear();
+        self.moving.storage_items.clear();
         let mut request_more = true;
         for &i in &self.scene.furniture.visible {
             let f = &world.furniture[i];
             let delivered = !f.built && f.delivery == sh_sim::installation::Delivery::OnSite;
-            if !request_more && !delivered { continue; }
+            if !request_more && !delivered && f.storage.is_none() { continue; }
             if !self.building_cut.fixture_visible(f, assets.catalog.get(&f.uri)) { continue; }
             if request_more { request_more = request(models, &f.uri); }
+            if f.built && let Some(storage) = &f.storage && storage.used_slots() != 0
+                && let Some(slots) = models.storage_slots.get(&f.uri) {
+                let mut base = self.scene.fixture_models[i];
+                if let Some(height) = world.floating_height(f) { base.w_axis.y += height - f.pos.y; }
+                for (item, &slot) in storage.stored_items().zip(slots) {
+                    self.moving.storage_items.push((i, item.resource_id(), base * slot));
+                }
+            }
             if delivered && world.terrain.fixture_support_at(f.cell - IVec3::Y)
                 && let Some(kind) = models.reserve_model(world, &f.uri) {
                 self.moving.site_items.push((f.cell, kind, f.yaw));
                 if resources > 0 && models.ensure_resource_mesh(device, assets, kind) { resources -= 1; }
             }
+        }
+        for &(_, kind, _) in &self.moving.storage_items {
+            if resources == 0 { break; }
+            if models.ensure_resource_mesh(device, assets, kind) { resources -= 1; }
         }
         for site in world.unfinished_buildings() {
             if self.edited_site == Some(site.id) && site.phase == ConstructionPhase::Designing { continue; }

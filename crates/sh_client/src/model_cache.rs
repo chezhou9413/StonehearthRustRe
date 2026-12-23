@@ -186,6 +186,7 @@ pub struct ModelCache {
     pub(crate) workshop_models: HashMap<String, workshop::WorkshopModel>,
     pub(crate) crafts: craft::Actions,
     pub(crate) door_models: HashMap<String, fixture::DoorModel>,
+    pub(crate) storage_slots: HashMap<String, Vec<Mat4>>,
     //按路径索引手持原点和各套骨架的头部、躯干枢轴。
     equipment_meshes: HashMap<String, [Option<Option<Arc<GpuMesh>>>; 16]>,
     pub rigged_creatures: HashMap<String, Option<RiggedCreature>>,
@@ -658,6 +659,7 @@ impl ModelCache {
             workshop_models: HashMap::new(),
             crafts: craft::Actions::load(assets),
             door_models: HashMap::new(),
+            storage_slots: HashMap::new(),
             equipment_meshes: HashMap::new(),
             rigged_creatures: HashMap::new(),
             tentacle_clips: tentacles::clips(assets)?,
@@ -773,9 +775,9 @@ impl ModelCache {
     }
 
     //资源包未提供专用外观时仍用对应的基础模型。
-    fn base_harvest_mesh(&self, kind: HarvestKind, depleted: bool, season: Season) -> &GpuMesh {
-        match kind {
-            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => &self.fallback_resource_mesh,
+    fn base_harvest_mesh(&self, kind: HarvestKind, depleted: bool, season: Season) -> Option<&GpuMesh> {
+        Some(match kind {
+            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => return None,
             HarvestKind::OakTree(v) => self
                 .oak_trees
                 .get(&(season, v % 3))
@@ -794,8 +796,8 @@ impl ModelCache {
                     &self.silkweed_full
                 }
             }
-            HarvestKind::EvilRoot | HarvestKind::Bramble(_) => panic!("{}", lang::trf("client.model_cache.unable_load_storm_plant_model", &[format_args!("{kind:?}")])),
-        }
+            HarvestKind::EvilRoot | HarvestKind::Bramble(_) => return None,
+        })
     }
 
     //账本配件从营地到工地使用同一个模型，保留原账目供中断时退还。
@@ -832,10 +834,14 @@ impl ModelCache {
         uploaded
     }
 
+    //货架只绘制已经加载的实物，不用原木填满暂时缺少模型的货位。
+    pub fn loaded_resource_mesh(&self, kind: ResourceId) -> Option<&GpuMesh> {
+        self.resource_meshes[kind.0 as usize].as_ref()?.as_deref()
+    }
+
     //网格上传前共用常驻占位模型，上传后按真实模型边界拾取。
     pub fn resource_mesh(&self, kind: ResourceId) -> &GpuMesh {
-        self.resource_meshes[kind.0 as usize].as_ref()
-            .and_then(|entry| entry.as_deref()).unwrap_or(&self.fallback_resource_mesh)
+        self.loaded_resource_mesh(kind).unwrap_or(&self.fallback_resource_mesh)
     }
 
     pub fn crop_model(&self, crop: CropId) -> &CropModel {
@@ -1071,9 +1077,18 @@ impl ModelCache {
             return ready;
         }
         let lamp = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.lamp.is_some());
-        let storage = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.storage.is_some());
-        if entry.is_portal || lamp || storage {
-            let mesh = fixture::preview_mesh(assets, entry)
+        let storage = entry.resource_id.and_then(|id| assets.resources.get(id).meta.storage.as_ref());
+        if entry.is_portal || lamp || storage.is_some() {
+            let data = if let Some(display) = storage.and_then(|s| s.display.as_ref()) && let Some(spec) = spec {
+                fixture::storage_mesh(assets, entry, spec).map(|(mesh, center, fit)| {
+                    match fixture::storage_slots(assets, display, center, fit) {
+                        Ok(slots) => { self.storage_slots.insert(uri.to_owned(), slots); }
+                        Err(e) => log::warn!("无法读取容器 {uri} 的货位，{e}"),
+                    }
+                    mesh
+                })
+            } else { fixture::preview_mesh(assets, entry) };
+            let mesh = data
                 .map(|mut data| {
                     //材质值 0 和 1 已用于普通表面，超过 1 的部分记录玻璃自发光强度。
                     if lamp {
@@ -1209,6 +1224,11 @@ fn load_centered_qb_mesh(
 
 //静态家具缩略图和世界模型共用同一组表面及底面中心。
 fn centered_qb_data(assets: &AssetDatabase, uri: &str) -> Result<MeshData, String> {
+    centered_geometry(assets, uri).map(|(mesh, _)| mesh)
+}
+
+//同时返回居中前的底面中心，挂载在模型上的物品需要做相同的平移。
+fn centered_geometry(assets: &AssetDatabase, uri: &str) -> Result<(MeshData, Vec3), String> {
     let model = assets
         .load_qb(uri)
         .map_err(|e| lang::trf("client.model_cache.loading_central_models_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
@@ -1230,16 +1250,14 @@ fn centered_qb_data(assets: &AssetDatabase, uri: &str) -> Result<MeshData, Strin
         }
         append_mesh(&mut raw, &part);
     }
+    let mut center = Vec3::ZERO;
     if min_x.is_finite() {
-        let cx = (min_x + max_x) * 0.5;
-        let cz = (min_z + max_z) * 0.5;
+        center = Vec3::new((min_x + max_x) * 0.5, min_y, (min_z + max_z) * 0.5);
         for v in &mut raw.vertices {
-            v.position[0] -= cx;
-            v.position[1] -= min_y;
-            v.position[2] -= cz;
+            v.position = (Vec3::from(v.position) - center).to_array();
         }
     }
-    Ok(raw)
+    Ok((raw, center))
 }
 
 //从 scaffolding.qb 中拆出立柱格 (scaffold_0_0_0) 与顶部踏板格 (scaffold_0_top_0)

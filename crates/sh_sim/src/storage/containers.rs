@@ -246,6 +246,12 @@ impl ContainerStorage {
         self.items.len() + self.installation_claims.len() + self.fuel.as_ref().map_or(0, |bin| bin.items.len())
     }
 
+    //预约安装的实物仍在箱中，未送到的预留空位不显示物品。
+    pub fn stored_items(&self) -> impl Iterator<Item = &CarriedItem> {
+        self.items.iter().chain(self.installation_claims.iter().map(|(_, item)| item))
+            .chain(self.fuel.iter().flat_map(|bin| &bin.items))
+    }
+
     #[inline]
     pub fn free_slots(&self) -> usize {
         self.capacity.saturating_sub(self.used_slots() + self.reserved_slots)

@@ -185,6 +185,9 @@ fn dismantle(world: &mut GameWorld, index: usize, mode: Removal) {
     let fixtures: Vec<_> = world.furniture.iter().filter(|f| f.building_id == Some(id)).map(|f| f.id).collect();
     for id in fixtures { world.remove_furniture(id); }
     remove_structures(world, index, &mode, &mut stands);
+    if matches!(mode, Removal::Immediate) || world.buildings[index].debris_settling() {
+        world.restore_building_ground(index);
+    }
     super::teardown::settle_drops(world, &stands, first_new);
     if matches!(mode, Removal::Immediate) {
         world.buildings.remove(index);

@@ -2,7 +2,59 @@ use sh_assets::i18n as lang;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashSet}};
 use glam::{IVec3, Vec3};
 use crate::nav::FailureCooldowns;
-use crate::{ConstructionPhase, ConstructionSite, GameWorld};
+use crate::{ConstructionPhase, ConstructionSite, GameWorld, VoxelMaterial};
+
+impl GameWorld {
+    //地基用土随建筑保管，拆除时原位回填，避免反复开工采出同一块矿。
+    pub(crate) fn clear_building_cell(&mut self, index: usize, cell: IVec3) -> bool {
+        let mat = self.terrain.get(cell.x, cell.y, cell.z);
+        if mat.is_air() || mat == VoxelMaterial::Bedrock || !self.set_terrain_voxel(cell, VoxelMaterial::Air) {
+            return false;
+        }
+        if mat.is_solid() { self.buildings[index].original_ground.push((cell, mat as u8)); }
+        true
+    }
+
+    //最后一层拆完再回填，保留后来修建的实体、梯子和已划定的货位。
+    pub(super) fn restore_building_ground(&mut self, index: usize) {
+        let ground = std::mem::take(&mut self.buildings[index].original_ground);
+        let mut filled = HashSet::with_capacity(ground.len());
+        for (p, mat) in ground {
+            if !self.terrain.is_blocked(p.x, p.y, p.z) && !self.terrain.is_ladder(p.x, p.y, p.z)
+                && !self.stockpile_lookup.contains_key(&p) && self.set_terrain_voxel(p, VoxelMaterial::from_u8(mat)) {
+                filled.insert(p);
+            }
+        }
+        if filled.is_empty() { return; }
+        //取消挖到一半的工地时，坑内的工人、动物和拆出的物品随原地面抬升。
+        let surface = |mut p: IVec3| {
+            if !filled.contains(&p) { return None; }
+            while filled.contains(&p) { p.y += 1; }
+            Some(p.y)
+        };
+        for c in &mut self.citizens {
+            if let Some(y) = surface(c.cell_pos()) {
+                c.pos.y = y as f32;
+                c.path.clear();
+            }
+        }
+        for (pos, path) in self.wild_critters.iter_mut().map(|a| (&mut a.pos, &mut a.path))
+            .chain(self.livestock.iter_mut().map(|a| (&mut a.pos, &mut a.path))) {
+            if let Some(y) = surface(crate::world_gameplay::standing_cell(Vec3::from_array(*pos))) {
+                pos[1] = y as f32;
+                path.clear();
+            }
+        }
+        for d in &mut self.dropped_items {
+            if let Some(y) = surface(d.cell) {
+                d.cell.y = y;
+                d.pos.y = y as f32;
+                d.haul_retry_at = 0.0;
+                self.spatial.layout.items += 1;
+            }
+        }
+    }
+}
 
 //从高处向下剥离地基，同层就近开挖，避免先掏空工人的上层落脚点。
 pub(super) fn pick_cut(world: &GameWorld, site: &ConstructionSite, start: IVec3, pos: Vec3,

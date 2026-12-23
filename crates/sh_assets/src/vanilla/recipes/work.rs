@@ -84,7 +84,7 @@ impl Action {
                 let path = assets.registry.resolve_uri(target, uri)?;
                 let doc = assets.registry.load_merged_json(&assets.vfs, &path)?;
                 let models = EquipmentModels::read(&assets.vfs, &assets.registry, &doc, &path);
-                if models.standard.is_none() {
+                if models.standard.is_empty() {
                     return Err(AssetError::Definition(lang::trf("assets.vanilla.work_props_default_model_missing", &[format_args!("{uri}"), format_args!("{target}")])));
                 }
                 Tool::Item(models)

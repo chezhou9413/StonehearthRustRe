@@ -171,7 +171,7 @@ impl ModelCache {
     pub fn harvest_radius(&self, node: &HarvestNode) -> f32 {
         let index = harvest_bucket(node.kind, node.depleted);
         let radius = |i| {
-            let mesh = self.harvest_batch_mesh(i);
+            let Some(mesh) = self.harvest_batch_mesh(i) else { return 0.0 };
             mesh.model_min.abs().max(mesh.model_max.abs()).length()
         };
         let previous = self.landscape.previous[index];
@@ -181,7 +181,7 @@ impl ModelCache {
     }
 
     //选取与绘制使用同一棵树的换季进度。
-    pub fn harvest_mesh(&self, node: &HarvestNode) -> &GpuMesh {
+    pub fn harvest_mesh(&self, node: &HarvestNode) -> Option<&GpuMesh> {
         self.harvest_batch_mesh(self.landscape.batch(node))
     }
 
@@ -192,8 +192,8 @@ impl ModelCache {
     pub fn harvest_batch(&self, node: &HarvestNode) -> usize { self.landscape.batch(node) }
 
     //当前批次可能是满株、采空或上季外观。
-    pub fn harvest_batch_mesh(&self, index: usize) -> &GpuMesh {
-        if let Some(mesh) = &self.landscape.meshes[index] { return mesh; }
+    pub fn harvest_batch_mesh(&self, index: usize) -> Option<&GpuMesh> {
+        if let Some(mesh) = &self.landscape.meshes[index] { return Some(mesh); }
         let (kind, depleted) = self.harvest_models[index];
         let season = self.landscape.key.map_or(Season::Summer, |(_, season)| season);
         self.base_harvest_mesh(kind, depleted, season)

@@ -215,6 +215,8 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
             out.gathering = Some(rule);
         }
         for (key, mut def) in data.piles {
+            //扩展包也可声明同一套基础资源堆，只有拆取规则相同时才共用。
+            if def.unit.is_none() && out.piles.get(&key).is_some_and(|pile| pile.rate == def.rate) { continue; }
             if !keys.insert(key.clone()) || !furniture(&key) || def.rate == 0 || def.unit.is_some() {
                 return Err(error(&key, lang::tr("assets.activities.invalid_number_resource_stacks_each")));
             }

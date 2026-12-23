@@ -37,7 +37,7 @@
 
 ## 模拟与交互接口
 
-当前接口等级为 11，入口为 `sh_mod_bind_v1`。多配方动力设备需要 `native.min_api = 3`，地图生成回调需要 4，[现场遭遇](Encounters.md#现场遭遇)、作物解锁和[伸缩水管](Water.md#伸缩水管与水闸)需要 5。[栽培容器](Planters.md)的选种指令和人工照料事件需要 6。[设施操作、称号与声望](Activities.md)需要 7。[可玩种族](Kingdoms.md#自定义种族)与种族相关的数值回调需要 8。[跨地图队伍](Gameplay.md#跨地图队伍)与[三维视口](UI.md#三维视口)需要 9。[后台地图结算](Gameplay.md#后台地图结算)需要 10。[批量地图图层](Gameplay.md#批量地图图层)需要 11。纯数据包无需 DLL。存档格式为 12，联机协议为 32。备份存档时需要一并复制同名的 `.regions` 目录。请使用相同版本的客户端、服务端和模组新建地图。具体迁移范围见 [ACE 迁移清单](ACE-Roadmap.md)。
+当前接口等级为 11，入口为 `sh_mod_bind_v1`。多配方动力设备需要 `native.min_api = 3`，地图生成回调需要 4，[现场遭遇](Encounters.md#现场遭遇)、作物解锁和[伸缩水管](Water.md#伸缩水管与水闸)需要 5。[栽培容器](Planters.md)的选种指令和人工照料事件需要 6。[设施操作、称号与声望](Activities.md)需要 7。[可玩种族](Kingdoms.md#自定义种族)与种族相关的数值回调需要 8。[跨地图队伍](Gameplay.md#跨地图队伍)与[三维视口](UI.md#三维视口)需要 9。[后台地图结算](Gameplay.md#后台地图结算)需要 10。[批量地图图层](Gameplay.md#批量地图图层)需要 11。纯数据包无需 DLL。存档格式为 13，联机协议为 35。备份存档时需要一并复制同名的 `.regions` 目录。请使用相同版本的客户端、服务端和模组新建地图。具体迁移范围见 [ACE 迁移清单](ACE-Roadmap.md)。
 
 已有职业也可以兼做工匠。给职业定义补上 `crafter.recipe_list`、`stonehearth:task_groups:crafting` 和每个可制作等级的 `xp_rewards.craft_level_N`，工坊、排单和补货就会使用合并后的配方表。王国专属职业可分别提供配方表。
 

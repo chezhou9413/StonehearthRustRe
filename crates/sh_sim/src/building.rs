@@ -138,6 +138,8 @@ pub struct ConstructionSite {
     pub fixtures: Vec<SiteFixture>,
     pub clear_nodes: Vec<u32>,
     pub excavation: Vec<crate::mining::MiningCell>,
+    //只保留施工实际移走的地形，竣工清理工单时仍需留给拆除使用。
+    pub(crate) original_ground: Vec<(IVec3, u8)>,
     #[serde(skip)]
     pub mesh_dirty: bool,
     //正常砌筑只记录本帧变动的世界高度，读档、拆除和替换图纸仍整栋重建。
@@ -178,6 +180,7 @@ impl ConstructionSite {
             ladders: if geometry { self.ladders.clone() } else { Vec::new() },
             fixtures: if geometry { self.fixtures.clone() } else { Vec::new() },
             clear_nodes: self.clear_nodes.clone(), excavation: self.excavation.clone(),
+            original_ground: if geometry { self.original_ground.clone() } else { Vec::new() },
             free_build: self.free_build, missing_reason: self.missing_reason.clone(),
             paused_resume_phase: self.paused_resume_phase, unreachable_cells: self.unreachable_cells.clone(),
             plan: Default::default(), value: Default::default(), territory: Default::default(),
@@ -262,6 +265,7 @@ impl ConstructionSite {
             fixtures,
             clear_nodes: Vec::new(),
             excavation: Vec::new(),
+            original_ground: Vec::new(),
             mesh_dirty: true,
             changed_rows: Vec::new(),
             free_build: false,

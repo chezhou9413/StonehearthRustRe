@@ -102,6 +102,7 @@ impl GameWorld {
         self.check_removal(original, &removed)?;
         shape.check_remodel(self, bp, &site, &old)?;
         self.remove_remodel_cells(i, removed);
+        site.original_ground = std::mem::take(&mut self.buildings[i].original_ground);
         if !work { site.phase = ConstructionPhase::Completed; }
         site.recount_structure(&self.resources);
         self.buildings[i] = site;

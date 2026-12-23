@@ -16,7 +16,7 @@ fn ace_work_effects() {
         assert!(action.female.as_ref().unwrap().duration_sec() > 0.0, "{name}");
         for item in &action.attachments {
             if let Tool::Item(model) = &item.tool {
-                db.load_qb(model.standard.as_ref().unwrap()).unwrap();
+                db.load_qb(model.standard.first().unwrap()).unwrap();
             }
         }
         if name.starts_with("treading_") {

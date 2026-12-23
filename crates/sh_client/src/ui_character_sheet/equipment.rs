@@ -122,7 +122,7 @@ fn draw_slot_card(
         .map(|id| picker::waiting(world, c, id));
     let issued = world.issued_gear(c, slot).filter(|piece| {
         (slot != GearSlot::Torso || c.outfit_style == sh_sim::OutfitStyle::JobDefault)
-            && (piece.models.standard.is_some() || piece.display_name.is_some())
+            && (!piece.models.standard.is_empty() || piece.display_name.is_some())
     });
     let filled = equipped.is_some() || issued.is_some();
     let quality = equipped.map_or(ItemQuality::Normal, |it| it.quality);
@@ -166,7 +166,7 @@ fn draw_slot_card(
         item::badge(ui, tex, assets, Rect::from_min_size(icon_r.min - vec2(2.0, 2.0), Vec2::splat(18.0)), it.quality);
     } else if let Some(piece) = issued && let Some(icon) = piece.icon.as_deref()
         .and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path))
-        .or_else(|| tex.subject_icon(ui.ctx(), assets, piece.models.standard.as_deref()?)) {
+        .or_else(|| tex.subject_icon(ui.ctx(), assets, piece.models.standard.first()?)) {
         paint_icon_contain(ui.painter(), icon_r.shrink(3.0), &icon, Color32::WHITE);
     } else {
         ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, slot.label(), control_font(12.0), Color32::from_rgb(120, 110, 94));

@@ -321,7 +321,7 @@ pub fn draw_original_unit_frame(
                     lang::trf("ui.hud.wildlife_life", &[format_args!("{:.0}", hp.ceil()), format_args!("{:.0}", max_hp.ceil())])
                 } else { lang::tr("ui.hud.wildlife").to_owned() },
                 pet_line,
-                None,
+                tex.subject_icon(ctx, assets, w.qb_path(world)),
                 usize::from(person.is_some()) + usize::from(person.is_some_and(|c| c.owner == owner)),
             )
         }
@@ -390,7 +390,7 @@ pub fn draw_original_unit_frame(
                         format_args!("{:.0}", (1.0 - effect.speed) * 100.0),
                         format_args!("{status}")])
                 } else { status },
-                None,
+                tex.subject_icon(ctx, assets, a.stage(&world.resources).model(a.id, a.renewal_left > 0.0, world.biome)),
                 usize::from(a.can_slaughter(&world.resources) || a.slaughter_marked),
             )
         }

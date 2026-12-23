@@ -2,6 +2,7 @@ use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{Mat4, Vec3};
 use sh_assets::{AssetDatabase, catalog::CatalogEntry, rig::{RigAnimation, RigSkeleton, normalize_bone_name}};
 use sh_assets::vanilla::fixtures::DoorSpec;
+use sh_assets::vanilla::items::{FurnitureSpec, StorageDisplay};
 
 use super::{GpuMesh, MeshData, RiggedPart, append_mesh, build_qb_matrix_mesh};
 
@@ -72,17 +73,7 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
     } else if spec.is_portal || spec.workshop.is_some() {
         return combine(assets, entry, None, &[], |_, _| {});
     } else if spec.blocks_walk && entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.storage.is_some()) {
-        //箱体网格保持底面居中，只收紧会伸进相邻墙格的箱盖和包边。
-        let mut mesh = super::centered_qb_data(assets, &entry.qb_path)?;
-        let (lo, hi) = spec.fixture_bounds(0);
-        let turn = glam::Quat::from_rotation_y(entry.model_yaw);
-        let half = (hi - lo).as_vec3() * 0.5;
-        let extent = mesh.vertices.iter().fold(Vec3::ZERO, |bound, v| {
-            bound.max((turn * Vec3::from(v.position)).abs() * entry.scale)
-        });
-        let fit = (half.x / extent.x).min(half.z / extent.z).min(1.0);
-        for v in &mut mesh.vertices { v.position = (Vec3::from(v.position) * fit).to_array(); }
-        return Ok(mesh);
+        return storage_mesh(assets, entry, spec).map(|(mesh, _, _)| mesh);
     } else {
         return super::centered_qb_data(assets, &entry.qb_path);
     };
@@ -91,6 +82,40 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
     let path = animation_path(assets, &effect, folder)?;
     let clip = assets.load_animation("preview", &path).map_err(|e| e.to_string())?;
     combine(assets, entry, Some(&rig), &[&clip], |_, _| {})
+}
+
+//箱体底面居中，收紧伸进相邻墙格的包边时让货位等比缩放。
+pub(super) fn storage_mesh(assets: &AssetDatabase, entry: &CatalogEntry, spec: &FurnitureSpec)
+    -> Result<(MeshData, Vec3, f32), String> {
+    let (mut mesh, center) = super::centered_geometry(assets, &entry.qb_path)?;
+    if !spec.blocks_walk { return Ok((mesh, center, 1.0)); }
+    let (lo, hi) = spec.fixture_bounds(0);
+    let turn = glam::Quat::from_rotation_y(entry.model_yaw);
+    let half = (hi - lo).as_vec3() * 0.5;
+    let extent = mesh.vertices.iter().fold(Vec3::ZERO, |bound, v| {
+        bound.max((turn * Vec3::from(v.position)).abs() * entry.scale)
+    });
+    let fit = (half.x / extent.x).min(half.z / extent.z).min(1.0);
+    for v in &mut mesh.vertices { v.position = (Vec3::from(v.position) * fit).to_array(); }
+    Ok((mesh, center, fit))
+}
+
+//按挂点编号读取待机首帧，货位的位置、旋转和比例只在加载家具时计算一次。
+pub(super) fn storage_slots(assets: &AssetDatabase, display: &StorageDisplay, center: Vec3, fit: f32)
+    -> Result<Vec<Mat4>, String> {
+    let folder = display.rig.rsplit_once('/').ok_or_else(|| format!("骨架缺少目录 {}", display.rig))?.0;
+    let rig = assets.load_rig(&display.rig).map_err(|e| e.to_string())?;
+    let path = animation_path(assets, &display.idle, folder)?;
+    let clip = assets.load_animation("storage", &path).map_err(|e| e.to_string())?;
+    let mut slots = Vec::new();
+    for name in rig.bones.keys() {
+        let Some(i) = name.strip_prefix("ATTITEM").and_then(|s| s.parse::<usize>().ok()) else { continue };
+        let pose = clip.sample_bone(name, 0.0).ok_or_else(|| format!("{path} 缺少货位 {name}"))?;
+        let pos = pose.pos + rig.root_pivot - center;
+        slots.push((i, Mat4::from_scale_rotation_translation(pose.scale * fit, pose.rot, pos * fit)));
+    }
+    slots.sort_unstable_by_key(|&(i, _)| i);
+    Ok(slots.into_iter().map(|(_, mat)| mat).collect())
 }
 
 //先取出各部件的局部网格，再按原始枢轴组合为静止模型。

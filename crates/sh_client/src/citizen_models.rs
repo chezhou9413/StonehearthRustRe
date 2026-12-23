@@ -151,17 +151,7 @@ fn outfit_qb_candidates(key: CitizenVisualKey) -> Vec<String> {
                 list.push(base.to_string());
             }
         }
-        OutfitStyle::Winter => {
-            match (r, f) {
-                (CitizenRace::Rabbit, true) => list.push("stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit_rabbit_female.qb".into()),
-                (CitizenRace::Rabbit, false) => list.push("stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit_rabbit_male.qb".into()),
-                (CitizenRace::Orc, true) => list.push("stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit_orc_female.qb".into()),
-                (CitizenRace::Orc, false) => list.push("stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit_orc_male.qb".into()),
-                (_, true) => list.push("stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit_female.qb".into()),
-                _ => {}
-            }
-            list.push("stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit.qb".into());
-        }
+        OutfitStyle::Winter | OutfitStyle::Northern => {}
         OutfitStyle::Fine => {
             match (r, f) {
                 (CitizenRace::Rabbit, true) => list.push("stonehearth/jobs/worker/worker_outfit_2/worker_outfit_2_rabbit_female.qb".into()),
@@ -190,12 +180,6 @@ fn outfit_qb_candidates(key: CitizenVisualKey) -> Vec<String> {
                 _ => {}
             }
             list.push(format!("{p}.qb"));
-        }
-        OutfitStyle::Northern => {
-            if f {
-                list.push("northern_alliance/jobs/worker/winter_worker_outfit/winter_worker_outfit_female.qb".into());
-            }
-            list.push("northern_alliance/jobs/worker/winter_worker_outfit/winter_worker_outfit.qb".into());
         }
         OutfitStyle::ArmorCloth => {
             if r == CitizenRace::Orc {
@@ -286,7 +270,12 @@ pub fn build_citizen_variant(
 
     //护甲模型含独立的手指、肩膀和脚部矩阵，按职业服装的方式逐骨骼合并。
     let job = key.job.catalog_alias(&assets.vanilla.jobs);
-    let clothes = if let Some(id) = key.armor {
+    let outfit = key.armor.or_else(|| match key.outfit {
+        OutfitStyle::Northern => assets.resources.find("northern_alliance:worker:outfit:winter"),
+        OutfitStyle::Winter => assets.resources.find("stonehearth:worker:outfit:winter"),
+        _ => None,
+    });
+    let clothes = if let Some(id) = outfit {
         assets.resources.get(id).meta.equipment.as_ref().map(|e| &e.models)
     } else if key.outfit == OutfitStyle::JobDefault && key.job != JobId::Worker {
         assets.vanilla.jobs.get(key.kingdom, job)
@@ -302,11 +291,16 @@ pub fn build_citizen_variant(
     let costume = custom.and_then(|d| d.outfits.get(job)).or_else(|| {
         goblin.map(|g| g.outfits.get(job).unwrap_or(&g.outfits["stonehearth:jobs:worker"]))
     });
+    let layers = clothes.map_or(&[][..], |m| equipment::layers(m, key.race, key.is_female));
     let mut outfit_opt = if key.child { None } else if let Some(outfit) = costume.filter(|_| key.armor.is_none()) {
         let path = if key.is_female { outfit.female.as_ref().unwrap_or(&outfit.body) } else { &outfit.body };
         Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_professional_clothing_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
-    } else if let Some(path) = clothes.and_then(|m| equipment::variant(m, key.race, key.is_female)) {
-        Some(assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_professional_clothing_failed", &[format_args!("{path}"), format_args!("{e}")]))?)
+    } else if let Some((first, rest)) = layers.split_first() {
+        //冬装的耳罩、兜帽和外套是并列模型，按清单合并后再绑定各自骨骼。
+        let load = |path: &str| assets.load_qb(path).map_err(|e| lang::trf("client.citizen_models.loading_professional_clothing_failed", &[format_args!("{path}"), format_args!("{e}")]));
+        let mut outfit = load(first)?;
+        for path in rest { outfit.matrices.extend(load(path)?.matrices); }
+        Some(outfit)
     } else if key.race != CitizenRace::Construct {
         load_first_qb(assets, &outfit_qb_candidates(key))
     } else { None };
@@ -366,7 +360,8 @@ pub fn build_citizen_variant(
                 .load_qb(&format!("stonehearth/entities/humans/{gdir}/eyes.qb"))
                 .map_err(|e| lang::trf("client.citizen_models.failed_load_human_eyes", &[format_args!("{e}")]))?;
             //职业服装也可能自带帽子，按实际穿戴的模型决定是否显示发型。
-            let has_hat = outfit_opt.as_ref().is_some_and(|outfit| outfit.matrices.iter().any(|m| m.name == "hat"));
+            let has_hat = !clothes.is_some_and(|m| m.transparent)
+                && outfit_opt.as_ref().is_some_and(|outfit| outfit.matrices.iter().any(|m| m.name == "hat"));
             let mut hair = if key.covered_hair || has_hat { None } else {
                 spec.hair_model_path().and_then(|p| assets.load_qb(p).ok())
             };

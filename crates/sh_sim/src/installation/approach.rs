@@ -3,7 +3,7 @@ use glam::IVec3;
 
 use super::{Delivery, ItemSource};
 use crate::build_scheduler::stations;
-use crate::pathfinder::find_path_to_any;
+use crate::pathfinder::{find_path_to_any, work_path};
 use crate::scheduler::interrupt_citizen_task;
 use crate::{AnimState, CitizenTask, GameWorld, PartyOrder};
 
@@ -57,12 +57,12 @@ impl GameWorld {
         stations::blocking_citizen(self, cell, yaw, Some(spec))
     }
 
-    //取件与送达分别选路。新墙截断旧路径时，保留订单和手中实物，改走仍可到达的一侧。
+    //取件和送达都沿实际连通的分块寻路，长途搬运保留梯子和地下通路。
     fn route_installation(&mut self, i: usize, goals: &[IVec3], budget: &mut usize) -> bool {
         if *budget == 0 { return false; }
         *budget -= 1;
         let start = self.citizens[i].cell_pos();
-        let Some(path) = find_path_to_any(&self.terrain, start, goals) else {
+        let Some(path) = work_path(self, start, goals) else {
             interrupt_citizen_task(self, i, true);
             return false;
         };

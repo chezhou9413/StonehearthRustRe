@@ -189,7 +189,7 @@ impl SceneIndex {
                     self.pending_landmarks.push((i, id));
                 }
                 let spec = kind.and_then(|id| world.resources.get(id).meta.furniture.as_ref());
-                if f.should_restock || moving.contains(&f.id) {
+                if f.should_restock || f.opening_pile() || moving.contains(&f.id) {
                     let height = spec.map_or(1, |s| s.collision_max.y.max(1));
                     self.marked_furniture.push((i, pos + Vec3::Y * height as f32));
                 }

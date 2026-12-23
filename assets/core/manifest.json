@@ -1,5 +1,6 @@
 {
   "native": { "library": "bin/sh_core.dll", "defs": "data/native.json", "min_api": 1 },
+  "activity_defs": "file(data/defs/activities.json)",
   "info": {
     "name": "i18n(sh_core:info.name)",
     "namespace": "sh_core",

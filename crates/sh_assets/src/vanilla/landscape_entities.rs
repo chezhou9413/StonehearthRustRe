@@ -66,9 +66,9 @@ pub struct LandscapeEntity {
 }
 
 impl LandscapeEntity {
-    //只有声明过对应群系的植株才换季，采空状态优先。
+    //采空外观只在有独立模型时替换本体。果实单独挂载的树仍保留当季树冠。
     pub fn appearance(&self, biome: BiomeKind, season: Season, depleted: bool) -> Option<&str> {
-        if depleted { return self.depleted.as_deref(); }
+        if depleted && let Some(model) = &self.depleted { return Some(model); }
         self.seasonal.iter().find(|(b, _)| *b == biome)
             .and_then(|(_, models)| models[season as usize].as_deref()).or(self.model.as_deref())
     }

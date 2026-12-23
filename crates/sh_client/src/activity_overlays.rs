@@ -183,8 +183,8 @@ impl ActivityOverlays {
         };
         for node in world.marked_harvest_nodes().filter(|node| cut.entity_visible(node.cell))
         {
-            let height =
-                (models.harvest_mesh(node).model_height + 4.0) * node.scale;
+            let Some(mesh) = models.harvest_mesh(node) else { continue };
+            let height = (mesh.model_height + 4.0) * node.scale;
             let layer = if node.transplant_target().is_some() {
                 7
             } else if node.uproot {
@@ -221,7 +221,8 @@ impl ActivityOverlays {
         for &(index, anchor) in &scene.marked_furniture {
             let f = &world.furniture[index];
             if cut.entity_visible(f.cell) {
-                add(anchor, -20.0, layer_for(if f.should_restock { 6 } else { 7 }, Some(f.owner)), SelectedTarget::Furniture(f.id));
+                let layer = if f.opening_pile() { 1 } else if f.should_restock { 6 } else { 7 };
+                add(anchor, -20.0, layer_for(layer, Some(f.owner)), SelectedTarget::Furniture(f.id));
             }
         }
         for zone in world.farm_zones.iter().filter(|zone| zone.owner == world.viewer && !zone.has_set_crop && zone.crop.is_none()) {

@@ -241,7 +241,7 @@ pub(super) fn pick_world_target(
         if !renderer.mining_cut.entity_visible(node.cell) { continue; }
         let hit = match node.kind {
             HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => {
-                let mesh = models.harvest_mesh(node);
+                let Some(mesh) = models.harvest_mesh(node) else { continue };
                 let inv = glam::Quat::from_rotation_y(-node.yaw);
                 ray_box_hit(inv * (origin - node.pos), inv * dir, mesh.model_min * node.scale, mesh.model_max * node.scale)
             }

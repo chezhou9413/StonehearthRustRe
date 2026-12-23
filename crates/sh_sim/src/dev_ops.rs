@@ -9,7 +9,6 @@ use crate::farming::FarmPlotState;
 use crate::jobs::JobId;
 use crate::resources::SimEvent;
 use crate::survival::{compute_town_morale, compute_town_net_worth, upsert_thought};
-use crate::voxel_world::VoxelMaterial;
 use crate::world::GameWorld;
 
 mod units;
@@ -361,7 +360,7 @@ impl GameWorld {
             v.placed = true;
             v.reserved_by = None;
             let cell = v.world_cell;
-            self.set_terrain_voxel(cell, VoxelMaterial::Air);
+            self.clear_building_cell(idx, cell);
             self.terrain.add_built_solid(cell);
         }
         let center;

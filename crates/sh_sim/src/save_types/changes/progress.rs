@@ -64,6 +64,7 @@ pub(super) struct SiteProgress {
     ladders: Option<ListChanges<LadderCell>>,
     fixtures: Option<ListChanges<SiteFixture>>,
     excavation: Option<ListChanges<MiningCell>>,
+    original_ground: Option<ListChanges<(IVec3, u8)>>,
     clear_nodes: Option<ListChanges<u32>>,
     unreachable_cells: Option<ListChanges<IVec3>>,
     missing_reason: Option<String>,
@@ -90,17 +91,18 @@ impl SiteProgress {
         let ladders = ListChanges::collect(&mut old.ladders, &site.ladders, Clone::clone);
         let fixtures = ListChanges::collect(&mut old.fixtures, &site.fixtures, Clone::clone);
         let excavation = ListChanges::collect(&mut old.excavation, &site.excavation, Clone::clone);
+        let original_ground = ListChanges::collect(&mut old.original_ground, &site.original_ground, Clone::clone);
         let clear_nodes = ListChanges::collect(&mut old.clear_nodes, &site.clear_nodes, Clone::clone);
         let unreachable_cells = ListChanges::collect(&mut old.unreachable_cells, &site.unreachable_cells, Clone::clone);
         if voxels.is_some() || scaffolds.is_some() || ladders.is_some() || fixtures.is_some()
-            || excavation.is_some() || clear_nodes.is_some() || unreachable_cells.is_some()
+            || excavation.is_some() || original_ground.is_some() || clear_nodes.is_some() || unreachable_cells.is_some()
             || old.missing_reason != site.missing_reason || old.unveil != site.unveil
             || old.demolition_time != site.demolition_time {
             old.missing_reason.clone_from(&site.missing_reason);
             old.unveil = site.unveil;
             old.demolition_time = site.demolition_time;
             out.push(Self {
-                index, id: site.id, voxels, scaffolds, ladders, fixtures, excavation, clear_nodes, unreachable_cells,
+                index, id: site.id, voxels, scaffolds, ladders, fixtures, excavation, original_ground, clear_nodes, unreachable_cells,
                 missing_reason: site.missing_reason.clone(), demolition_time: site.demolition_time, unveil: site.unveil,
             });
         }
@@ -157,6 +159,7 @@ impl SiteProgress {
             && (self.excavation.is_some() || self.fixtures.is_some() || geometry);
         if let Some(d) = self.fixtures { d.apply(&mut site.fixtures)?; }
         if let Some(d) = self.excavation { d.apply(&mut site.excavation)?; }
+        if let Some(d) = self.original_ground { d.apply(&mut site.original_ground)?; }
         if let Some(d) = self.clear_nodes { d.apply(&mut site.clear_nodes)?; }
         if let Some(d) = self.unreachable_cells { d.apply(&mut site.unreachable_cells)?; }
         site.missing_reason = self.missing_reason;

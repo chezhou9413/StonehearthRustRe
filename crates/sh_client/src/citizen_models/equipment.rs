@@ -56,16 +56,23 @@ pub(super) fn models_for<'a>(world: &'a GameWorld, c: &Citizen, slot: GearSlot) 
     }
 }
 
-//兔人与兽人使用实体指定的模型，缺少专属外观时沿用基础人形。
-pub(super) fn variant(models: &EquipmentModels, race: CitizenRace, female: bool) -> Option<&str> {
-    let specific = match (race, female) {
+//先按种族和性别选定整套部件，避免在不同款式间混用衣服和配饰。
+pub(super) fn layers(models: &EquipmentModels, race: CitizenRace, female: bool) -> &[String] {
+    let specific: &[String] = match (race, female) {
         (CitizenRace::Rabbit, true) => &models.rabbit_female,
         (CitizenRace::Rabbit, false) => &models.rabbit_male,
         (CitizenRace::Orc, true) => &models.orc_female,
         (CitizenRace::Orc, false) => &models.orc_male,
-        _ => &None,
+        _ => &[],
     };
-    specific.as_deref().or(if female { models.female.as_deref() } else { None }).or(models.standard.as_deref())
+    if !specific.is_empty() { specific }
+    else if female && !models.female.is_empty() { &models.female }
+    else { &models.standard }
+}
+
+//手持工具和单骨骼挂件使用主模型。
+pub(super) fn variant(models: &EquipmentModels, race: CitizenRace, female: bool) -> Option<&str> {
+    layers(models, race, female).first().map(String::as_str)
 }
 
 //护甲已按部件合入人物模板，这里只返回单个骨骼携带的装备。

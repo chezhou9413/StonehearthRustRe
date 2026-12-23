@@ -51,7 +51,7 @@ impl ResourceDef {
     }
 }
 
-// 箱柜容器附加属性（来自 stonehearth:storage）
+//箱柜的容量、筛选和实物展示由储存组件指定。
 #[derive(Debug, Clone)]
 pub struct StorageSpec {
     pub capacity: usize,
@@ -60,6 +60,14 @@ pub struct StorageSpec {
     pub sale_storage: bool,
     pub is_output_box: bool,
     pub single_filter: bool,
+    pub display: Option<StorageDisplay>,
+}
+
+//只读取声明展示内容的容器所用的骨架和待机动作。
+#[derive(Debug, Clone)]
+pub struct StorageDisplay {
+    pub rig: String,
+    pub idle: String,
 }
 
 // 灯具与照明附加属性（来自 stonehearth:lamp / stonehearth:firepit）
@@ -757,16 +765,24 @@ pub(super) fn extract_qb_path(vfs: &ModVfs, registry: &ModRegistry, doc: &Value,
 
 //摆放和使用状态按同一套规则解析模型的相对路径。
 pub(super) fn variant_qb_path(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, base: &str, variant: &str) -> Option<String> {
-    let models = doc["components"]["model_variants"].get(variant)?.get("models")?;
-    let first = match models {
-        Value::Array(arr) => arr.first()?,
-        Value::String(_) => models,
-        _ => return None,
-    };
-    let uri = match first {
+    model_path(vfs, registry, base, variant_models(doc, variant).first()?)
+}
+
+//同一个外观可由多层模型组成，每一层也可单独声明候选模型。
+fn variant_models<'a>(doc: &'a Value, variant: &str) -> &'a [Value] {
+    match &doc["components"]["model_variants"][variant]["models"] {
+        Value::Array(arr) => arr,
+        model @ Value::String(_) => std::slice::from_ref(model),
+        _ => &[],
+    }
+}
+
+//单个随机模型组只取一个外观，不把整组候选叠到一起。
+fn model_path(vfs: &ModVfs, registry: &ModRegistry, base: &str, model: &Value) -> Option<String> {
+    let uri = match model {
         Value::String(s) => s.as_str(),
         Value::Object(obj) if obj.get("type").and_then(Value::as_str) == Some("one_of") => {
-            first.pointer("/items/0")?.as_str()?
+            model.pointer("/items/0")?.as_str()?
         }
         Value::Object(obj) => obj.get("value").and_then(|v| v.as_str())?,
         _ => return None,
@@ -829,12 +845,22 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
     })
 }
 
+//封闭箱柜不需要加载货位模型。
 fn parse_storage_spec(root_doc: &Value) -> Option<StorageSpec> {
     let st = root_doc.pointer("/components/stonehearth:storage")?;
     let typ = st.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let cap = st.get("capacity").and_then(|v| v.as_u64()).unwrap_or(16) as usize;
     let public = st.get("public").and_then(Value::as_bool).unwrap_or(true);
+    let parts = &root_doc["components"];
+    let display = match (st["render_contents"].as_bool(), parts["render_info"]["animation_table"].as_str(),
+        parts["effect_list"]["default"].as_str()) {
+        (Some(true), Some(rig), Some(idle)) => Some(StorageDisplay {
+            rig: rig.trim_start_matches('/').to_owned(), idle: idle.trim_start_matches('/').to_owned(),
+        }),
+        _ => None,
+    };
     Some(StorageSpec {
+        display,
         capacity: cap,
         is_input_bin: typ == "input_crate",
         public,

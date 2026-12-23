@@ -52,6 +52,7 @@ impl GameWorld {
             }
             self.furniture[idx].activity = None;
         }
+        self.spatial.layout.furniture += 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
@@ -60,11 +61,15 @@ impl GameWorld {
         open: bool, layer: std::ops::Range<i32>) -> usize {
         let defs = &self.resources.activities.piles;
         if defs.is_empty() { return 0; }
+        let (min, max) = (a.min(b), a.max(b));
         let ids: Vec<_> = self.furniture.iter().enumerate().filter_map(|(idx, f)| {
-            (f.built && !f.should_restock && f.opening_pile() != open && owner.is_none_or(|id| f.owner == id)
-                && layer.contains(&f.cell.y) && (a.x.min(b.x)..=a.x.max(b.x)).contains(&f.cell.x)
-                && (a.y.min(b.y)..=a.y.max(b.y)).contains(&f.cell.z)
-                && defs.contains_key(&f.uri) && (!open || f.reserved_by.is_none() && f.activity.is_none())
+            if !f.built || f.should_restock || f.opening_pile() == open || owner.is_some_and(|id| f.owner != id)
+                || !layer.contains(&f.cell.y) || !defs.contains_key(&f.uri)
+                || open && (f.reserved_by.is_some() || f.activity.is_some()) { return None; }
+            //多格资源堆框到任意占地即可，所在高度仍按堆底判断。
+            let (lo, hi) = f.shape(&self.resources)?.fixture_bounds(f.yaw.to_degrees().round() as i32);
+            (f.cell.x + lo.x <= max.x && f.cell.x + hi.x > min.x
+                && f.cell.z + lo.z <= max.y && f.cell.z + hi.z > min.y
                 && !self.fixture_relocating(f.id) && !self.dismantling_fixture(f)).then_some(idx)
         }).collect();
         for &idx in &ids { self.order_pile(idx, open.then_some(true)); }
@@ -103,6 +108,7 @@ impl GameWorld {
                 more = true;
             } else {
                 f.activity = None;
+                self.spatial.layout.furniture += 1;
             }
         } else {
             store.piles.remove(&id);

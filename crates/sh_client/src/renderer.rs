@@ -676,13 +676,14 @@ impl VulkanRenderer {
                 tint,
             });
             let highlight = vine.filter(|_| self.highlighted_vines.2.contains(&node.id)).unwrap_or(node.id);
-            if let Some(color) = selection.item_color(SelectedTarget::HarvestNode(highlight), tint) {
-                highlighted.push(models.harvest_batch_mesh(b_idx), *model, color);
+            if let Some(color) = selection.item_color(SelectedTarget::HarvestNode(highlight), tint)
+                && let Some(mesh) = models.harvest_batch_mesh(b_idx) {
+                highlighted.push(mesh, *model, color);
             }
         }
         for (i, instances) in harvest_buckets.iter().enumerate() {
             if instances.is_empty() { continue; }
-            let mesh = models.harvest_batch_mesh(i);
+            let Some(mesh) = models.harvest_batch_mesh(i) else { continue };
             push_bucket(&mut self.instance_staging, instances, mesh, &mut main_draws, &mut shadow_draws);
         }
 
@@ -1124,6 +1125,20 @@ impl VulkanRenderer {
                     tint: vision.probe.tint(item.cell, [1.0, 1.0, 1.0, 0.0]),
                 },
             );
+        }
+
+        //将物品底面中心落在货位上，跟随容器转向、光照和选中轮廓。
+        for &(index, kind, slot) in &self.moving.storage_items {
+            let Some(mesh) = models.loaded_resource_mesh(kind) else { continue };
+            let f = &world.furniture[index];
+            let center = ((mesh.model_min + mesh.model_max) * 0.5).with_y(mesh.model_min.y);
+            let scale = world.resources.get(kind).iconic_scale / 0.1;
+            let model = slot * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(-center);
+            let tint = vision.probe.tint(f.cell, [1.0, 1.0, 1.0, 0.0]);
+            if let Some(color) = selection.item_color(SelectedTarget::Furniture(f.id), tint) {
+                highlighted.push(mesh, model, color);
+            }
+            push_res_instance(kind, InstanceRaw { model: model.to_cols_array_2d(), tint });
         }
 
         //到场待装的配件按物品比例摆放。安装完成后只绘制正式家具。

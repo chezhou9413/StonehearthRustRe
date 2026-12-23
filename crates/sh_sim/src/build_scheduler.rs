@@ -217,11 +217,12 @@ fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize,
     let owner = world.citizens[c_idx].work_player();
     match kind {
         BuildWorkKind::DigFoundation { site_id, idx } => {
-            if let Some(cut) = world.building_mut(site_id).and_then(|s| s.excavation.get_mut(idx)) {
+            if let Some(index) = world.building_index(site_id)
+                && let Some(cut) = world.buildings[index].excavation.get_mut(idx) {
                 let cell = cut.cell;
                 cut.done = true;
                 cut.reserved_by = None;
-                world.complete_mine_voxel(cell, c_idx);
+                if world.clear_building_cell(index, cell) { world.record_excavation(cell, c_idx); }
             }
         }
         BuildWorkKind::BuildStandaloneLadder { .. } | BuildWorkKind::TeardownStandaloneLadder { .. } =>

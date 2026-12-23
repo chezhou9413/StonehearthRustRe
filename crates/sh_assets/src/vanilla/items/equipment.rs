@@ -45,25 +45,28 @@ impl Rebuke {
 //职业配装和仓库装备共用实体声明的外观。没有专属变体时沿用标准模型。
 #[derive(Debug, Clone, Default)]
 pub struct EquipmentModels {
-    pub standard: Option<String>,
-    pub female: Option<String>,
-    pub rabbit_male: Option<String>,
-    pub rabbit_female: Option<String>,
-    pub orc_male: Option<String>,
-    pub orc_female: Option<String>,
+    pub standard: Box<[String]>,
+    pub female: Box<[String]>,
+    pub rabbit_male: Box<[String]>,
+    pub rabbit_female: Box<[String]>,
+    pub orc_male: Box<[String]>,
+    pub orc_female: Box<[String]>,
     pub covers_hair: bool,
+    pub transparent: bool,
 }
 
 impl EquipmentModels {
     //原包有些头饰用字符串标注透明层。头盔遮发，头环和工程师护目镜保留发型。
     pub(in crate::vanilla) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Self {
-        let model = |variant| super::variant_qb_path(vfs, registry, doc, path, variant);
+        let model = |variant| super::variant_models(doc, variant).iter()
+            .filter_map(|part| super::model_path(vfs, registry, path, part)).collect();
         let layer = &doc["components"]["model_variants"]["default"];
         Self {
             standard: model("default"), female: model("female"),
             rabbit_male: model("rabbit_male"), rabbit_female: model("rabbit_female"),
             orc_male: model("orc_male"), orc_female: model("orc_female"),
             covers_hair: layer["layer"] == "hat" && (layer["transparent"] == false || layer["transparent"] == "false"),
+            transparent: layer["transparent"] == true || layer["transparent"] == "true",
         }
     }
 }

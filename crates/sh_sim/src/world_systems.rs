@@ -721,21 +721,27 @@ impl GameWorld {
         }
     }
 
-    //矿区与地基共用挖掘结算，矿物按工人最终站位散落。
+    //矿区和地基共用工人的开挖动作与统计。
+    pub(crate) fn record_excavation(&mut self, cell: IVec3, worker: usize) {
+        self.record_stat(worker, "performed_actions/mine", 1);
+        let c = &self.citizens[worker];
+        self.events.push(SimEvent::HarvestHit {
+            pos: c.pos, yaw: c.yaw, citizen_id: c.id, pickaxe: true,
+        });
+        self.events.push(SimEvent::TerrainDug { pos: cell.as_vec3() + Vec3::splat(0.5) });
+    }
+
+    //矿物按工人最终站位散落。
     pub(crate) fn complete_mine_voxel(&mut self, cell: IVec3, worker: usize) {
         let mat = self.terrain.get(cell.x, cell.y, cell.z);
         if !mat.is_solid() || mat == VoxelMaterial::Bedrock {
             return;
         }
         if !self.set_terrain_voxel(cell, VoxelMaterial::Air) { return; }
-        self.record_stat(worker, "performed_actions/mine", 1);
+        self.record_excavation(cell, worker);
         let c = &self.citizens[worker];
         let (owner, stand) = (c.work_player(), c.cell_pos());
-        self.events.push(SimEvent::HarvestHit {
-            pos: c.pos, yaw: c.yaw, citizen_id: c.id, pickaxe: true,
-        });
-        let pos = Vec3::new(cell.x as f32 + 0.5, cell.y as f32 + 0.5, cell.z as f32 + 0.5);
-        self.events.push(SimEvent::TerrainDug { pos });
+        let pos = cell.as_vec3() + Vec3::splat(0.5);
 
         let rules = self.resources.vanilla.as_ref().unwrap().clone();
         let block_key = match mat {

@@ -1,0 +1,9 @@
+{
+  "piles": {
+    "stonehearth:containers:clay_pile": { "rate": 3 },
+    "stonehearth:containers:log_pile": { "rate": 3 },
+    "stonehearth:containers:stone_pile": { "rate": 3 },
+    "stonehearth:containers:wheat_pile": { "rate": 3 },
+    "stonehearth:containers:wheat_pile_old": { "rate": 3 }
+  }
+}

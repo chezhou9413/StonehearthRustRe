@@ -4,7 +4,6 @@ use sh_assets::building_template::BuildVoxelKind;
 
 use crate::building::{BuildWorkKind, ConstructionSite};
 use crate::entity::{Citizen, CitizenTask};
-use crate::voxel_world::VoxelMaterial;
 use crate::GameWorld;
 
 impl Citizen {
@@ -235,9 +234,7 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     }
     site.missing_reason = None;
     for &p in &cells {
-        if !world.terrain.get(p.x, p.y, p.z).is_air() {
-            world.set_terrain_voxel(p, VoxelMaterial::Air);
-        }
+        world.clear_building_cell(index, p);
         world.terrain.add_built_solid(p);
         if kind == BuildVoxelKind::Road { world.terrain.set_road_cell(p + IVec3::Y, true); }
     }

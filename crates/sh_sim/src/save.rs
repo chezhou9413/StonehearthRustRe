@@ -23,7 +23,7 @@ use crate::world::GameWorld;
 
 //主存档头记录版本和校验值，主体提交当前使用的区域版本。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 12;
+pub const SAVE_FORMAT_VERSION: u32 = 13;
 const FORMAT: Archive = Archive { magic: SAVE_MAGIC, version: SAVE_FORMAT_VERSION };
 
 //存档列表只读取文件头部的元数据区，载入时才解压世界载荷。
