@@ -73,11 +73,15 @@ impl GameWorld {
         for id in changed { crate::hauling::filter_changed(self, id); }
     }
 
-    //输入箱以单项目录选择原料，普通箱的分类掩码随链接同步。
+    //燃料仓独立选择燃料，输入箱单选原料，普通箱的分类随链接同步。
     pub(crate) fn set_storage_filter(&mut self, owner: u8, id: u32, mask: u64, option: u16) {
-        let Some(st) = self.furniture.iter_mut().find(|f| f.id == id && f.owner == owner && f.built)
-            .and_then(|f| f.storage.as_mut()).filter(|s| s.fuel.is_none()) else { return };
-        if st.single_filter {
+        let Some(index) = self.furniture.iter().position(|f| f.id == id && f.owner == owner && f.built) else { return };
+        let Some(st) = self.furniture[index].storage.as_mut() else { return };
+        if st.fuel.is_some() {
+            if option > 1 || (option == 1) != (mask == u64::MAX) { return; }
+            self.set_fuel_filter(index, mask);
+            return;
+        } else if st.single_filter {
             let selected = option.checked_sub(1);
             if mask != 0 || selected.is_some_and(|i| self.resources.vanilla.as_ref()
                 .is_none_or(|v| v.materials.input_box_filter(i).is_none())) { return; }

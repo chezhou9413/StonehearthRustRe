@@ -532,6 +532,9 @@ impl PlacedFurniture {
             }
             if let Some(rule) = catalog.fuels.get(&def.id) {
                 let mut st = ContainerStorage::new_with_flags(rule.capacity.into(), true, false, false);
+                if let Some(filters) = catalog.fuel_filters.get(&def.id) {
+                    st.filter_mask = filters.default_mask;
+                }
                 st.fuel = Some(Box::new(crate::storage::fuel::FuelBin::new(def.id)));
                 self.storage = Some(st);
             } else if let Some(spec) = def.meta.storage.as_ref() {

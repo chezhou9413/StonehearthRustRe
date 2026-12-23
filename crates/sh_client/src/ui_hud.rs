@@ -658,7 +658,8 @@ pub fn draw_original_unit_frame(
                 extensions::draw(ctx, tex, assets, world, b, owner, rule, actions);
             } else if b.built && let Some(defs) = &world.crops.planters && let Some(pot) = defs.pots.get(&b.uri) {
                 planters::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, defs, pot, actions);
-            } else if !remote && b.built && !is_bed && let Some(st) = &b.storage && st.fuel.is_none() {
+            } else if !remote && b.built && !is_bed && let Some(st) = &b.storage
+                && st.fuel.as_ref().is_none_or(|bin| world.resources.fuel_filters.contains_key(&bin.station)) {
                 stockpile::draw_window(ctx, tex, assets, state, world, owner, stockpile::Store::Box(b, st), actions);
             }
             let mut detail = item.map_or(lang::tr("ui.hud.furniture"), |e| e.category.label()).to_owned();

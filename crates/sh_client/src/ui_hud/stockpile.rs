@@ -110,7 +110,7 @@ fn confirm(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, check: Rec
     });
 }
 
-//仓储窗口为 560 × 515。小屏幕上向上避让底部操作栏，可按标题拖动。
+//燃料仓在同一页显示筛选和余量，窗口向上避让底部操作栏。
 pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                          state: &mut UiState, world: &GameWorld, player: u8, store: Store<'_>, actions: &mut UiActions) {
     let own = store.owner() == player;
@@ -119,6 +119,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
         _ => None,
     };
     if linkable.is_none() { state.storage_links = None; }
+    let fuel = store.container().and_then(|st| st.fuel.as_deref());
     let single = store.container().is_some_and(|s| s.single_filter);
     let selected = store.container().and_then(|s| s.input_filter)
         .and_then(|i| assets.resources.vanilla.as_ref()?.materials.input_box_filter(i));
@@ -126,15 +127,19 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
         Store::Zone(zone) => zone.name.clone(),
         Store::Box(f, _) => assets.catalog.get(&f.uri).map_or_else(|| f.uri.clone(), |entry| entry.display_name.clone()),
     };
-    if single && own {
+    if fuel.is_some() {
+        title.push_str(" · ");
+        title.push_str(lang::tr("ui.hud.fuel"));
+    } else if single && own {
         title.push_str(&format!("（{}）", selected.map_or(lang::tr("ui.hud.selection"), |cat| cat.display_name.as_str())));
     } else if let Some((f, st)) = linkable && st.link_group.is_some() {
         title.push_str(&lang::trf("ui.hud.storage_linked_count", &[format_args!("{}", world.storage_members(f, st).count())]));
     }
     let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
-    let top = (ctx.available_rect().height() - 515.0 - 116.0 * dock).clamp(0.0, 200.0);
+    let height = if fuel.is_some() { 425.0 } else { 515.0 };
+    let top = (ctx.available_rect().height() - height - 116.0 * dock).clamp(0.0, 200.0);
     let mut open = true;
-    game_window(ctx, tex, assets, "stockpile_window", title, vec2(560.0, 515.0),
+    game_window(ctx, tex, assets, "stockpile_window", title, vec2(560.0, height),
         WindowPosition::TitleDrag(pos2(20.0, top)), &mut open, |ui, tex| {
             let body = ui.available_rect_before_wrap();
             let y = body.bottom() - 45.0;
@@ -143,7 +148,11 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
             skin::region(ui, footer, |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 ui.horizontal(|ui| {
-                    if own {
+                    if let Some(bin) = fuel {
+                        let rule = &world.resources.fuels[&bin.station];
+                        ui.label(lang::trf("ui.hud.fuel_in_bin", &[format_args!("{}", bin.units(rule)),
+                            format_args!("{}", rule.per_use)]));
+                    } else if own {
                         if let Store::Zone(zone) = store {
                             //按当前仓库编号隔离移除按钮，避免切换仓库时误删另一处堆场。
                             ui.push_id(store.key(), |ui| {
@@ -186,7 +195,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                 ui.push_id(store.key(), |ui| {
                     if let Some((f, st)) = linkable && let Some(edit) = &mut state.storage_links {
                         if edit.draw(ui, tex, assets, world, f, st, actions) { state.storage_links = None; }
-                    } else if !own || state.stockpile_contents {
+                    } else if !own || fuel.is_none() && state.stockpile_contents {
                         contents::draw(ui, tex, assets, world, store, player, actions);
                     } else {
                         filters::draw(ui, tex, assets, store, actions);

@@ -295,7 +295,7 @@ impl MaterialRegistry {
 }
 
 //按资源表的序号和原图组织分组，保留输入箱的大类图标。
-fn load_filter_groups(
+pub(crate) fn load_filter_groups(
     vfs: &ModVfs,
     registry: &ModRegistry,
     mat_reg: &mut MaterialRegistry,

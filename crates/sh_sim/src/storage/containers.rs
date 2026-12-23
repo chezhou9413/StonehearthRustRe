@@ -230,14 +230,12 @@ impl ContainerStorage {
         if self.used_slots() >= self.capacity {
             return false;
         }
-        let items = match &mut self.fuel {
-            Some(bin) => &mut bin.items,
-            None => &mut self.items,
-        };
-        items.push(CarriedItem {
-            stacks_left: 1,
-            ..item
-        });
+        let unit = CarriedItem { stacks_left: 1, ..item };
+        //燃料从尾部取用，后送到的实物排在已预约的燃料之后。
+        match &mut self.fuel {
+            Some(bin) => bin.items.insert(0, unit),
+            None => self.items.push(unit),
+        }
         true
     }
 
@@ -257,9 +255,12 @@ impl ContainerStorage {
         self.capacity.saturating_sub(self.used_slots() + self.reserved_slots)
     }
 
-    //单选输入箱使用细分类标签，普通箱与地面堆场使用相同的分类掩码。
+    //燃料仓只认本机型的可燃物，普通箱与地面堆场共用分类。
     pub fn accepts(&self, kind: ResourceId, catalog: &ResourceCatalog) -> bool {
         if let Some(bin) = &self.fuel {
+            if let Some(filters) = catalog.fuel_filters.get(&bin.station) {
+                return filters.masks.get(&kind).is_some_and(|bits| self.filter_mask & bits != 0);
+            }
             return catalog.fuels[&bin.station].units.contains_key(&kind);
         }
         if self.single_filter {

@@ -54,6 +54,35 @@ impl PlacedFurniture {
 }
 
 impl GameWorld {
+    //换料时保留已开封的余量和当前一批要用的实物，退回其余禁用燃料并重查在途预约。
+    pub(super) fn set_fuel_filter(&mut self, index: usize, mask: u64) {
+        let f = &self.furniture[index];
+        let (id, owner, cell) = (f.id, f.owner, f.cell);
+        let reserved = self.fuel_reserved(f);
+        let st = self.furniture[index].storage.as_mut().unwrap();
+        let bin = st.fuel.as_mut().unwrap();
+        let Some(filters) = self.resources.fuel_filters.get(&bin.station) else { return };
+        let mask = if mask == u64::MAX { filters.allowed } else { mask };
+        if mask & !filters.allowed != 0 || mask == st.filter_mask { return; }
+        st.filter_mask = mask;
+        let rule = &self.resources.fuels[&bin.station];
+        let mut left = reserved.saturating_sub(bin.remainder);
+        let mut free = bin.items.len();
+        while left > 0 && free > 0 {
+            free -= 1;
+            left = left.saturating_sub(rule.units[&bin.items[free].resource_id()]);
+        }
+        let returned: Vec<_> = bin.items.extract_if(..free, |item| {
+            filters.masks.get(&item.resource_id()).is_none_or(|bits| bits & mask == 0)
+        }).collect();
+        if !returned.is_empty() {
+            let at = self.fixture_drop_cell(cell);
+            for item in returned { crate::scheduler::drop_carried_for(self, at, item, Some(owner)); }
+        }
+        crate::hauling::filter_changed(self, id);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
     //已有的工位独占记录就是燃料预约，交接或读档时无需重建第二套锁。
     pub fn fuel_reserved(&self, f: &PlacedFurniture) -> u16 {
         let Some(bin) = f.storage.as_ref().and_then(|st| st.fuel.as_ref()) else { return 0 };

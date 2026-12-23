@@ -151,6 +151,7 @@ impl AssetDatabase {
             return Err(crate::error::AssetError::Definition(lang::tr("assets.lib.probability_encounter_must_limited_negative").into()));
         }
         resources_raw.fuels = fuel::load(&vfs, &registry, &resources_raw, &materials)?;
+        resources_raw.fuel_filters = fuel::load_filters(&vfs, &registry, &resources_raw, &mut materials)?;
         resources_raw.active_mods = mod_config.versions(&discovered_mods);
         progress.stage(51, lang::tr("assets.lib.story_events_building_templates"));
         resources_raw.settlement_events = settlement_events::load(&vfs, &registry)?;

@@ -69,9 +69,12 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     };
     let mut mask = original;
     let mut input = selected;
-    let groups = assets.resources.vanilla.as_ref().map_or(&[][..], |v| {
+    let fuel = store.container().and_then(|st| st.fuel.as_ref().map(|bin| (st, bin.station)));
+    let groups = if let Some((_, station)) = fuel {
+        &assets.resources.fuel_filters[&station].groups[..]
+    } else if let Some(v) = &assets.resources.vanilla {
         if single { v.materials.input_box_groups.as_slice() } else { v.materials.stockpile_groups.as_slice() }
-    });
+    } else { &[] };
     let count = if groups.is_empty() { StockpileFilter::LABELS.len() }
         else { groups.iter().map(|g| g.categories.len()).sum() };
     let visible = bit_range(0, count);
@@ -91,6 +94,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
             let mut none = mask & visible == 0;
             if checkbox(ui, tex, assets, lang::tr("ui.hud.all"), &mut all).clicked() { mask = u64::MAX; }
             if checkbox(ui, tex, assets, lang::tr("ui.hud.none"), &mut none).clicked() { mask = 0; }
+            if let Some((_, station)) = fuel
+                && skin_button_variant(ui, tex, assets, lang::tr("ui.hud.fuel_default"), vec2(112.0, 33.0), SkinButtonStyle::Metal).clicked() {
+                mask = assets.resources.fuel_filters[&station].default_mask;
+            }
             let text = lang::trf("ui.hud.selected_category", &[format_args!("{}", (mask & visible).count_ones()), format_args!("{}", visible.count_ones())]);
             ui.label(text).on_hover_text(if store.container().is_some_and(|st| st.is_output_box) {
                 lang::tr("ui.hud.tradesmen_store_finished_products_hearthlings")
@@ -171,6 +178,23 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                         else { mask = (mask ^ (1u64 << index)) & visible; }
                     }
                 }
+            }
+            if let Some((st, station)) = fuel {
+                let rule = &assets.resources.fuels[&station];
+                ui.add_space(5.0);
+                ui.label(lang::tr("ui.hud.fuel_stored"));
+                ui.horizontal_wrapped(|ui| {
+                    if st.used_slots() == 0 { ui.label(lang::tr("ui.hud.fuel_empty")); }
+                    for item in st.stored_items() {
+                        let kind = item.resource_id();
+                        let (rect, hover) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+                        skin::icon(ui, &tex.resource_icon(ui.ctx(), assets, kind), rect, Color32::WHITE);
+                        hover.on_hover_text(lang::trf("ui.hud.fuel_item", &[format_args!("{}", assets.resources.get(kind).display_name),
+                            format_args!("{}", rule.units[&kind])]));
+                    }
+                });
+                ui.add_space(5.0);
+                ui.label(lang::tr(if mask == 0 { "ui.hud.fuel_off" } else { "ui.hud.fuel_tip" }));
             }
         });
     if mask == original && input == selected { return; }

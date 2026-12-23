@@ -1,6 +1,6 @@
 use crate::i18n as lang;
 use crate::{defs::{ResourceCatalog, ResourceId}, error::{AssetError, Result}, manifest::ModRegistry,
-    vanilla::materials::MaterialRegistry, vfs::ModVfs};
+    vanilla::materials::{MaterialRegistry, StockpileFilterGroup, load_filter_groups}, vfs::ModVfs};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroU16};
 
@@ -32,6 +32,62 @@ pub struct FuelRule {
 }
 
 pub type Catalog = BTreeMap<ResourceId, FuelRule>;
+
+//筛选位按炉具自己的分类顺序排列，联机只核对规则，名称和图标随本机语言显示。
+#[derive(Debug, Clone, Serialize)]
+pub struct FuelFilters {
+    #[serde(skip)]
+    pub groups: Vec<StockpileFilterGroup>,
+    pub masks: BTreeMap<ResourceId, u64>,
+    pub allowed: u64,
+    pub default_mask: u64,
+}
+
+//从合并后的工位定义读取原版筛选表。设备燃料表限定可燃物，分类只在其中收窄补货范围。
+pub(crate) fn load_filters(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
+    materials: &mut MaterialRegistry) -> Result<BTreeMap<ResourceId, FuelFilters>> {
+    let mut filters = BTreeMap::new();
+    for (&station, rule) in &resources.fuels {
+        let item = resources.get(station);
+        if item.meta.storage.is_none() { continue; }
+        let doc = registry.load_merged_json(vfs, &item.uri)?;
+        let storage = &doc["components"]["stonehearth:storage"];
+        let Some(path) = storage["filter_list"].as_str() else { continue };
+        let mut groups = load_filter_groups(vfs, registry, materials, path);
+        let mut masks = BTreeMap::new();
+        let mut default_mask = 0;
+        let mut count = 0;
+        let defaults = storage["default_filter"].as_array();
+        for group in &mut groups {
+            group.categories.retain(|cat| rule.units.keys().any(|&id| {
+                let meta = &resources.get(id).meta;
+                cat.matches(meta.material_mask, &meta.extra_tags)
+            }));
+            for category in &group.categories {
+                if count == 63 {
+                    return Err(AssetError::Definition(format!("{} 的燃料筛选表 {path} 超过 63 类", item.uri)));
+                }
+                let bit = 1u64 << count;
+                count += 1;
+                if defaults.is_none_or(|tags| tags.iter().any(|s| s.as_str() == Some(&category.filter_tag))) {
+                    default_mask |= bit;
+                }
+                for &id in rule.units.keys() {
+                    let meta = &resources.get(id).meta;
+                    if category.matches(meta.material_mask, &meta.extra_tags) {
+                        *masks.entry(id).or_insert(0) |= bit;
+                    }
+                }
+            }
+        }
+        if count == 0 {
+            return Err(AssetError::Definition(format!("{} 的筛选表 {path} 未匹配到可用燃料", item.uri)));
+        }
+        let allowed = (1u64 << count) - 1;
+        filters.insert(station, FuelFilters { groups, masks, allowed, default_mask });
+    }
+    Ok(filters)
+}
 
 //按最终合并后的物品表展开材料，保证任意一种允许的燃料装满时都能开工。
 pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,

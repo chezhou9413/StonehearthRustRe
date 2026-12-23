@@ -370,7 +370,7 @@ impl ModRegistry {
             &vanilla.constants.experience,
             (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items, &resources.encounters),
             &vanilla.labor, &vanilla.tonics, (&crops.scoring, &crops.underfarm, &crops.layouts, &crops.pollinators, &crops.fertilizers, &crops.planters), harvests, initial),
-            building, (materials, &resources.fuels), brushes.simulation_data(),
+            building, (materials, &resources.fuels, &resources.fuel_filters), brushes.simulation_data(),
             &vanilla.constants.construction, (&vanilla.constants.workshop, &vanilla.constants.mood, &vanilla.constants.social,
                 vanilla.traits_thoughts.simulation_data()), vanilla.recipes.simulation_data(),
             (&resources.settlement_events, &resources.components, &resources.needs, &resources.abilities.skills, &resources.abilities.statuses,
