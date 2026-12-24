@@ -8,7 +8,7 @@ if ($LASTEXITCODE -ne 0 -or $triple -notlike 'x86_64-pc-windows-*') {
 }
 
 #引擎与编辑器独立构建，游戏和模组工具通过锁文件复用同一版本。
-foreach ($manifest in 'crates/ironvoxel/Cargo.toml', 'Cargo.toml', 'ModSDK/Cargo.toml') {
+foreach ($manifest in '../IronVoxel/Cargo.toml', 'Cargo.toml', 'ModSDK/Cargo.toml') {
     cargo build --workspace --locked --release --target $triple --target-dir $target --manifest-path (Join-Path $root $manifest)
     if ($LASTEXITCODE -ne 0) { throw "编译失败 $manifest" }
 }

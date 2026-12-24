@@ -37,7 +37,7 @@
 
 ## 从源码构建
 
-将源码放入游戏开发仓库的 `mods/emberdeep` 目录，依赖同一仓库的 `ModSDK/sh_mod_api` 和 `crates/ironvoxel`。在开发仓库根目录运行以下命令。
+将源码放入游戏开发仓库的 `mods/emberdeep` 目录。此模组依赖游戏仓库的 `ModSDK/sh_mod_api` 和私有引擎。按[源码构建说明](../../README.md#从源码开始)将 `IronVoxel` 与游戏仓库放在同一父目录下，在游戏仓库根目录运行以下命令。
 
 ```powershell
 $target = Join-Path $env:LOCALAPPDATA 'StonehearthRustRe\target'

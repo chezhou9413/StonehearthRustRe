@@ -22,6 +22,8 @@
 !/assets/base/locales/zh-CN.json
 
 # Rust 编译缓存、发行目录和本机二进制
+/crates/ironvoxel/
+/IronVoxel/
 target/
 /dist/
 /ModSDK/source/

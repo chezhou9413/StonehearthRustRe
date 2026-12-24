@@ -6274,6 +6274,7 @@
       "expire_source_directory": "{0} 越出源码目录",
       "found": "{0} 找不到 {1}，{2}",
       "game_directory_lacks_full_sdk": "游戏目录缺少完整的 SDK 源码",
+      "missing_engine": "编译源码补丁需要私有引擎，请将 IronVoxel 仓库克隆到 {0}",
       "missing_output_directory_name": "缺少输出目录名",
       "mod_data_rust_patches_json": "没有启用带 data/rust_patches.json 的模组",
       "model_order_patch_verification": "模组顺序  {0}\n补丁校验  {1}",

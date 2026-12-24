@@ -6282,6 +6282,7 @@
       "expire_source_directory": "{0} escapes the source folder",
       "found": "{0} could not find {1}, {2}",
       "game_directory_lacks_full_sdk": "Game folder is missing the complete SDK source",
+      "missing_engine": "Source patches require the private IronVoxel engine. Clone the repository into {0}.",
       "missing_output_directory_name": "Missing output directory name",
       "mod_data_rust_patches_json": "No mod with Data/rust_Patches.json enabled",
       "model_order_patch_verification": "Model Order  {0}\nPatch Verification  {1}",

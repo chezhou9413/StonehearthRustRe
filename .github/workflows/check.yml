@@ -1,4 +1,4 @@
-name: Windows
+name: Windows ModSDK
 on:
   push:
     branches: [main]
@@ -15,9 +15,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check standalone IronVoxel and editor
-        run: cargo check --workspace --locked --manifest-path crates/ironvoxel/Cargo.toml
-      - name: Check game client and server
-        run: cargo check --workspace --locked
       - name: Check ModSDK and Gunner
         run: cargo check --workspace --locked --manifest-path ModSDK/Cargo.toml

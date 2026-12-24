@@ -2,7 +2,7 @@
 
 ## 工程入口
 
-运行 `pwsh -File scripts/open-project.ps1`，或把根目录的 [StonehearthRustRe.ivproject](../StonehearthRustRe.ivproject) 拖到同版本编辑器。也可以直接执行 `ironvoxel-editor StonehearthRustRe.ivproject`。编辑器默认显示「3D 场景」。打开工程不会启动游戏或执行构建脚本。
+编译编辑器或游戏需要私有仓库访问权限，先按[源码构建说明](../README.md#从源码开始)将 `IronVoxel` 和游戏仓库放在同一父目录下。运行 `pwsh -File scripts/open-project.ps1`，或把根目录的 [StonehearthRustRe.ivproject](../StonehearthRustRe.ivproject) 拖到同版本编辑器。也可以直接执行 `ironvoxel-editor StonehearthRustRe.ivproject`。编辑器默认显示「3D 场景」。打开工程不会启动游戏或执行构建脚本。
 
 ## 播放和模拟
 
@@ -14,13 +14,13 @@
 
 按住鼠标中键拖动旋转，滚轮缩放，WASD 平移，Page Up 和 Page Down 升降镜头。左键挖除，右键放置，数字键 1 至 6 换材质。按 E 放置或选择实体，按 G 指定目的地，Tab 循环切换地图，F5 保存。
 
-在「场景」面板点「添加深井地图」可查看向下延伸至 Y = −2048 的螺旋栈道。用「焦点高度」跳转到指定深度，或用地图下拉框直接切回地表。F3 面板显示近、中、远景分区数量。独立游戏的调度、组队、市场和跨图事件接口见[引擎接入说明](../crates/ironvoxel/README.md#冒险队与经营模拟)。
+在「场景」面板点「添加深井地图」可查看向下延伸至 Y = −2048 的螺旋栈道。用「焦点高度」跳转到指定深度，或用地图下拉框直接切回地表。F3 面板显示近、中、远景分区数量。独立游戏的调度、组队、市场和跨图事件接口见私有仓库的 `README.md`。
 
 石炉的地图由游戏生成。编辑器初次打开工程会在 `.ironvoxel/StonehearthRustRe.ivworld` 创建独立场景，编辑内容和同名 `.regions` 分区只保存在本地，不会导入游戏或随发行包导出。
 
 「模型库」可以搜索工程内的 `.qb` 模型。选中模型后拖动旋转、滚轮缩放，点击「重置视角」恢复默认角度。点击「放入当前场景」添加实例。在「物体」模式下用左键选择或沿地面拖动，按 R 旋转，按 Delete 删除。侧栏可调整位置、大小、颜色和重力，也可以复制物体。模拟时可点击「向上抛起」观察落地。
 
-切换到「工程文件」，左栏可搜索客户端、服务端、模拟、引擎、核心数据、玩家模组和 ModSDK。普通文本可以修改，保存时检查外部改动与 JSON 语法。可搜索并只读查看已打包的定义。请在自己的扩展中覆盖定义。游戏的城镇存档由客户端读取，不能用编辑器的独立场景格式覆盖。
+切换到「工程文件」，左栏可搜索客户端、服务端、模拟、核心数据、玩家模组和 ModSDK。普通文本可以修改，保存时检查外部改动与 JSON 语法。可搜索并只读查看已打包的定义。请在自己的扩展中覆盖定义。游戏的城镇存档由客户端读取，不能用编辑器的独立场景格式覆盖。
 
 顶栏选择构建目标。`native` 表示本机。检查执行 Cargo 检查，构建生成优化版可执行文件，导出按工程清单把程序、核心原生库、核心定义和语言文件打进 ZIP。编辑器和命令行使用同一套导出器。导出不会自动覆盖已登记的试玩版。原有的 Windows 安装流程仍为 `pwsh -File scripts/package.ps1 -Install`。
 
@@ -29,7 +29,7 @@
 以下命令在仓库根目录执行，使用本机 Rust 工具链。
 
 ```text
-cargo run --release --locked --manifest-path crates/ironvoxel/Cargo.toml -p ironvoxel-io --bin iv -- export StonehearthRustRe.ivproject native dist
+cargo run --release --locked --manifest-path ../IronVoxel/Cargo.toml -p ironvoxel-io --bin iv -- export StonehearthRustRe.ivproject native dist
 ```
 
 也可以先安装对应的引擎工具，然后执行下列命令。最后的目录允许省略，默认写入项目旁的 StonehearthRustRe-Release。
@@ -50,7 +50,7 @@ iv export StonehearthRustRe.ivproject x86_64-apple-darwin dist
 
 Windows 和 Linux 默认使用 Vulkan，macOS 使用 Metal。Windows 版石炉可在「设置 → 画面」中选择 DirectX 12，重启后生效。启动参数 `--dx12` 和 `--vulkan` 仅覆盖本次运行的选择。Linux 运行时需可用的 ALSA 设备，中文界面建议安装 fonts-noto-cjk。macOS 两种架构分别打包，保留 .app 和同级资源目录，公开分发前需要签名、公证。仅安装 Rust 的目标标准库不足以跨系统链接。
 
-仓库的 [桌面构建工作流](../.github/workflows/desktop.yml) 由维护者手动触发。在 GitHub Actions 选择 IronVoxel desktop packages，点击 Run workflow。每个目标生成两份独立产物，`IronVoxel-目标` 包含编辑器、命令行、观察服务端与引擎源码，`StonehearthRustRe-目标` 包含游戏便携包。工作流只保存构建产物，不创建公开发布。
+维护者可在 IronVoxel 私有仓库的 GitHub Actions 中选择 IronVoxel desktop packages，点击 Run workflow。每个目标生成两份独立产物，`IronVoxel-目标` 包含编辑器、命令行、观察服务端和许可文件，`StonehearthRustRe-目标` 包含游戏便携包。两份产物都不含引擎源码，工作流不会创建公开发布。
 
 ## 运行数据与模组
 

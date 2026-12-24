@@ -62,17 +62,13 @@ Source: "{#SourceRoot}\ModSDK\gunner\*.json"; DestDir: "{app}\ModSDK\gunner"; Ex
 Source: "{#SourceRoot}\ModSDK\gunner\*.qb"; DestDir: "{app}\ModSDK\gunner"; Excludes: "target\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\gunner\*.ogg"; DestDir: "{app}\ModSDK\gunner"; Excludes: "target\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\gunner\*.png"; DestDir: "{app}\ModSDK\gunner"; Excludes: "target\*"; Flags: ignoreversion recursesubdirs
-; 源码补丁工具使用完整的 Rust 工作区和内嵌着色器。
+; 源码补丁只附带游戏工作区，排除本地残留的引擎目录。
 Source: "{#SourceRoot}\Cargo.toml"; DestDir: "{app}\ModSDK\source"; Flags: ignoreversion
 Source: "{#SourceRoot}\Cargo.lock"; DestDir: "{app}\ModSDK\source"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\sh_mod_api\src\*.rs"; DestDir: "{app}\ModSDK\source\ModSDK\sh_mod_api\src"; Flags: ignoreversion recursesubdirs
-Source: "{#SourceRoot}\crates\*.toml"; DestDir: "{app}\ModSDK\source\crates"; Flags: ignoreversion recursesubdirs
-Source: "{#SourceRoot}\crates\*.rs"; DestDir: "{app}\ModSDK\source\crates"; Flags: ignoreversion recursesubdirs
-Source: "{#SourceRoot}\crates\*.wgsl"; DestDir: "{app}\ModSDK\source\crates"; Flags: ignoreversion recursesubdirs
-Source: "{#SourceRoot}\crates\ironvoxel\Cargo.lock"; DestDir: "{app}\ModSDK\source\crates\ironvoxel"; Flags: ignoreversion
-Source: "{#SourceRoot}\crates\ironvoxel\README.md"; DestDir: "{app}\ModSDK\source\crates\ironvoxel"; Flags: ignoreversion
-Source: "{#SourceRoot}\crates\ironvoxel\template\*"; DestDir: "{app}\ModSDK\source\crates\ironvoxel\template"; Excludes: "*.rs,*.toml,target\*"; Flags: ignoreversion recursesubdirs
-Source: "{#SourceRoot}\crates\ironvoxel\LICENSE"; DestDir: "{app}\ModSDK\source\crates\ironvoxel"; Flags: ignoreversion
+Source: "{#SourceRoot}\crates\*.toml"; DestDir: "{app}\ModSDK\source\crates"; Excludes: "\ironvoxel\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\crates\*.rs"; DestDir: "{app}\ModSDK\source\crates"; Excludes: "\ironvoxel\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\crates\*.wgsl"; DestDir: "{app}\ModSDK\source\crates"; Excludes: "\ironvoxel\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\crates\sh_client\assets\qq_feedback.jpg"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\sh_client\assets\tool_icons.png"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\windows\icon.rc"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion

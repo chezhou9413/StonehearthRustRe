@@ -1,12 +1,12 @@
 # StonehearthRustRe
 
-[![Windows](https://github.com/chezhou9413/StonehearthRustRe/actions/workflows/check.yml/badge.svg)](https://github.com/chezhou9413/StonehearthRustRe/actions/workflows/check.yml) [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Windows ModSDK](https://github.com/chezhou9413/StonehearthRustRe/actions/workflows/check.yml/badge.svg)](https://github.com/chezhou9413/StonehearthRustRe/actions/workflows/check.yml) [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 一个非官方的《石炉》Rust 重实现项目，面向 Windows x64。玩家可以建设聚落、安排居民转职和生产、指挥队伍战斗，也可以与其他玩家联机经营城镇。项目仍在开发，玩法和存档与原版存在差异。
 
-**编译源码无需原版游戏。运行客户端和独立服务端都需要本机的合法 Stonehearth 安装。** 核心模组自带玩法定义。本机安装提供美术、音频、词典和建筑蓝图。项目与原作开发商和发行商无隶属关系。
+**编译游戏需要私有引擎 IronVoxel 的访问权限。运行客户端和独立服务端都需要本机的合法 Stonehearth 安装。** 使用试玩版或独立 ModSDK 无需引擎源码。核心模组自带玩法定义。本机安装提供美术、音频、词典和建筑蓝图。项目与原作开发商和发行商无隶属关系。
 
-An unofficial Rust reimplementation for Windows x64. Building requires no game data. Playing or hosting requires your own Stonehearth installation. Choose English during setup or open **Settings → System → Language** in the game.
+An unofficial Rust reimplementation for Windows x64. Building the game requires access to the private IronVoxel repository. Playing or hosting requires your own Stonehearth installation. Choose English during setup or open **Settings → System → Language** in the game.
 
 **[Download the playtest](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [English installation guide](docs/Install-en.md) · [Build and run](#build-and-run) · [Help with translations](locales/README.md)
 
@@ -68,7 +68,7 @@ An unofficial Rust reimplementation for Windows x64. Building requires no game d
 
 存档列表可显示城镇截图。宠物优先使用宠物床，跟随主人时会按实际楼层寻路。修复了队员在梯顶换令后卡住、炉民在水中难以选中和城镇晋升时缺少庆祝的问题。
 
-**联机协议已升至 34。** 请将客户端和独立服务端一起更新到 0.1.17。存档格式仍为 12，模组接口等级仍为 11。引擎和编辑器的深井地图、组队及经营模拟改动见 [IronVoxel 说明](crates/ironvoxel/README.md)。
+**联机协议已升至 34。** 请将客户端和独立服务端一起更新到 0.1.17。存档格式仍为 12，模组接口等级仍为 11。深井地图的操作见[工程指南](docs/IronVoxel-Projects.md)。
 
 ### 试玩版 0.1.16 · 原版蓝图导入、炮楼配件与农田派工
 
@@ -126,10 +126,11 @@ Windows 安装包和便携版附带 law 制作的 [Chinese Translation](https://
 
 ## 从源码开始
 
-准备 Git、PowerShell 7 和支持 Rust 2024 的 Windows x64 稳定版 Rust 工具链。使用 MSVC 工具链时请安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。
+准备 Git、PowerShell 7 和支持 Rust 2024 的 Windows x64 稳定版 Rust 工具链。使用 MSVC 工具链时请安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。将两个仓库克隆到同一父目录下，保留 `IronVoxel` 的大小写。编译时无需原版游戏资源。
 
 ```powershell
 git clone https://github.com/chezhou9413/StonehearthRustRe.git
+git clone https://github.com/chezhou9413/IronVoxel.git
 Set-Location StonehearthRustRe
 pwsh -File .\scripts\build.ps1
 ```
@@ -138,7 +139,7 @@ pwsh -File .\scripts\build.ps1
 
 可将 [StonehearthRustRe.ivproject](StonehearthRustRe.ivproject) 拖到 IronVoxel 编辑器，查看并编辑游戏源码、资源定义和模组，检查工程并导出当前平台的发行包。打包命令与各平台依赖见[工程指南](docs/IronVoxel-Projects.md)。
 
-客户端和独立服务端共用 [IronVoxel](crates/ironvoxel/README.md) 体素引擎。引擎有独立的 Cargo 工作区，附带无需石炉资源的地形编辑器。工程目录、接口维护和安装包制作见[开发指南](CONTRIBUTING.md)。
+仅开发原生模组时，可在游戏仓库根目录执行 `cargo build --release --locked --workspace --manifest-path ModSDK/Cargo.toml`，独立构建接口库和枪手示例。工程目录、接口维护和安装包制作见[开发指南](CONTRIBUTING.md)。
 
 ### 指定原版安装
 
@@ -180,7 +181,7 @@ pwsh -File .\scripts\build.ps1
 
 ## Build and run
 
-1. Install Git, PowerShell 7 and a stable Windows x64 Rust toolchain with a compatible linker. Clone the repository and run `pwsh -File .\scripts\build.ps1` from its root.
+1. Install Git, PowerShell 7 and a stable Windows x64 Rust toolchain with a compatible linker. Clone `chezhou9413/StonehearthRustRe` and the private `chezhou9413/IronVoxel` into sibling directories. Run `pwsh -File .\scripts\build.ps1` from the game repository. The standalone ModSDK builds without IronVoxel.
 2. If Steam discovery misses your installation, copy `asset_paths.example.json` to `asset_paths.json` and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 3. Run `.\StonehearthRustRe.exe` for the client or `.\sh_server.exe` for a dedicated server. Use matching builds, assets and enabled mods on all peers. Only load native mods you trust.
 

@@ -24,6 +24,22 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+//补丁工作副本只引用游戏旁的私有引擎，跳过旧安装包留下的引擎目录。
+fn copy_workspace(template: &Path, src: &Path, engine: &Path) -> Result<()> {
+    let manifest = fs::read_to_string(template.join("Cargo.toml"))?;
+    let path = serde_json::to_string(engine)?;
+    fs::write(src.join("Cargo.toml"), manifest.replace("\"../IronVoxel", path.trim_end_matches('"')))?;
+    for name in ["Cargo.lock", "ModSDK/sh_mod_api/src", "LICENSE", "LICENSE.zh-CN.txt"] {
+        copy_tree(&template.join(name), &src.join(name))?;
+    }
+    for entry in fs::read_dir(template.join("crates"))? {
+        let entry = entry?;
+        if entry.file_name().eq_ignore_ascii_case("ironvoxel") { continue; }
+        copy_tree(&entry.path(), &src.join("crates").join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
 //按实际文件路径分组，避免 Windows 文件名大小写差异绕过同目标冲突检查。
 fn patch_files(src: &Path, patches: Vec<Patch>) -> Result<()> {
     let root = src.join("crates").canonicalize()?;
@@ -72,6 +88,10 @@ fn build() -> Result<()> {
     if patches.is_empty() { return Err(lang::tr("patch.main.mod_data_rust_patches_json").into()); }
     let template = if root.join("Cargo.toml").is_file() { root.clone() } else { root.join("ModSDK/source") };
     if !template.join("Cargo.lock").is_file() { return Err(lang::tr("patch.main.game_directory_lacks_full_sdk").into()); }
+    let engine = root.with_file_name("IronVoxel");
+    if !engine.join("Cargo.toml").is_file() {
+        return Err(lang::trf("patch.main.missing_engine", &[format_args!("{}", engine.display())]).into());
+    }
     let dest = env::current_dir()?.join(&args[1]);
     let parent = dest.parent().ok_or(lang::tr("patch.main.output_directory_invalid"))?.canonicalize()?;
     if parent.starts_with(&root) { return Err(lang::tr("patch.main.please_place_output_directory_outside").into()); }
@@ -79,9 +99,7 @@ fn build() -> Result<()> {
     fs::create_dir(&dest).map_err(|e| lang::trf("patch.main.unable_new", &[format_args!("{}", dest.display()), format_args!("{e}")]))?;
     let src = dest.join("source");
     fs::create_dir(&src)?;
-    for name in ["Cargo.toml", "Cargo.lock", "crates", "ModSDK/sh_mod_api/src", "LICENSE", "LICENSE.zh-CN.txt"] {
-        copy_tree(&template.join(name), &src.join(name))?;
-    }
+    copy_workspace(&template, &src, &engine)?;
     println!("{}", lang::trf("patch.main.model_order_patch_verification", &[format_args!("{}", config.active_order.join(" → ")), format_args!("{stamp}")]));
     patch_files(&src, patches)?;
     let cache = dest.join("cache");

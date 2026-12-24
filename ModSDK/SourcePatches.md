@@ -2,6 +2,8 @@
 
 `tools/sh_patch.exe` 将模组提供的 Rust 代码块编译成一套独立程序。可定位工作区 `crates` 内具有函数体的自由函数、私有方法、泛型函数、实现方法和 trait 默认方法。对原文件、当前游戏、配置和存档不做写入。安装版的项目源代码在 `ModSDK/source`，本地开发目录直接使用根目录的源码。
 
+**源码补丁需要私有引擎 IronVoxel 的访问权限。** 安装包只附带游戏源码。把 `chezhou9413/IronVoxel` 克隆到游戏目录旁，例如游戏在 `E:\Games\StonehearthRustRe`，引擎就放在 `E:\Games\IronVoxel`。工具会在工作副本中引用该路径，跳过旧版 SDK 中的引擎文件。普通数据模组和独立 ModSDK 的 DLL 示例无需引擎源码。
+
 请先安装支持 Rust 2024 的 Windows x64 Rust 工具链和链接器，保证当前终端能找到 `cargo`。首次构建需要取得 `Cargo.lock` 指定的依赖。只编译你已审阅或信任的代码。
 
 ## 构建源码补丁

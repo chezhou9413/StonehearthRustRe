@@ -6,7 +6,7 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| [`crates/ironvoxel`](crates/ironvoxel/README.md) | 独立引擎工作区，包含体素世界、模拟与寻路、渲染、音频、资源读写和地图编辑器 |
+| `../IronVoxel`（独立私有仓库） | 体素世界、模拟与寻路、渲染、音频、资源读写和地图编辑器 |
 | `assets/core` 和 `crates/sh_core` | 本体模组的规则、数据和原生处理器 |
 | `crates/sh_assets` | 挂载、清单、定义合并及加载校验 |
 | `crates/sh_sim` | 世界模拟、居民、工坊、战斗、存档 |
@@ -15,7 +15,7 @@
 | `crates/sh_mod_api`、`crates/sh_mods` 和 `crates/sh_patch` | 原生接口、模组调度和源码补丁工具 |
 | `ModSDK` | 独立的开发者工作区、C 头文件、手册和枪手示例 |
 
-IronVoxel 的各个包共用引擎工作区的 `workspace.package.version`。游戏在根清单 `workspace.dependencies` 中同时指定路径和精确版本。`scripts/build.ps1` 按照各自的锁文件依次构建引擎与编辑器、游戏和 ModSDK 三个工作区。引擎不引用游戏包、原版资源目录或本体定义。独立服务端只引用核心与读写库。调整引擎依赖时，同时核对游戏和引擎的锁文件。
+有引擎访问权限时，按[源码构建说明](README.md#从源码开始)并排克隆两个仓库。游戏在根清单 `workspace.dependencies` 中指定相对路径和精确版本。`scripts/build.ps1` 按照各自的锁文件依次构建引擎与编辑器、游戏和 ModSDK。调整依赖时，同时核对游戏和引擎的锁文件。请勿把引擎源码复制进游戏仓库或发行包。
 
 物品、配方、职业和可调整的规则优先使用带命名空间的定义。让高频模拟使用加载时编译好的数据。影响世界状态的操作由房主或独立服务端结算。
 
@@ -37,13 +37,13 @@ pwsh -File .\scripts\package.ps1
 
 ## 提交前
 
-从项目根目录执行以下命令。编译检查不需要原版游戏资源。
+从项目根目录执行以下命令。公开仓库检查独立 ModSDK 和枪手示例。引擎及游戏的编译检查在私有仓库运行，需要两个工作区。所有编译检查均无需原版游戏资源。
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'StonehearthRustRe/target'
-cargo check --locked --workspace
-cargo check --locked --workspace --manifest-path crates/ironvoxel/Cargo.toml
 cargo check --locked --workspace --manifest-path ModSDK/Cargo.toml
+cargo check --locked --workspace --manifest-path ../IronVoxel/Cargo.toml
+cargo check --locked --workspace
 ```
 
 - PR 说明变更前后的行为以及验证范围。涉及存档、联机或原生接口时说明兼容性影响。
