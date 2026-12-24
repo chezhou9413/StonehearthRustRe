@@ -30,7 +30,7 @@ impl ConstructionSite {
             occupied_cells(resources, &f.uri, f.cell, angle)
         });
         let ground = self.excavation.iter().filter(|e| !e.done).map(|e| e.cell + IVec3::Y);
-        self.plan.reserve_footprint(self.voxels.iter().filter(|v| !v.placed).map(|v| v.world_cell).chain(fixtures).chain(ground));
+        self.plan.reserve_footprint(&self.voxels, fixtures.chain(ground));
     }
 }
 

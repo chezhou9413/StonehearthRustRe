@@ -20,6 +20,12 @@ impl Navigation for VoxelWorld {
     //通行成本包含地表、道路和涉水影响。
     fn walk_costs(&self, cell: IVec3) -> Option<(u8, u8)> { self.walk_costs(cell) }
 
+    //普通地面最贵的一步是斜走十四点。下水时一次计入绕行一个分块的代价，水中连续移动仍按水深计费。
+    fn step_cost(&self, from: IVec3, cost: u8) -> i32 {
+        let enter_water = cost > 14 && !self.get(from.x, from.y, from.z).is_water();
+        i32::from(cost) + if enter_water { crate::CHUNK_SIZE as i32 * 10 } else { 0 }
+    }
+
     //读取实际梯架占地。
     fn is_ladder(&self, x: i32, y: i32, z: i32) -> bool { self.is_ladder(x, y, z) }
 
@@ -131,17 +137,19 @@ fn hierarchical_fallback(
         if mx < 0 || mz < 0 { return None; }
         let cx = mx * COARSE_STEP + COARSE_STEP / 2;
         let cz = mz * COARSE_STEP + COARSE_STEP / 2;
+        let mut wet = None;
         for (ox, oz) in [(0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)] {
             let x = cx + ox;
             let z = cz + oz;
             if let Some(sy) = world.surface_y(x, z) {
-                let y = sy + 1;
-                if world.is_walkable(x, y, z) {
-                    return Some(IVec3::new(x, y, z));
+                let p = world.water_stand(IVec3::new(x, sy + 1, z));
+                if world.is_walkable(x, p.y, z) {
+                    if !world.get(x, p.y, z).is_water() { return Some(p); }
+                    wet.get_or_insert(p);
                 }
             }
         }
-        None
+        wet
     };
 
     let macro_chain = search.coarse.waypoints(
@@ -149,7 +157,7 @@ fn hierarchical_fallback(
         |from, to| {
             let rise = from.y.abs_diff(to.y);
             if rise > 6 { return None; }
-            let water = if world.is_deep_water_swim(to.x, to.y, to.z) { 40 } else { 0 };
+            let water = if world.get(to.x, to.y, to.z).is_water() { 40 } else { 0 };
             Some(rise * 2 + water)
         },
     )?;

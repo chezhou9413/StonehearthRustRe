@@ -9,6 +9,7 @@ impl CritterKind {
     //只登记有狩猎掉落的野生物种，商店宠物和放归畜种不参与。
     pub(crate) fn hunt_species(self, products: &AnimalProducts) -> Option<&HuntSpecies> {
         Some(match self.base_kind() {
+            Self::Game(index) => &products.trapping.game[index as usize].hunt,
             Self::Rabbit => &products.hunted_rabbit,
             Self::Fox => &products.hunted_fox,
             Self::Raccoon => &products.hunted_raccoon,

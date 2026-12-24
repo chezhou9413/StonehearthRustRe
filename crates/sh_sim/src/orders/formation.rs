@@ -86,6 +86,7 @@ impl GameWorld {
         party.target_id = target;
         party.destinations.clear();
         for (rank, &i) in members.iter().enumerate() {
+            if matches!(order, PartyOrder::Hunt(_)) && !self.can_direct_hunter(&self.citizens[i]) { continue; }
             self.give_member_order(i, index, rank, members.len());
             self.interrupt_order_task(i);
         }
@@ -95,7 +96,8 @@ impl GameWorld {
     pub(crate) fn join_party_order(&mut self, i: usize) {
         let c = &self.citizens[i];
         let Some(index) = c.party else { return };
-        if self.town(c.owner).parties[index as usize].order == PartyOrder::None { return; }
+        let order = self.town(c.owner).parties[index as usize].order;
+        if order == PartyOrder::None || matches!(order, PartyOrder::Hunt(_)) && !self.can_direct_hunter(c) { return; }
         let members = self.formation_members(c.owner, index);
         if let Some(rank) = members.iter().position(|&member| member == i) {
             self.give_member_order(i, index, rank, members.len());

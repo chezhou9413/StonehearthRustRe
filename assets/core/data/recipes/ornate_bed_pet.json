@@ -1,0 +1,6 @@
+{
+  "mixins": "/stonehearth/jobs/carpenter/recipes/ornate_comfy_bed_pet_recipe.json",
+  "mixintypes": { "flavor": "remove" },
+  "recipe_name": "i18n(sh_core:pet_beds.ornate_bed_pet)",
+  "description": "i18n(sh_core:pet_beds.description)"
+}

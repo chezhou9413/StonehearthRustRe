@@ -114,6 +114,7 @@ impl GameWorld {
             2 => PartyOrder::Attack(position),
             3 => PartyOrder::Patrol(position),
             4 => PartyOrder::Move(position),
+            5 if target.is_some() && self.can_order_hunt(owner, index, citizen) => PartyOrder::Hunt(position),
             _ => return,
         };
         if let Some(id) = target {
@@ -125,6 +126,10 @@ impl GameWorld {
                 PartyOrder::Attack(_) => {
                     let Some(m) = self.hostiles.iter().find(|h| h.id == id && self.can_target_enemy(h)) else { return; };
                     PartyOrder::Attack(m.pos)
+                }
+                PartyOrder::Hunt(_) => {
+                    let Some(pos) = self.visible_prey_position(id) else { return };
+                    PartyOrder::Hunt(pos)
                 }
                 _ => return,
             };
@@ -158,14 +163,20 @@ impl GameWorld {
         //再次点名正在攻击的敌人时保留拉弓、连射和近战的出手进度。
         let c = &self.citizens[i];
         self.towns[c.owner as usize].orders.siege_blocks.remove(&c.id);
-        if let Some(enemy) = self.ordered_enemy(c) && c.fighting_monster() == Some(enemy) { return; }
+        let (order, target) = self.current_order(c);
+        if let Some(id) = target {
+            if matches!(order, PartyOrder::Attack(_)) && c.fighting_monster() == Some(id) { return; }
+            if matches!(order, PartyOrder::Hunt(_))
+                && matches!(c.task, CitizenTask::Fight {
+                    target: Some(crate::combat::CombatTarget::Wildlife { id: current, .. }), ..
+                } if current == id) { return; }
+        }
         //进攻和驻防不抢占战地治疗，新防区在选位时生效。强制行军和撤令仍会中断任务。
-        let order = self.current_order(c).0;
         if matches!(c.task, CitizenTask::ClericCare { .. })
             && !matches!(order, PartyOrder::Move(_) | PartyOrder::None) { return; }
         let redirect_meal = matches!(order, PartyOrder::Defend(_) | PartyOrder::Patrol(_))
             && matches!(c.task, CitizenTask::SeekFood { .. } | CitizenTask::Eat { .. });
-        if (redirect_meal || matches!(order, PartyOrder::Attack(_) | PartyOrder::Siege { .. }))
+        if (redirect_meal || matches!(order, PartyOrder::Attack(_) | PartyOrder::Siege { .. } | PartyOrder::Hunt(_)))
             && self.can_join_party(c) && !c.is_incapacitated() && !self.campaigns.titan.snared(c.id)
             && !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Teleport { .. } | CitizenTask::Panic { .. }) {
             //新指令接管执行中的任务，归还工作或取餐预约，撤令时仍能继续吃饭。
@@ -176,7 +187,12 @@ impl GameWorld {
         }
     }
 
-    //失去视野后只前往最后目击点，保留编号供重见时辨认，不转成任意索敌的攻移。
+    //猎物被捕、被领养或离开视野时撤令，不追踪迷雾中的实时位置。
+    fn visible_prey_position(&self, id: u32) -> Option<[f32; 3]> {
+        self.wild_critters.iter().find(|w| w.id == id && self.can_target_prey(w)).map(|w| w.pos)
+    }
+
+    //敌人消失后只前往最后目击点，猎物消失则结束追猎。
     fn follow_order(&self, order: &mut PartyOrder, target: Option<u32>) -> bool {
         if let PartyOrder::Siege { camp, part, position } = order {
             if let Some(pos) = self.siege_position_for_order(*camp, *part) {
@@ -196,6 +212,10 @@ impl GameWorld {
                 let Some(c) = self.citizens.iter().find(|c| c.id == id) else { return false };
                 *pos = c.pos.to_array();
             }
+            PartyOrder::Hunt(pos) => {
+                let Some(at) = self.visible_prey_position(id) else { return false };
+                *pos = at;
+            }
             _ => return false,
         }
         true
@@ -209,6 +229,7 @@ impl GameWorld {
             assignments.retain(|&id, a| {
                 let Some(c) = self.citizens.iter().find(|c| c.owner == owner && c.id == id) else { return false; };
                 if c.is_incapacitated() || !(c.job.is_combat() || c.party.is_some()) { return false; }
+                if matches!(a.order, PartyOrder::Hunt(_)) && !self.can_direct_hunter(c) { return false; }
                 self.follow_order(&mut a.order, a.target)
             });
             self.towns[owner as usize].orders.personal = assignments;
@@ -216,7 +237,13 @@ impl GameWorld {
                 let party = &self.towns[owner as usize].parties[i];
                 if party.target_id.is_none() && !matches!(party.order, PartyOrder::Siege { .. }) { continue; }
                 let mut order = party.order;
-                let keep = self.follow_order(&mut order, party.target_id);
+                let mut keep = self.follow_order(&mut order, party.target_id);
+                if keep && matches!(order, PartyOrder::Hunt(_)) {
+                    let mut members = std::mem::take(&mut self.towns[owner as usize].parties[i].destinations);
+                    members.retain(|&id, _| self.can_order_hunt(owner, i as u8, Some(id)));
+                    keep = !members.is_empty();
+                    self.towns[owner as usize].parties[i].destinations = members;
+                }
                 let party = &mut self.towns[owner as usize].parties[i];
                 if keep {
                     party.order = order;

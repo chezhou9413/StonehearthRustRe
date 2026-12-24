@@ -149,6 +149,9 @@ impl RunningState {
         }
         if matches!(hovered, Some(SelectedTarget::EnemyCampPiece(..)))
             && (self.tool == ToolMode::PartyAttack || self.combat_selection().is_some()) { return "attack_cursor"; }
+        if let Some(SelectedTarget::WildCritter(id)) = hovered && self.aiming_hunter()
+            && self.world.wild_critters.iter().any(|w| w.id == id && self.world.can_target_prey(w))
+        { return "attack_cursor"; }
         if let Some(SelectedTarget::Hostile(id)) = hovered
             && (self.tool == ToolMode::PartyAttack || self.combat_selection().is_some())
         {

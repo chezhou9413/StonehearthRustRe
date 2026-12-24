@@ -270,6 +270,8 @@ pub fn draw_original_unit_frame(
             let person = world.pet_owner(w);
             let species = w.species_name(&world.resources);
             let raised = w.raised_bird(&world.resources);
+            let health = world.hunt_health(w);
+            let huntable = health.is_some() && world.hostile_to_animals(owner);
             let pet_line = if let Some(status) = visit { status }
             else if let sh_sim::CritterKind::Aquatic { fry, dry, .. } = w.kind {
                 if dry > 0 { lang::tr("ui.hud.water_shortage_suffocation_please_restore").to_owned() }
@@ -294,11 +296,13 @@ pub fn draw_original_unit_frame(
                 };
                 if hours > 0.0 { lang::trf("ui.hud.approximately_leave_after_game_hours", &[format_args!("{status}"), format_args!("{hours:.1}")]) }
                 else { lang::trf("ui.hud.get_out_here_when_re", &[format_args!("{status}")]) }
+            } else if huntable {
+                animals::hunt_hint(world, owner, id)
             } else {
                 match w.kind {
                     sh_sim::CritterKind::DuckDuck | sh_sim::CritterKind::Ostrich => lang::tr("ui.hud.wild_birds_get_poultry_meat"),
                     sh_sim::CritterKind::Deer | sh_sim::CritterKind::Caribou | sh_sim::CritterKind::Boar =>
-                        lang::tr("ui.hud.large_prey_northern_union_archers"),
+                        if health.is_some() { lang::tr("ui.hud.large_prey_northern_union_archers") } else { lang::tr("ui.hud.wildlife") },
                     sh_sim::CritterKind::Grazing(_) => lang::tr("ui.hud.shepherds_take_animals_back_their"),
                     _ => lang::tr("ui.hud.second_degree_hunters_have_opportunity"),
                 }.to_owned()
@@ -306,7 +310,7 @@ pub fn draw_original_unit_frame(
             (
                 if matches!(w.kind, sh_sim::CritterKind::Aquatic { .. }) { sh_assets::i18n::resolve_text(species) }
                 else { w.pet_name().unwrap_or(species).to_owned() },
-                //野生动物受伤时在标签旁简短显示剩余与总生命值。
+                //猎手所属城镇可以查看猎物的剩余与总生命值。
                 if guest { lang::tr("ui.hud.mysterious_guests").to_owned() }
                 else if let Some((hp, max)) = w.aquatic_health(&world.resources) {
                     lang::trf("ui.hud.aquatic_animals_life", &[format_args!("{hp}"), format_args!("{max}")])
@@ -326,7 +330,7 @@ pub fn draw_original_unit_frame(
                     format!("{species} · {status}")
                 }
                 else if w.release_at().is_some() { lang::trf("ui.hud.released", &[format_args!("{species}")]) }
-                else if let Some((hp, max_hp)) = world.hunt_health(w) && (hp < max_hp || w.kind == sh_sim::CritterKind::Ostrich) {
+                else if let Some((hp, max_hp)) = health && (huntable || hp < max_hp || w.kind == sh_sim::CritterKind::Ostrich) {
                     lang::trf("ui.hud.wildlife_life", &[format_args!("{:.0}", hp.ceil()), format_args!("{:.0}", max_hp.ceil())])
                 } else { lang::tr("ui.hud.wildlife").to_owned() },
                 pet_line,

@@ -185,7 +185,7 @@ impl RunningState {
         if let Some(SelectedTarget::Citizen(id)) = self.selected
             && let Some((order, target)) = self.world.town(self.world.viewer).orders.personal_order(id)
             && !(matches!(order, sh_sim::PartyOrder::Attack(_)) && target.is_some())
-            && !matches!(order, sh_sim::PartyOrder::Siege { .. })
+            && !matches!(order, sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::Hunt(_))
             && let Some(point) = order.target_pos()
         {
             let c = IVec2::new(point.x.floor() as i32, point.z.floor() as i32);
@@ -238,7 +238,7 @@ impl RunningState {
                 sh_sim::PartyOrder::Defend(_) => self.world.defense_radius(),
                 sh_sim::PartyOrder::Attack(_) => 3,
                 sh_sim::PartyOrder::Move(_) | sh_sim::PartyOrder::Patrol(_) => 2,
-                sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::None => continue,
+                sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::Hunt(_) | sh_sim::PartyOrder::None => continue,
             };
             let sel = highlighted(target);
             let color = if self.world.players.len() > 1 { player.color_rgb } else { party.color_rgb };

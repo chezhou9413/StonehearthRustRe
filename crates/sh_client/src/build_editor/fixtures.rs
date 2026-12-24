@@ -29,12 +29,13 @@ pub(super) fn check_fixture_overlap<'a>(fixtures: impl IntoIterator<Item = &'a B
     for (i, f) in fixtures.into_iter().enumerate() {
         let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
         let pos = f.local_pos.as_vec3();
-        regions.extend(spec.exact_regions(f.rotation_deg).map(|(a, b)| (pos + a, pos + b, i)));
+        regions.extend(spec.exact_regions(f.rotation_deg).map(|(a, b)| (pos + a, pos + b, i, spec, f.local_pos.y)));
     }
     regions.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
-    for (index, &(lo, hi, i)) in regions.iter().enumerate() {
-        for &(a, b, j) in &regions[index + 1..] {
+    for (index, &(lo, hi, i, spec, y)) in regions.iter().enumerate() {
+        for &(a, b, j, other, other_y) in &regions[index + 1..] {
             if a.x >= hi.x { break; }
+            if y == other_y && spec.shares_floor(other) { continue; }
             if i != j && a.cmplt(hi).all() && b.cmpgt(lo).all() {
                 return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors"));
             }

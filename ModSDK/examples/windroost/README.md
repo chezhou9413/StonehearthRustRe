@@ -20,7 +20,7 @@
 
 群岛沿用原版地图种子、选址和地形分层。更换种子能得到不同的海岸和山脊，同一张图上也可以自由选择落地区。建议选择既有大片绿色平原，又靠近山峰与海峡的位置。0.4.0 重做了群岛生成，旧版群岛请另开新图。
 
-每位玩家同时带一只龙。存档保留当前龙的种类、地面栖点或离鞍盘旋点，以及亲近状态。请使用联机协议 38 的客户端和独立服务端，联机各端加载相同版本的模组。独立服务端可使用 `--biome windroost:biome:skerries`。
+每位玩家同时带一只龙。存档保留当前龙的种类、地面栖点或离鞍盘旋点，以及亲近状态。请使用联机协议 39 的客户端和独立服务端，联机各端加载相同版本的模组。独立服务端可使用 `--biome windroost:biome:skerries`。
 
 ## Ride Emberhorn
 
@@ -29,6 +29,6 @@ Press F6 to walk, face open ground and press Shift + Q to call Emberhorn. Press 
 - **Flame breath** opens into a fan 30 blocks long and 18 blocks wide at the far end. Hold to deal 12 base damage every 0.25 simulation seconds to visible enemies in the fan.
 - **Fireballs** travel up to 64 blocks and explode on impact or at maximum range. Each deals 42 base damage within 4.5 blocks and breaks blocks within 2.25 blocks. Hold to fire every 1.2 simulation seconds.
 
-Both attacks ignite wounded enemies and stop at water. **They can destroy terrain and your own finished building blocks without refunding materials.** Bedrock, other players’ buildings and blocks supporting citizens, zones, ladders or furniture are protected. Use matching mods and network protocol 38 on all clients and the server.
+Both attacks ignite wounded enemies and stop at water. **They can destroy terrain and your own finished building blocks without refunding materials.** Bedrock, other players’ buildings and blocks supporting citizens, zones, ladders or furniture are protected. Use matching mods and network protocol 39 on all clients and the server.
 
 Enable Dragon Rider to call Tideshear on any map. For a new archipelago, choose Windroost Isles and pick a seed and landing site. Press F6, look at open ground and press Q to call Tideshear. Press E to mount. Toggle first and third person with V or click the right stick. Hold Space to flap, release to glide. Steer with the mouse, bank with A/D, tuck with W, brake with S and hold RMB to look around. Press F6 in flight to leave Tideshear circling here, or fly slowly over flat ground and press E to land, then E again to dismount. Select Tideshear while it circles and press E to resume flight. Call with Q on foot to bring it back to the ground.

@@ -1,0 +1,8 @@
+{
+  "mixins": "/stonehearth/jobs/carpenter/recipes/comfy_bed_recipe.json",
+  "mixintypes": { "produces": "override", "flavor": "remove" },
+  "recipe_name": "i18n(sh_core:pet_beds.comfy_bed_pet)",
+  "description": "i18n(sh_core:pet_beds.description)",
+  "portrait": "/stonehearth/entities/furniture/comfy_bed_pet/comfy_bed_pet.png",
+  "produces": [{ "item": "stonehearth:furniture:comfy_bed_pet" }]
+}

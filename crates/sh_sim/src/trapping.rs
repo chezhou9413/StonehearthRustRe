@@ -16,15 +16,17 @@ use glam::{IVec3, Vec3};
 pub enum TrapTarget {
     Critters = 0,
     Bugs = 1,
+    Medium = 2,
+    BigGame = 3,
+    Exotic = 4,
 }
 
 impl TrapTarget {
+    pub const ALL: [Self; 5] = [Self::Critters, Self::Bugs, Self::Medium, Self::BigGame, Self::Exotic];
+
     //面板和模拟按当前群系选择同一组候选。
     pub fn table(self, rules: &TrappingConfigDef) -> &SpawnTable {
-        match self {
-            Self::Critters => &rules.critters,
-            Self::Bugs => &rules.bugs,
-        }
+        &rules.tables[self as usize]
     }
 }
 
@@ -69,7 +71,7 @@ impl GameWorld {
     }
 
     //猎场选项按本城王国的猎场索引判断，与群系的出没表分开。
-    pub fn trapping_options(&self, owner: u8) -> &[sh_assets::vanilla::crops_ecology::TrappingOption; 2] {
+    pub fn trapping_options(&self, owner: u8) -> &[sh_assets::vanilla::crops_ecology::TrappingOption] {
         let ecology = &self.resources.vanilla.as_ref().expect_text("sim.trapping.hunting_grounds_need_royal_definition").ecology;
         &ecology.kingdoms[self.player_kingdom(owner) as usize].trapping_options
     }

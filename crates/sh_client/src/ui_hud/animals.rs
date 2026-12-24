@@ -6,6 +6,27 @@ use sh_sim::{Citizen, CitizenTask, GameWorld, ResourceId};
 
 use crate::ui::SelectedTarget;
 
+//选中猎物时优先说明谁在追猎，尚未开弓时给出本城可执行的操作。
+pub(super) fn hunt_hint(world: &GameWorld, owner: u8, id: u32) -> String {
+    let town = world.town(owner);
+    if town.town_alert { return lang::tr("ui.hud.hunt_alert").into(); }
+    if !town.work_enabled.job { return lang::tr("ui.hud.hunt_town_paused").into(); }
+    let mut available = false;
+    let mut has_hunter = false;
+    for c in world.citizens.iter().filter(|c| c.owner == owner && world.is_hunter(c)) {
+        if matches!(c.task, CitizenTask::Fight {
+            target: Some(sh_sim::combat::CombatTarget::Wildlife { id: prey, .. }), ..
+        } if prey == id) {
+            return lang::trf("ui.hud.hunt_pursuit", &[format_args!("{}", c.name)]);
+        }
+        has_hunter = true;
+        available = available || world.can_direct_hunter(c);
+    }
+    if available { lang::tr("ui.hud.hunt_right_click") }
+    else if has_hunter { lang::tr("ui.hud.hunt_unavailable") }
+    else { lang::tr("ui.hud.hunt_need_archer") }.into()
+}
+
 //处理有明确牧场或猎场归属的活动。
 pub(super) fn visible(c: &Citizen) -> bool {
     matches!(c.task, CitizenTask::AnimalWork(_) | CitizenTask::TendPasture { .. } | CitizenTask::TrapPatrol { .. })

@@ -1,7 +1,6 @@
 use sh_assets::i18n::ExpectText as _;
 use super::{Destination, Source, WorkTrip, WorkshopStock};
 use crate::nav::FailureCooldowns;
-use crate::pathfinder::find_path_to_any;
 use crate::{CitizenTask, CraftOrder, GameWorld, JobId, ResourceId};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
@@ -241,7 +240,7 @@ pub(super) fn begin_pickup(world: &mut GameWorld, i: usize, job: JobId, id: u32,
         Some(_) if *budget == 0 => return true,
         Some(goals) => {
             *budget -= 1;
-            find_path_to_any(&world.terrain, start, &goals)
+            world.site_path(start, &goals)
         }
         None => None,
     };

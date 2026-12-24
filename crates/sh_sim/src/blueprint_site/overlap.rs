@@ -172,6 +172,7 @@ impl GameWorld {
         let (start, end) = spec.exact_bounds(angle);
         for f in self.furniture.iter().filter(|f| Some(f.id) != moving && Some(f.id) != pending) {
             let blocked = if let Some(other) = f.shape(&self.resources) {
+                if cell.y == f.cell.y && spec.shares_floor(other) { continue; }
                 let yaw = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
                 let delta = (f.cell - cell).as_vec3();
                 other.exact_regions(yaw).any(|(a, b)| {

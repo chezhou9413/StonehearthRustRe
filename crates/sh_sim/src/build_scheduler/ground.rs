@@ -2,7 +2,7 @@ use sh_assets::i18n as lang;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashSet}};
 use glam::{IVec3, Vec3};
 use crate::nav::FailureCooldowns;
-use crate::{ConstructionPhase, ConstructionSite, GameWorld, VoxelMaterial};
+use crate::{BuildWorkKind, CitizenTask, ConstructionPhase, ConstructionSite, GameWorld, VoxelMaterial};
 
 impl GameWorld {
     //地基用土随建筑保管，拆除时原位回填，避免反复开工采出同一块矿。
@@ -78,6 +78,69 @@ pub(super) fn pick_cut(world: &GameWorld, site: &ConstructionSite, start: IVec3,
         if !goals.is_empty() { return Some((idx, center(cell), goals)); }
     }
     None
+}
+
+//路基按开工时的顺序查找，同层只挖工位四周未被占用的道路格。
+fn next_road_cut(world: &GameWorld, site: &ConstructionSite, cell: IVec3, start: IVec3, budget: &mut usize)
+    -> Option<(usize, IVec3, Vec<IVec3>)> {
+    let held: HashSet<_> = world.clearance_items(site).map(|d| d.cell - IVec3::Y).collect();
+    let find = |p: IVec3| site.excavation.binary_search_by_key(&(-p.y, p.z, p.x),
+        |cut| (-cut.cell.y, cut.cell.z, cut.cell.x)).ok();
+    let reachable = |stand: IVec3| {
+        if find(stand - IVec3::Y).is_some_and(|i| site.excavation[i].reserved_by.is_some()) { return None; }
+        crate::mining::MINE_SIDES.into_iter().find_map(|side| {
+            let p = stand.with_y(cell.y) + side;
+            if !site.plan.road_at(&site.voxels, p) { return None; }
+            let idx = find(p)?;
+            let cut = &site.excavation[idx];
+            (!cut.done && cut.reserved_by.is_none() && !held.contains(&p)
+                && !world.cooldowns.is_cooling(FailureCooldowns::pack_cell(5, p), world.tick_count)
+                && world.can_mine_from(p, stand)
+                && !world.citizens.iter().any(|c| c.cell_pos() == p + IVec3::Y)).then_some(idx)
+        })
+    };
+    if let Some(idx) = reachable(start) { return Some((idx, start, Vec::new())); }
+    let range = i32::from(world.resources.construction_rules().mine_continue_distance);
+    if *budget == 0 || range == 0 { return None; }
+    *budget -= 1;
+    let path = crate::pathfinder::nearby_path(&world.terrain, start,
+        |_, p| (p - start).length_squared() <= range * range,
+        |p| p != start && reachable(p).is_some())?;
+    if path.len() > range as usize { return None; }
+    let stand = *path.last()?;
+    Some((reachable(stand)?, stand, path))
+}
+
+//挖出的土留在工地。修路时直接预约下一格，避免逐格回城等派工。
+pub(super) fn finish_cut(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize, budget: &mut usize) -> bool {
+    let Some(index) = world.building_index(site_id) else { return false; };
+    let cut = &mut world.buildings[index].excavation[idx];
+    let cell = cut.cell;
+    cut.done = true;
+    cut.reserved_by = None;
+    if !world.clear_building_cell(index, cell) { return false; }
+    world.record_excavation(cell, worker);
+
+    let site = &world.buildings[index];
+    let c = &world.citizens[worker];
+    if !site.plan.road_at(&site.voxels, cell) || !site.clear_nodes.is_empty() || !c.backpack.is_empty()
+        || world.town(c.owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
+        || !crate::ai::JobCapabilities::for_citizen(world, c).build { return false; }
+    let Some((next, stand, path)) = next_road_cut(world, site, cell, c.cell_pos(), budget) else { return false; };
+    let cut = &mut world.buildings[index].excavation[next];
+    cut.reserved_by = Some(c.id);
+    let c = &mut world.citizens[worker];
+    if !path.is_empty() {
+        c.path = path.into();
+        c.held_tool = None;
+    }
+    c.task = CitizenTask::BuildWork {
+        stand, kind: BuildWorkKind::DigFoundation { site_id, idx: next },
+        target_pos: cut.cell.as_vec3() + Vec3::splat(0.5),
+        remaining: world.resources.construction_rules().mine_duration,
+        swing_timer: 0.0,
+    };
+    true
 }
 
 //施工依赖被玩家撤销时保留草图，等玩家选择恢复，避免悄悄重发被取消的采集指令。

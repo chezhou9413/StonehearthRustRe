@@ -87,8 +87,10 @@ pub(super) fn workbench(
     for f in world.workshop_fixtures(owner, req) {
         if fixed.is_some_and(|o| o.bench_id != Some(f.id)) { continue; }
         if fixed.is_none_or(|o| o.products.is_empty()) && !f.has_fuel(&world.resources) { continue; }
-        if fixed.is_none() && world.bench_cooling(f.id) { continue; }
-        let load = if f.reserved_by.is_some() {
+        //短时寻路冷却只挡新领料。带料工匠优先换台，仍连通却暂无空台时保留整批原料等候。
+        let cooling = fixed.is_none() && world.bench_cooling(f.id);
+        if cooling && !(preferred.is_some() && order.is_some_and(CraftOrder::carrying_inputs)) { continue; }
+        let load = if cooling || f.reserved_by.is_some() {
             BenchLoad::Busy
         } else if let Some(plan) = plan.filter(|_| fixed.is_none()) {
             plan.load(f)

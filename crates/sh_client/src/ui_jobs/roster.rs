@@ -60,7 +60,7 @@ fn combat_work_hint(world: &GameWorld, c: &Citizen) -> String {
     };
     let duty = match c.job {
         sh_sim::JobId::Cleric => lang::tr("ui.jobs.active_treatment_time_suspension_occupational"),
-        sh_sim::JobId::Archer => lang::tr("ui.jobs.stop_hunting_own_arrows_have"),
+        _ if world.is_hunter(c) => lang::tr("ui.jobs.stop_hunting_own_arrows_have"),
         _ => lang::tr("ui.jobs.suspension_automatic_patrols_dismantling_enemy"),
     };
     lang::trf("ui.jobs.self_defence_after_attack_only", &[format_args!("{state}"), format_args!("{duty}"), format_args!("{seconds}")])

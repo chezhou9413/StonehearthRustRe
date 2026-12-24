@@ -25,7 +25,7 @@ pub struct HuntSpecies {
 
 impl HuntSpecies {
     //加载时解析合并后的行为包和视野，避险判定不再查找资源标识。
-    pub(super) fn read(reader: &TableReader<'_>, uri: &str, doc: &Value) -> Result<Self> {
+    pub(in crate::vanilla) fn read(reader: &TableReader<'_>, uri: &str, doc: &Value) -> Result<Self> {
         let components = &doc["components"];
         let data = &doc["entity_data"];
         let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.wildlife_s_invalid", &[format_args!("{uri}"), format_args!("{key}")]));

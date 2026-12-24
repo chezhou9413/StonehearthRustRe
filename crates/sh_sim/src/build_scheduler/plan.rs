@@ -394,12 +394,18 @@ impl Plan {
         cell.cmpge(lo).all() && cell.cmple(hi).all() && self.cells.contains_key(&cell)
     }
 
-    //清障时只登记工地占地，地基挖好后再计算完整的结构依赖。
-    pub(crate) fn reserve_footprint(&mut self, cells: impl Iterator<Item = IVec3>) {
+    //清障时保留砌块下标，方便识别道路。地基挖好后再计算完整的结构依赖。
+    pub(crate) fn reserve_footprint(&mut self, voxels: &[SiteVoxel], cells: impl Iterator<Item = IVec3>) {
         self.request_workers = true;
         self.cells.clear();
         self.cells.extend(cells.map(|p| (p, NONE)));
+        self.cells.extend(voxels.iter().enumerate().filter(|(_, v)| !v.placed).map(|(i, v)| (v.world_cell, i)));
         self.update_footprint();
+    }
+
+    //混合蓝图中只允许沿道路连续开挖。
+    pub(super) fn road_at(&self, voxels: &[SiteVoxel], cell: IVec3) -> bool {
+        self.cells.get(&cell).is_some_and(|&i| i != NONE && voxels[i].kind == BuildVoxelKind::Road)
     }
 
     //读档后施工索引由派工重建，不能将尚未重建的区域误判成空地。

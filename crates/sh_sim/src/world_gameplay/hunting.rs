@@ -35,6 +35,7 @@ impl GameWorld {
         if let Some(path) = self.escape_route(start, threat, rules) {
             let w = &mut self.wild_critters[i];
             w.path = path;
+            w.flee_bait();
             w.escaping = true;
         }
     }
@@ -52,8 +53,9 @@ impl GameWorld {
         let mut nearby = Vec::new();
         for i in 0..self.wild_critters.len() {
             let w = &self.wild_critters[i];
+            //赴饵的猎物不接受射击指令，但仍按自己的观察范围和勇气躲避威胁。
             if (self.tick_count / 5 + u64::from(w.id)) % 3 != 0
-                || w.escaping && !w.path.is_empty() || !w.available_to_hunt() { continue; }
+                || w.escaping && !w.path.is_empty() || w.lure.is_none() && !w.available_to_hunt() { continue; }
             let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.animal_safety_requires_species_catalogue");
             let Some(rules) = w.kind.hunt_species(&data.animal_products).and_then(|s| s.avoidance) else { continue };
             let pos = Vec3::from_array(w.pos);
@@ -104,7 +106,7 @@ impl GameWorld {
     }
 
     //猎物敌对关系取决于开局王国的阵营表。
-    fn hostile_to_animals(&self, owner: u8) -> bool {
+    pub fn hostile_to_animals(&self, owner: u8) -> bool {
         let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_definition_kingdom");
         data.ecology.kingdoms[self.player_kingdom(owner) as usize].hostile_to_animals
     }
@@ -115,6 +117,40 @@ impl GameWorld {
         let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.hunting_requires_definition_species");
         let species = w.kind.hunt_species(&data.animal_products)?;
         Some((w.hunt.as_ref().map_or(species.max_health, |s| s.hp), species.max_health))
+    }
+
+    //地图瞄准和房主收令只接受视野内仍可自由狩猎的动物。
+    pub fn can_target_prey(&self, w: &WildCritter) -> bool {
+        self.terrain_visible(w.pos.into()) && self.hunt_health(w).is_some()
+    }
+
+    //职业面板和实际派工共用王国与猎手角色的判定。
+    pub fn is_hunter(&self, c: &Citizen) -> bool {
+        let job = self.job_work(c);
+        job.hunter && job.is_combat && self.hostile_to_animals(c.owner)
+    }
+
+    //点名和自主狩猎都服从本职开关和城镇警戒。
+    fn hunter_on_duty(&self, c: &Citizen) -> bool {
+        self.is_hunter(c) && c.work_orders.job && self.town(c.owner).work_enabled.job
+            && !self.town(c.owner).town_alert && !c.is_incapacitated()
+            && !c.buffs.has(BuffKind::Lightning)
+    }
+
+    //只有能接受战术命令且能远射的猎手才参与点名追猎。
+    pub fn can_direct_hunter(&self, c: &Citizen) -> bool {
+        self.hunter_on_duty(c) && self.can_join_party(c) && self.attack_reach(c).launch.is_some()
+    }
+
+    //单兵只检查本人，混编小队中至少要有一名当值猎手。
+    pub fn can_order_hunt(&self, owner: u8, party: u8, citizen: Option<u32>) -> bool {
+        if let Some(id) = citizen {
+            return self.citizens.index_of(id).is_some_and(|i| {
+                let c = &self.citizens[i];
+                c.owner == owner && self.can_direct_hunter(c)
+            });
+        }
+        self.citizens.iter().any(|c| c.owner == owner && c.party == Some(party) && self.can_direct_hunter(c))
     }
 
     //仅在有动作或在途实体引用野生动物时重建编号索引。
@@ -143,10 +179,7 @@ impl GameWorld {
             CitizenTask::Fight { target: Some(CombatTarget::Wildlife { .. }), .. } => {}
             _ => return false,
         }
-        let job = self.job_work(c);
-        job.hunter && job.is_combat && c.work_orders.job && self.town(c.owner).work_enabled.job
-            && !self.town(c.owner).town_alert && c.conversation.is_none() && c.carrying.is_none()
-            && !c.is_incapacitated() && !c.buffs.has(BuffKind::Lightning) && self.hostile_to_animals(c.owner)
+        c.conversation.is_none() && c.carrying.is_none() && self.hunter_on_duty(c)
     }
 
     //只有实战和拦截均无目标时才主动狩猎。按威胁、伤势和换人阈值选择，可从视野边缘走近射程。
@@ -172,7 +205,7 @@ impl GameWorld {
         for &j in nearby.iter() {
             let w = &self.wild_critters[j];
             let at = Vec3::from_array(w.pos);
-            if c.pos.floor().distance_squared(at.floor()) > sight { continue; }
+            if c.pos.floor().distance_squared(at.floor()) > sight || !self.terrain_visible(at) { continue; }
             let species = w.kind.hunt_species(&data.animal_products).expect_text("sim.world_gameplay.only_animals_hunting_definition_indexed");
             let mut threat = species.menace;
             if let Some((center, radius, defend)) = area.leash {

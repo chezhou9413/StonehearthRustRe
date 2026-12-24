@@ -456,6 +456,11 @@ pub fn build_rigged_creature(
     assets: &AssetDatabase,
     qb_path: &str,
 ) -> Option<RiggedCreature> {
+    //猎场扩展物种按实体的骨架和动作目录加载，产物与动作不依赖模型文件名。
+    let game = assets.vanilla.animal_products.trapping.game.iter().find(|g| {
+        use sh_assets::palette::BiomeKind;
+        g.animal.model(BiomeKind::TEMPERATE) == qb_path || g.animal.model(BiomeKind::DESERT) == qb_path
+    });
     let (rig_path, idle_path, run_path, atk_path) = if qb_path == MonsterKind::BuildingTentacle.qb_path()
         || qb_path == MonsterKind::SnaringTentacle.qb_path() {
         let rules = &assets.vanilla.tentacles;
@@ -466,6 +471,10 @@ pub fn build_rigged_creature(
     } else if let Some(fish) = assets.resources.activities.aquatic.iter()
         .find(|d| d.stages.iter().any(|s| s.model == qb_path)) {
         (fish.rig.as_str(), fish.motions[0].as_str(), fish.motions[1].as_str(), Some(fish.motions[2].as_str()))
+    } else if let Some(g) = game {
+        let motion = &g.animal.motion;
+        let attack = creature_rig_spec(qb_path).and_then(|spec| spec.3);
+        (motion.rig.as_str(), motion.idle.as_str(), motion.run.as_str(), attack)
     } else if let Some(animal) = assets.resources.biomes.iter().filter_map(|b| b.cavern.as_ref())
         .flat_map(|c| &c.wildlife).find(|a| a.model == qb_path) {
         let base = sh_sim::CritterKind::from(animal.base);
@@ -566,7 +575,7 @@ pub fn build_rigged_creature(
     }
     //宠物的动作名由效果表映射到具体动画，部分物种共用其它骨架的动画目录。
     let mut pet_actions = HashMap::new();
-    if (rig_path == ACE_DRAGON_RIG || idle_path.contains("/pets/") || idle_path.contains("/critters/") || idle_path.contains("/avian/ostrich/"))
+    if (game.is_some() || rig_path == ACE_DRAGON_RIG || idle_path.contains("/pets/") || idle_path.contains("/critters/") || idle_path.contains("/avian/ostrich/"))
         && let Some((root, _)) = idle_path.rsplit_once('/')
         && let Some((folder, _)) = rig_path.rsplit_once('/')
     {
@@ -582,7 +591,10 @@ pub fn build_rigged_creature(
             let path = format!("{root}/{file}");
             if !assets.vfs.contains_file(&path) { continue; }
             match assets.load_animation(name, &path) {
-                Ok(clip) => { pet_actions.insert(name, (clip, track["loop"].as_bool().unwrap_or(false))); }
+                Ok(mut clip) => {
+                    clip.fps *= track["speed"].as_f64().unwrap_or(1.0) as f32;
+                    pet_actions.insert(name, (clip, track["loop"].as_bool().unwrap_or(false)));
+                }
                 Err(e) => log::warn!("{}", lang::trf("client.creature_models.pet_action_reading_failed", &[format_args!("{path}"), format_args!("{e}")])),
             }
         }

@@ -55,7 +55,7 @@ impl MiningCut {
                 insert(&mut self.passage, cell);
                 if style == UndergroundMode::Flat
                     && (!terrain.get(cell.x, cell.y - 1, cell.z).is_solid()
-                        || (1..4).any(|dy| terrain.get(cell.x, cell.y + dy, cell.z).is_solid()))
+                        || (1..3).any(|dy| terrain.get(cell.x, cell.y + dy, cell.z).is_solid()))
                 {
                     continue;
                 }

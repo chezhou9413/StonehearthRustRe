@@ -318,7 +318,7 @@ impl VulkanRenderer {
                 if let Some(defs) = &world.crops.planters
                     && let Some(p) = f.planter.as_ref().and_then(|s| s.plant.as_ref()) {
                     for part in &defs.crops[p.crop].stages[p.stage].parts {
-                        if models.ensure_equipment_mesh(device, assets, &part.model, 0) {
+                        if models.ensure_equipment_mesh(device, assets, &part.model, ModelCache::PLANTER_PART) {
                             furnishings -= 1;
                             if furnishings == 0 { break; }
                         }

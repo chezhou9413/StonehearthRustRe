@@ -969,15 +969,13 @@ impl VoxelWorld {
         self.is_portal(p.x, p.y, p.z) || (!self.hostile_barriers.is_empty() && self.hostile_barriers.contains_key(&p))
     }
 
-    //读档或网络同步时清空占地，保留地形实心位。
+    //读档或网络同步时只重建占地，保留回放地形差异时记录的隧道和实心位。
     pub fn reset_structure_and_entity_nav_flags(&mut self) {
         self.entity_occupancy.clear();
         self.hostile_barriers.clear();
         self.road_cells = 0;
         self.nav_changes.clear();
         self.nav_changes.extend(0..self.chunks.grid().chunk_count());
-        self.interior_cells.clear();
-        self.interior_revision = self.interior_revision.wrapping_add(1);
         for chunk in self.chunks.chunks_mut() {
             chunk.mask_nav_flags(NAV_TERRAIN_SOLID | NAV_SHELTERED);
             chunk.nav_dirty = true;

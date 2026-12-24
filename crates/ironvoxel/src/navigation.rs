@@ -22,6 +22,8 @@ pub struct StepCosts {
 pub trait Navigation {
     fn rates(&self) -> StepCosts;
     fn walk_costs(&self, cell: IVec3) -> Option<(u8, u8)>;
+    //从出发格进入另一种地表时，地图可以计入额外代价。
+    fn step_cost(&self, _from: IVec3, cost: u8) -> i32 { i32::from(cost) }
     fn is_ladder(&self, x: i32, y: i32, z: i32) -> bool;
     fn is_blocked(&self, x: i32, y: i32, z: i32) -> bool;
     //游泳站位在水面下方一格，出入水时允许额外跨过这一格。
@@ -176,6 +178,7 @@ pub fn search_open(
         search.expanded += 1;
 
         let from = if reverse { search.costs(world, current.pos) } else { None };
+        let step_cost = |next, cost| world.step_cost(if reverse { next } else { current.pos }, cost);
         //上下攀爬木梯。
         let cur_on_ladder = world.is_ladder(current.pos.x, current.pos.y, current.pos.z);
         for dy in [1, -1] {
@@ -209,7 +212,7 @@ pub fn search_open(
                 if ny == cy {
                     level_open[side] = true;
                 }
-                let step_cost = i32::from(from.unwrap_or(costs).0) + if ny != cy { search.rates.step } else { 0 };
+                let step_cost = step_cost(next, from.unwrap_or(costs).0) + if ny != cy { search.rates.step } else { 0 };
                 search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
             }
             if level_open[side] { continue; }
@@ -218,7 +221,7 @@ pub fn search_open(
                 let (water, bank) = if dy > 0 { (current.pos, next) } else { (next, current.pos) };
                 if !world.can_climb_bank(water, bank) || !allowed_step(current.pos, next) { continue; }
                 let Some(costs) = search.costs(world, next) else { continue };
-                let step_cost = i32::from(from.unwrap_or(costs).0) + 2 * search.rates.step;
+                let step_cost = step_cost(next, from.unwrap_or(costs).0) + 2 * search.rates.step;
                 search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
             }
         }
@@ -237,7 +240,7 @@ pub fn search_open(
                 continue;
             }
             let Some(costs) = search.costs(world, next) else { continue };
-            let step_cost = i32::from(from.unwrap_or(costs).1);
+            let step_cost = step_cost(next, from.unwrap_or(costs).1);
             search.visit(next, current.pos, current.g_score + step_cost, goal_min, goal_max);
         }
     }

@@ -167,13 +167,14 @@ impl Zone {
         let Some(zone) = world.trapping_zones.iter().find(|z| z.id == self.id) else { return Vec::new() };
         let terrain = if zone.rocky { lang::tr("ui.animal_zones.rock") } else { lang::tr("ui.animal_zones.grass") };
         let [lo, hi] = rules.interval(zone.rocky).map(|h| (h * 60.0).round() as u32);
-        let mut targets = [TrapTarget::Critters, TrapTarget::Bugs];
+        let mut targets = TrapTarget::ALL[..options.len()].to_vec();
         targets.sort_by_key(|&target| options[target as usize].ordinal);
         targets.into_iter().map(|target| {
             let option = &options[target as usize];
             let required = option.level;
             let locked = level < required;
-            let species = target.table(rules).species().map(|s| sh_sim::CritterKind::from(s).label()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
+            let species = target.table(rules).species().map(|s| sh_sim::CritterKind::from(s).prey_name(&world.resources))
+                .collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
             Choice {
                 value: target as u16, icon: &option.icon, locked,
                 detail: lang::trf("ui.animal_zones.minutes", &[format_args!("{species}"), format_args!("{lo}"), format_args!("{hi}")]),

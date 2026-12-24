@@ -196,6 +196,8 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
 
     if let BuildWorkKind::BuildVoxel { site_id, idx } = kind {
         if masonry::finish(world, site_id, idx, c_idx, budget) { return; }
+    } else if let BuildWorkKind::DigFoundation { site_id, idx } = kind {
+        if ground::finish_cut(world, site_id, idx, c_idx, budget) { return; }
     } else if let BuildWorkKind::BuildLadder { site_id, idx } | BuildWorkKind::BuildScaffold { site_id, idx } = kind {
         let ladder = matches!(kind, BuildWorkKind::BuildLadder { .. });
         if support_work::finish(world, site_id, idx, c_idx, ladder) { return; }
@@ -216,18 +218,9 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
 fn complete_build_work(world: &mut GameWorld, kind: BuildWorkKind, c_idx: usize, budget: &mut usize) {
     let owner = world.citizens[c_idx].work_player();
     match kind {
-        BuildWorkKind::DigFoundation { site_id, idx } => {
-            if let Some(index) = world.building_index(site_id)
-                && let Some(cut) = world.buildings[index].excavation.get_mut(idx) {
-                let cell = cut.cell;
-                cut.done = true;
-                cut.reserved_by = None;
-                if world.clear_building_cell(index, cell) { world.record_excavation(cell, c_idx); }
-            }
-        }
         BuildWorkKind::BuildStandaloneLadder { .. } | BuildWorkKind::TeardownStandaloneLadder { .. } =>
             unreachable!("{}", lang::tr("sim.build_scheduler.stand_alone_ladders_were_continuously")),
-        BuildWorkKind::BuildVoxel { .. } | BuildWorkKind::ClearSiteItem { .. }
+        BuildWorkKind::BuildVoxel { .. } | BuildWorkKind::ClearSiteItem { .. } | BuildWorkKind::DigFoundation { .. }
         | BuildWorkKind::BuildLadder { .. } | BuildWorkKind::BuildScaffold { .. } =>
             unreachable!("{}", lang::tr("sim.build_scheduler.construction_build_up_removal_settled")),
         BuildWorkKind::PlaceSiteFixture { site_id, idx } => {

@@ -924,7 +924,7 @@ impl VulkanRenderer {
                     let pos = origin + axis * Vec3::new(-x, y, -z);
                     for (k, part) in stage.parts.iter().enumerate() {
                         if stage.random && k != (f.id as usize + n) % stage.parts.len() { continue; }
-                        let Some(mesh) = models.equipment_mesh(&part.model, 0) else { continue };
+                        let Some(mesh) = models.equipment_mesh(&part.model, ModelCache::PLANTER_PART) else { continue };
                         let angle = part.rotation.unwrap_or(loc.rotation).to_radians();
                         let rotation = axis * Quat::from_rotation_y(angle);
                         let scale = Vec3::splat(crop.scale * pot.scale * part.scale);
@@ -1646,11 +1646,11 @@ impl VulkanRenderer {
                 }
             }
         }
-        //选中队伍或个人时，标出仍在进攻的构件。整营命令覆盖所有可拆建筑。
-        let siege_order = match selection.selected {
-            Some(SelectedTarget::Party(index)) => world.town(world.viewer).parties.get(index as usize).map(|p| p.order),
+        //选中队伍或个人时，标出点名的猎物和正在进攻的构件。
+        let selected_order = match selection.selected {
+            Some(SelectedTarget::Party(index)) => world.town(world.viewer).parties.get(index as usize).map(|p| (p.order, p.target_id)),
             Some(SelectedTarget::Citizen(id)) => world.citizens.iter().find(|c| c.id == id && c.owner == world.viewer)
-                .map(|c| world.current_order(c).0),
+                .map(|c| world.current_order(c)),
             _ => None,
         };
         //主墓室毁坏后，墓碑和围栏仍按各自所在的格子判断可见性。
@@ -1671,7 +1671,7 @@ impl VulkanRenderer {
                 let mat = Mat4::from_translation(pos)
                     * Mat4::from_rotation_y(prop.yaw)
                     * Mat4::from_scale(Vec3::splat(prop.scale));
-                let locked = matches!(siege_order, Some(sh_sim::PartyOrder::Siege { camp: id, part, .. })
+                let locked = matches!(selected_order, Some((sh_sim::PartyOrder::Siege { camp: id, part, .. }, _))
                     if id == camp.id && part.is_none_or(|p| p == index) && camp.attackable_piece(&assets.vanilla, index));
                 let color = selection.color(SelectedTarget::EnemyCampPiece(camp.id, index))
                     .or_else(|| locked.then_some([1.0, 0.32, 0.12, 1.0]));
@@ -1815,7 +1815,9 @@ impl VulkanRenderer {
                         .unwrap_or_else(|| kind.render_scale(&world.resources, w.growth_left)),
                 }));
             let qb = w.qb_path(world);
-            let hl = selection.color(SelectedTarget::WildCritter(w.id));
+            let locked = matches!(selected_order, Some((sh_sim::PartyOrder::Hunt(_), Some(id))) if id == w.id);
+            let hl = selection.color(SelectedTarget::WildCritter(w.id))
+                .or_else(|| locked.then_some([1.0, 0.32, 0.12, 1.0]));
             if let Some(rc) = models.rigged_creature(qb) {
                 let parts_b = rigged_buckets
                     .entry(qb)
@@ -1836,7 +1838,7 @@ impl VulkanRenderer {
                     let mat = if let Some((clip, time, looping)) = action {
                         rc.sample_clip(entity_mat, &part.bone_name, clip, time, looping)
                     } else {
-                        rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, w.moving, gasping)
+                        rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, pose.anim_state == sh_sim::AnimState::Walk, gasping)
                     };
                     if let Some(color) = hl {
                         highlighted.push(&part.mesh, mat, color);

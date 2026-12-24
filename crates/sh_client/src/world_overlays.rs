@@ -525,7 +525,7 @@ pub fn draw_world_overlays(
                 sh_sim::PartyOrder::Attack(_) => lang::tr("client.world_overlays.attack"),
                 sh_sim::PartyOrder::Move(_) => lang::tr("client.world_overlays.march"),
                 sh_sim::PartyOrder::Patrol(_) => lang::tr("client.world_overlays.patrol"),
-                sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::None => continue,
+                sh_sim::PartyOrder::Siege { .. } | sh_sim::PartyOrder::Hunt(_) | sh_sim::PartyOrder::None => continue,
             };
             let (label, [r, g, b]) = if world.players.len() > 1 {
                 (format!("{} · {} · {order_tag}", player.display_name, party.name), player.color_rgb)

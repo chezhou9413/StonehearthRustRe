@@ -66,6 +66,13 @@ impl super::RunningState {
         };
     }
 
+    //瞄准和普通选择共用画面上的动物位置，避免联机时点到它已经走过的格子。
+    fn wildlife_hit(&self, w: &sh_sim::WildCritter, origin: Vec3, dir: Vec3) -> Option<f32> {
+        let p = self.motion.sample(w.id, crate::motion::Pose::moving(w.pos, w.yaw, w.anim_time, w.moving)).pos;
+        if !self.renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { return None; }
+        ray_sphere_hit(origin, dir, p + Vec3::Y * 0.7, 0.95)
+    }
+
     //有实体占地的营地保留门洞和围栏空隙，其余建筑按渲染模型的旋转和缩放拾取。
     pub(super) fn pick_attack_target(&self, assets: &AssetDatabase, origin: Vec3, dir: Vec3, mut limit: f32)
         -> Option<(SelectedTarget, f32)> {
@@ -90,8 +97,18 @@ impl super::RunningState {
             }
         }
         //墙后的敌人不能截获指令，墙前的守军按实际射线距离选中。
-        pick_hostile(self, assets, origin, dir, limit)
-            .map(|(id, distance)| (SelectedTarget::Hostile(id), distance)).or(picked)
+        if let Some((id, distance)) = pick_hostile(self, assets, origin, dir, limit) {
+            return Some((SelectedTarget::Hostile(id), distance));
+        }
+        if self.aiming_hunter() {
+            for w in &self.world.wild_critters {
+                if self.world.can_target_prey(w) && let Some(t) = self.wildlife_hit(w, origin, dir) && t < limit {
+                    limit = t;
+                    picked = Some((SelectedTarget::WildCritter(w.id), t));
+                }
+            }
+        }
+        picked
     }
 }
 
@@ -197,9 +214,7 @@ pub(super) fn pick_world_target(
     }
     for w in &world.wild_critters {
         if !world.wildlife_in_view(w) { continue; }
-        let p = Vec3::from_array(w.pos);
-        if !renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
-        consider(SelectedTarget::WildCritter(w.id), ray_sphere_hit(origin, dir, p + Vec3::Y * 0.7, 0.95));
+        consider(SelectedTarget::WildCritter(w.id), state.wildlife_hit(w, origin, dir));
     }
     for l in &world.livestock {
         let p = Vec3::from_array(l.pos);

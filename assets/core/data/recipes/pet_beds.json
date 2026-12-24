@@ -1,0 +1,11 @@
+{
+  "craftable_recipes": {
+    "furniture": {
+      "recipes": {
+        "simple_bed_pet": { "recipe": "/sh_core/data/recipes/simple_bed_pet.json" },
+        "comfy_bed_pet": { "recipe": "/sh_core/data/recipes/comfy_bed_pet.json" },
+        "ornate_comfy_bed_pet": { "recipe": "/sh_core/data/recipes/ornate_bed_pet.json" }
+      }
+    }
+  }
+}

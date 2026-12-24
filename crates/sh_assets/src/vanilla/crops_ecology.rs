@@ -106,7 +106,7 @@ pub struct KingdomStartConfig {
     pub female_names: Vec<String>,
     pub surnames: Vec<String>,
     pub pet_names: BTreeMap<String, Vec<String>>,
-    pub trapping_options: [TrappingOption; 2],
+    pub trapping_options: Vec<TrappingOption>,
     pub town_pieces: [Vec<String>; 3],
     pub hostile_to_animals: bool,
     pub preferred_skin_indices: Vec<u8>,
@@ -358,13 +358,15 @@ fn load_biome_config(
 
 //按王国的猎场索引读取合并后的图标、名称、展示顺序和职业要求。
 fn trapping_options(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, kingdom: &str)
-    -> crate::error::Result<[TrappingOption; 2]>
+    -> crate::error::Result<Vec<TrappingOption>>
 {
     let uri = doc["trappable_animals"].as_str()
         .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.missing_index_hunting_grounds", &[format_args!("{kingdom}")])))?;
     let catalog = registry.load_merged_json(vfs, uri)?;
+    let grounds = registry.load_merged_json(vfs, super::trapping::GROUNDS)?;
+    let extra = &grounds["components"]["stonehearth:trapping_grounds"]["trappable_animals"];
     let read = |key: &str| -> crate::error::Result<TrappingOption> {
-        let row = &catalog["trappable_animals"][key];
+        let row = extra.get(key).unwrap_or(&catalog["trappable_animals"][key]);
         let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.s_invalid", &[format_args!("{uri}"), format_args!("{key}"), format_args!("{field}")]));
         Ok(TrappingOption {
             ordinal: row["ordinal"].as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(|| invalid("ordinal"))?,
@@ -374,7 +376,8 @@ fn trapping_options(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, kingdom: 
             icon: row["icon"].as_str().ok_or_else(|| invalid("icon"))?.trim_start_matches('/').to_owned(),
         })
     };
-    Ok([read("critters")?, read("bugs")?])
+    super::trapping::TARGETS.iter().take_while(|&&key| matches!(key, "critters" | "bugs") || extra.get(key).is_some())
+        .map(|&key| read(key)).collect()
 }
 
 //从同一份王国人口定义生成开局配置和驯养规则。

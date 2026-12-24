@@ -348,7 +348,7 @@ impl ModRegistry {
                 let content: Vec<_> = packs.iter().map(|pack| (&pack.key, pack.items.iter()
                     .map(|item| (item.resource, item.amount, item.gold)).collect::<Vec<_>>())).collect();
                 //按固定猎物编号校验顺序和等级，名称与图标由各端的本地资源决定。
-                let trapping = kingdom.trapping_options.each_ref().map(|option| (option.ordinal, option.level));
+                let trapping: Vec<_> = kingdom.trapping_options.iter().map(|option| (option.ordinal, option.level)).collect();
                 (id, kingdom.starting_talisman, kingdom.starting_resource, content, &kingdom.pet_names,
                     trapping, kingdom.hostile_to_animals)
             }).collect();

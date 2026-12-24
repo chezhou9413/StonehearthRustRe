@@ -179,17 +179,20 @@ impl GameWorld {
         (armor * (1.0 + self.job_benefits(c).battle.armor)).round().max(0.0)
     }
 
-    //主手实物优先于职业配发，只有声明射击动作的装备才会替换职业招式。
-    fn main_attack(&self, c: &Citizen) -> (f32, Option<&RangedWeapon>) {
-        let (range, item) = if let Some(item) = c.gear.slot(GearSlot::MainHand) {
-            (item.range, Some(item.resource))
+    //主手实物优先于职业配发，专属射击动作优先于普通弹道。
+    fn main_attack(&self, c: &Citizen) -> (f32, Option<&RangedWeapon>, Option<FlightSpec>) {
+        let (range, item, projectile) = if let Some(item) = c.gear.slot(GearSlot::MainHand) {
+            let launch = if item.is_ranged {
+                self.resources.get(item.resource).meta.equipment.as_ref().and_then(|e| e.projectile)
+            } else { None };
+            (item.range, Some(item.resource), launch)
         } else if let Some(item) = self.issued_gear(c, GearSlot::MainHand) {
-            (item.stats.range, item.resource)
+            (item.stats.range, item.resource, item.projectile)
         } else {
-            return (0.0, None);
+            return (0.0, None, None);
         };
         let weapon = item.and_then(|id| self.resources.vanilla.as_ref()?.constants.archery.weapons.get(&id));
-        (range, weapon)
+        (range, weapon, projectile)
     }
 
     //动画、音轨与穿甲结算使用相同的武器定义。
@@ -201,14 +204,9 @@ impl GameWorld {
     //选位和实际出手使用相同的发射点、受击高度和弹速。
     pub(crate) fn attack_reach(&self, c: &Citizen) -> AttackReach {
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.combat.combat_parameters_loaded_yet").constants;
-        let (range, weapon) = self.main_attack(c);
-        let launch = if let Some(weapon) = weapon {
-            Some(weapon.flight)
-        } else if c.job == JobId::Archer {
-            Some(c.gear.slot(GearSlot::MainHand)
-                .and_then(|item| self.resources.get(item.resource).meta.equipment.as_ref()?.projectile)
-                .unwrap_or(rules.archery.bow))
-        } else { None };
+        let (range, weapon, projectile) = self.main_attack(c);
+        let launch = weapon.map(|w| w.flight).or(projectile)
+            .or_else(|| (c.job == JobId::Archer).then_some(rules.archery.bow));
         let bonus = if launch.is_some() {
             self.job_benefits(c).battle.range + c.pavise(self).map_or(0.0, |p| p.range) + c.weather_effects().map(|e| e.range).sum::<f32>()
         } else { rules.battle.human_reach };

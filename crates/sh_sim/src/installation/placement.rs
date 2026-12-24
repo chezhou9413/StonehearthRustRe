@@ -202,7 +202,12 @@ impl GameWorld {
         for d in spec.fixture_cells(angle) {
             let p = cell + d;
             if planting && self.is_plot_blocked_by_obstacle(p) { return Some(lang::tr("sim.installation.s_plant_here_please_select")); }
-            let blocked = if let Some((f, previous)) = source {
+            let blocked = if spec.floor_decor && self.terrain.is_blocked(p.x, p.y, p.z) {
+                let furniture = self.furniture.iter().filter(|f| f.built && f.blocks_walk && f.cell.y == cell.y)
+                    .filter_map(|f| f.shape(&self.resources).filter(|other| spec.shares_floor(other))
+                        .map(|other| f.occupied_count(other, p))).sum();
+                self.terrain.blocked_for_move(p, furniture)
+            } else if let Some((f, previous)) = source {
                 self.terrain.blocked_for_move(p, f.occupied_count(previous, p))
             } else { self.terrain.is_blocked(p.x, p.y, p.z) };
             if blocked { return Some(lang::tr("sim.installation.barriers_land_occupancy_insufficient_space")); }

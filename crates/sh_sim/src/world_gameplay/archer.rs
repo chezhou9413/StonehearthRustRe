@@ -60,8 +60,13 @@ impl GameWorld {
     pub(super) fn begin_archer_action(&mut self, i: usize, kind: ProjectileKind) {
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery;
         let c = &self.citizens[i];
-        if let ProjectileKind::Weapon(id) = kind {
-            let duration = rules.weapons[&id].clip.end;
+        //其他远程职业可以使用普通弓，但速射和双发只按弓箭手的职业等级解锁。
+        let ordinary = match kind {
+            ProjectileKind::Weapon(id) => Some(rules.weapons[&id].clip.end),
+            _ if c.job != JobId::Archer => Some(rules.normal.clip.end),
+            _ => None,
+        };
+        if let Some(duration) = ordinary {
             let c = &mut self.citizens[i];
             c.path.clear();
             c.set_anim(AnimState::BowShot, true);
@@ -111,6 +116,7 @@ impl GameWorld {
         self.citizens[i].anim_time = end - self.citizens[i].attack_cd;
         //目标提前死亡时跳过剩余箭矢，保留动作的收势时间。
         let Some(feet) = feet else { return self.citizens[i].attack_cd > 0.0 };
+        if matches!(target, CombatTarget::Wildlife { .. }) && !self.terrain_visible(feet) { return false; }
         let offset = feet - self.citizens[i].pos;
         if offset.x != 0.0 || offset.z != 0.0 { self.citizens[i].yaw = offset.x.atan2(offset.z); }
         let c = &self.citizens[i];

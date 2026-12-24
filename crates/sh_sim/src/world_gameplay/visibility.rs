@@ -48,17 +48,22 @@ impl GameWorld {
         let lo = IVec2::new(quantize(-major), quantize(-minor)).min(IVec2::ZERO);
         let hi = IVec2::new(quantize(major + 1.0), quantize(minor + 1.0)).max(IVec2::ONE);
         let mut next = std::mem::take(&mut self.spatial.next_visible);
-        next.resize(len, 0);
+        next.resize(len * 2, 0);
         next.fill(0);
+        let (sight, fringe) = next.split_at_mut(len);
         for c in &self.citizens {
             if self.on_expedition(c) { continue; }
             let p = IVec2::new(quantize(c.pos.x.floor()), quantize(c.pos.z.floor()));
-            reveal(&mut next, stride, size, p + lo, p + hi);
-            reveal(&mut next, stride, size, p + IVec2::new(lo.y, lo.x), p + IVec2::new(hi.y, hi.x));
+            for (a, b) in [(lo, hi), (IVec2::new(lo.y, lo.x), IVec2::new(hi.y, hi.x))] {
+                reveal(sight, stride, size, p + a, p + b);
+                reveal(fringe, stride, size, p + a - IVec2::ONE, p + b + IVec2::ONE);
+            }
         }
         let mut changed = self.terrain_visibility.len() != len;
         self.terrain_visibility.resize(len, [0, 0]);
-        for ([visible, explored], &now) in self.terrain_visibility.iter_mut().zip(&next) {
+        //居民在网格边界往返时，原先可见的格子退出一整格后才隐去。外圈不揭开未知地形。
+        for ([visible, explored], (&inner, &outer)) in self.terrain_visibility.iter_mut().zip(sight.iter().zip(fringe.iter())) {
+            let now = inner | (*visible & outer);
             changed |= *visible != now;
             *visible = now;
             *explored |= now;

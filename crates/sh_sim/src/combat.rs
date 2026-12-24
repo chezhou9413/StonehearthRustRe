@@ -20,7 +20,7 @@ pub const PARTY_COLORS: [[u8; 3]; PARTY_COUNT] = [
     [176, 96, 224],
 ];
 
-//小队的驻防、进攻、行军和巡逻指令。
+//单兵和小队共用的战术指令。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub enum PartyOrder {
     #[default]
@@ -31,9 +31,12 @@ pub enum PartyOrder {
     Patrol([f32; 3]),
     //构件按营地编号和固定序号锁定，整营清剿不限定构件。
     Siege { camp: u32, part: Option<usize>, position: [f32; 3] },
+    //点名猎物沿用目标编号，位置只在猎物可见时更新。
+    Hunt([f32; 3]),
 }
 
 impl PartyOrder {
+    //名册和战术面板共用命令名称。
     pub fn label(self) -> &'static str {
         match self {
             Self::None => lang::tr("sim.combat.stand_patrols"),
@@ -43,13 +46,15 @@ impl PartyOrder {
             Self::Patrol(_) => lang::tr("sim.combat.targeted_patrol"),
             Self::Siege { part: Some(_), .. } => lang::tr("sim.combat.attacks_buildings"),
             Self::Siege { part: None, .. } => lang::tr("sim.combat.clear_camp"),
+            Self::Hunt(_) => lang::tr("sim.combat.hunt_target"),
         }
     }
 
+    //固定旗帜取落点，跟随命令取目标位置。
     pub fn target_pos(self) -> Option<Vec3> {
         match self {
             Self::None => None,
-            Self::Defend(p) | Self::Attack(p) | Self::Move(p) | Self::Patrol(p) | Self::Siege { position: p, .. } => {
+            Self::Defend(p) | Self::Attack(p) | Self::Move(p) | Self::Patrol(p) | Self::Hunt(p) | Self::Siege { position: p, .. } => {
                 Some(Vec3::from_array(p))
             }
         }
@@ -81,7 +86,8 @@ impl CombatParty {
 
     //点名时让出敌人身上的拾取区域。
     pub fn banner_position(&self) -> Option<Vec3> {
-        self.order.target_pos().filter(|_| self.attack_target().is_none() && !matches!(self.order, PartyOrder::Siege { .. }))
+        self.order.target_pos().filter(|_| self.attack_target().is_none()
+            && !matches!(self.order, PartyOrder::Siege { .. } | PartyOrder::Hunt(_)))
     }
 
     //界面按实际仍在执行指令的人数显示队令进度。

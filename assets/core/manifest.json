@@ -15,6 +15,7 @@
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
   },
   "mixintos": {
+    "stonehearth/jobs/carpenter/recipes/recipes.json": "file(data/recipes/pet_beds.json)",
     "stonehearth:furniture:simple_bed_pet": "file(data/defs/simple_bed_pet.json)",
     "stonehearth:furniture:comfy_bed_pet": "file(data/defs/comfy_bed_pet.json)",
     "stonehearth:furniture:ornate_bed_pet": "file(data/defs/ornate_bed_pet.json)",
@@ -29,6 +30,7 @@
     "stonehearth:furniture:ornate_writing_desk": "file(data/defs/fixture_front.json)",
     "stonehearth:containers:output_box:wood": "file(data/defs/fixture_front.json)",
     "stonehearth:engineer:workbench": "file(data/defs/fixture_front.json)",
+    "stonehearth:herbalist:workbench": "file(data/defs/fixture_front.json)",
     "stonehearth:containers:input_shelf:ground:wood": "file(data/defs/fixture_front.json)",
     "stonehearth:containers:input_shelf:ground:stone": "file(data/defs/fixture_front.json)",
     "stonehearth/entities/containers/input_shelf_ground_clay/input_shelf_ground_clay.json": "file(data/defs/fixture_front.json)",

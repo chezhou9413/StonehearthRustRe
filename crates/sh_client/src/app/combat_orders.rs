@@ -17,6 +17,16 @@ impl RunningState {
         Some((party, citizen))
     }
 
+    //右键快令和进攻工具按各自选定的单兵或小队检查猎手。
+    pub(super) fn aiming_hunter(&self) -> bool {
+        let (party, citizen) = if self.tool == ToolMode::PartyAttack {
+            (self.ui_state.selected_party_idx, self.ui_state.ordering_citizen)
+        } else if let Some(selection) = self.combat_selection() {
+            selection
+        } else { return false };
+        self.world.can_order_hunt(self.world.viewer, party, citizen)
+    }
+
     //友军和队旗不挡瞄准射线，地形和敌营围墙仍会挡住后方的目标。
     pub(super) fn aim_attack(&self, assets: &AssetDatabase, origin: Vec3, dir: Vec3) -> Option<SelectedTarget> {
         let limit = self.hover_hit.map_or(self.camera.far, |hit| hit.distance);
@@ -43,6 +53,14 @@ impl RunningState {
                 };
                 Some((id, enemy.pos))
             }
+            (ToolMode::PartyAttack, Some(SelectedTarget::WildCritter(id))) => {
+                let Some(prey) = self.world.wild_critters.iter().find(|w| w.id == id && self.world.can_target_prey(w))
+                    .filter(|_| self.aiming_hunter()) else {
+                    self.audio.play_ui(SfxKind::UiCancel);
+                    return;
+                };
+                Some((id, prey.pos))
+            }
             (ToolMode::PartyDefend, Some(SelectedTarget::Citizen(id))) => self.world.citizens.iter()
                 .find(|c| c.id == id && c.owner == self.world.viewer).map(|c| (id, c.pos.to_array())),
             _ => None,
@@ -54,6 +72,7 @@ impl RunningState {
         let Some(target_pos) = entity.map(|(_, pos)| pos).or(ground) else { return };
         let order_kind = match mode {
             ToolMode::PartyDefend => 1,
+            ToolMode::PartyAttack if matches!(target, Some(SelectedTarget::WildCritter(_))) => 5,
             ToolMode::PartyAttack => 2,
             ToolMode::PartyMove => 4,
             _ => unreachable!(),

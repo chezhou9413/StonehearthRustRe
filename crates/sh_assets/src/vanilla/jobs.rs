@@ -136,6 +136,7 @@ pub struct JobEquipment {
     pub score: u32,
     pub level: f32,
     pub stats: BattleItem,
+    pub projectile: Option<FlightSpec>,
     pub attacks: Vec<MeleeAction>,
     pub defenses: Vec<DefenseAction>,
     #[serde(skip)]
@@ -422,8 +423,14 @@ fn parse_job_def(
                 let protection = if matches!(slot, "torso" | "helmet" | "cape") {
                     super::items::equipment_bonuses(vfs, registry, &item["components"]["stonehearth:equipment_piece"])?.0
                 } else { Default::default() };
+                //职业直接引用的装备文件也能声明弹道，不要求它同时登记为库存物品。
+                let projectile = if slot == "mainhand" && roles.iter().any(|r| r == "ranged_combat")
+                    && item.pointer("/entity_data/stonehearth:combat:weapon_data/projectile_speed").is_some() {
+                    Some(FlightSpec::read(&item, uri)?)
+                } else { None };
                 Ok(JobEquipment {
                     resource: resources.find(uri),
+                    projectile,
                     cold_resist: protection.cold_resist,
                     heat_resist: protection.heat_resist,
                     heatstroke_resist: protection.heatstroke_resist,

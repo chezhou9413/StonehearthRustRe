@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sh_assets::defs::ResourceCatalog;
 use sh_assets::palette::{BiomeKind, Season};
 use sh_assets::vanilla::pasture::Stage;
-use sh_assets::vanilla::trapping::Species;
+use sh_assets::vanilla::trapping::{Animal, Catalog, Prey, Species};
 
 pub use sh_assets::vanilla::weather::WeatherKind;
 
@@ -35,6 +35,14 @@ pub enum CritterKind {
     TownOstrich(u8),
     //保留野外亚种，驯养和捕猎仍沿用基础物种。
     Cavern { biome: u8, index: u8, base: Species },
+    Game(u16),
+}
+
+impl From<Prey> for CritterKind {
+    //扩展猎物保留目录序号，供渲染和模拟查询同一份实体。
+    fn from(prey: Prey) -> Self {
+        match prey { Prey::Native(kind) => kind.into(), Prey::Game(index) => Self::Game(index) }
+    }
 }
 
 //蛋、幼鸟和野生成鸟沿用同一份物种定义。
@@ -60,6 +68,22 @@ impl From<Species> for CritterKind {
 }
 
 impl CritterKind {
+    //赴饵和被捕使用同一套捕获参数。
+    pub(crate) fn trap_animal(self, catalog: &Catalog) -> &Animal {
+        match self {
+            Self::Game(index) => &catalog.game[index as usize].animal,
+            _ => catalog.animal(self.species().expect_text("sim.trapping.trap_must_catchable_species")),
+        }
+    }
+
+    //面板按实体定义显示模组猎物的名称。
+    pub fn prey_name(self, resources: &ResourceCatalog) -> &str {
+        match self {
+            Self::Game(index) => lang::label(&resources.vanilla.as_ref().unwrap().animal_products.trapping.game[index as usize].name),
+            _ => self.label(),
+        }
+    }
+
     //洞穴亚种仅替换外观，移动、驯养和战利品沿用基础物种的规则。
     pub(crate) fn base_kind(self) -> Self {
         match self {
@@ -108,16 +132,17 @@ impl CritterKind {
             Self::Aquatic { .. } => lang::tr("sim.ecology.fish"),
             Self::Grazing(kind) => kind.label(),
             Self::Cavern { base, .. } => Self::from(base).label(),
+            Self::Game(_) => lang::tr("ui.hud.wildlife"),
         }
     }
 
     //商店带来的宠物直接读取目录登记的实体模型。
     pub fn qb_path(self, resources: &sh_assets::defs::ResourceCatalog) -> &str {
         match self {
-            Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
+            Self::Game(_) | Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
             | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
                 let animals = &resources.vanilla.as_ref().expect_text("sim.ecology.wildlife_needs_catalogue_species").animal_products.trapping;
-                animals.animal(self.species().unwrap()).model(BiomeKind::TEMPERATE)
+                self.trap_animal(animals).model(BiomeKind::TEMPERATE)
             }
             Self::Boar => "stonehearth/entities/monsters/forest/boar/boar.qb",
             Self::DuckDuck => crate::combat::MonsterKind::DuckDuck.qb_path(),
@@ -136,6 +161,7 @@ impl CritterKind {
     pub fn wild_model(self, world: &crate::GameWorld) -> &str {
         match self {
             Self::Cavern { .. } => self.qb_path(&world.resources),
+            Self::Game(_) => self.trap_animal(world.trapping_catalog()).model(world.biome),
             Self::Doodles if world.biome.base() == BiomeKind::ARCTIC && world.season == Season::Winter =>
                 "stonehearth/entities/critters/doodles/doodles_winter.qb",
             kind if let Some(species) = kind.species() => world.trapping_catalog().animal(species).model(world.biome),
@@ -146,10 +172,10 @@ impl CritterKind {
     //放归的幼畜沿用牧场中的实体比例。
     pub fn render_scale(self, resources: &ResourceCatalog, growth_left: f32) -> f32 {
         match self {
-            Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
+            Self::Game(_) | Self::Rabbit | Self::Fox | Self::Deer | Self::Caribou | Self::Doodles
             | Self::Raccoon | Self::Squirrel | Self::Beetle | Self::BitsyAnt => {
                 let animals = &resources.vanilla.as_ref().expect_text("sim.ecology.wildlife_needs_catalogue_species").animal_products.trapping;
-                animals.animal(self.species().unwrap()).scale
+                self.trap_animal(animals).scale
             }
             Self::Cavern { biome, index, .. } => resources.biomes[biome as usize].cavern.as_ref().unwrap().wildlife[index as usize].scale,
             Self::Boar => 0.12,
@@ -240,6 +266,7 @@ impl WildCritter {
     pub fn species_name<'a>(&self, resources: &'a ResourceCatalog) -> &'a str {
         if let Some(binding) = self.summon { return lang::label(&resources.abilities.skills[binding.slot].label); }
         match self.kind {
+            CritterKind::Game(_) => self.kind.prey_name(resources),
             CritterKind::Cavern { biome, index, .. } => lang::label(&resources.biomes[biome as usize]
                 .cavern.as_ref().unwrap().wildlife[index as usize].name),
             CritterKind::OstrichEgg(_) => &resources.get(ostriches(resources).egg).display_name,

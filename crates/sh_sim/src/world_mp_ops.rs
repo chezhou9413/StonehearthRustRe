@@ -1039,12 +1039,9 @@ impl GameWorld {
                     }
                 }
                 3 => {
-                    let target = match sub_opt {
-                        0 => crate::TrapTarget::Critters,
-                        1 => crate::TrapTarget::Bugs,
-                        _ => return,
-                    };
-                    let required = self.trapping_options(sender)[target as usize].level;
+                    let Some(option) = self.trapping_options(sender).get(sub_opt as usize) else { return };
+                    let target = crate::TrapTarget::ALL[sub_opt as usize];
+                    let required = option.level;
                     let level = self.trapping_level(sender);
                     if level >= required
                         && let Some(z) = self.trapping_zones.iter_mut().find(|z| z.id == zone_id && z.owner == sender)

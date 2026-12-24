@@ -203,6 +203,9 @@ pub struct ModelCache {
 }
 
 impl ModelCache {
+    //盆栽模型的偏移量从矩阵底角量起，独立缓存以保留普通装备的骨架原点。
+    pub(crate) const PLANTER_PART: u8 = 13;
+
     pub fn load(device: &wgpu::Device, assets: &AssetDatabase) -> Result<Self, String> {
         let camp_standard = load_static_qb_mesh(
             device,
@@ -974,6 +977,9 @@ impl ModelCache {
         let mesh = loaded_model.and_then(|model| {
             let mut combined = MeshData::default();
             for matrix in &model.matrices {
+                let pivot = if mode == Self::PLANTER_PART {
+                    Vec3::new(matrix.pos.x as f32, matrix.pos.y as f32, -matrix.pos.z as f32 - matrix.size[2] as f32)
+                } else { pivot };
                 let part = build_qb_matrix_mesh(matrix, pivot);
                 append_mesh(&mut combined, &part);
             }

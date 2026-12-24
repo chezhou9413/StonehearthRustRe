@@ -2,7 +2,6 @@ use sh_assets::i18n::ExpectText as _;
 use super::{CraftHandling, Destination, Source, reservations, take_unit};
 use crate::{CitizenTask, ResourceId};
 use crate::nav::FailureCooldowns;
-use crate::pathfinder::find_path_to_any;
 use super::ingredients::delivered;
 use super::search::wait_for_ingredient;
 use crate::crafting::IngredientWait;
@@ -113,7 +112,8 @@ pub(crate) fn prepare_craft(
         }
         if *budget == 0 { return None; }
         *budget -= 1;
-        if let Some(path) = find_path_to_any(&world.terrain, cell, &goals) {
+        //按操作位所在的实际楼层回工位，沿用派工的连通分块和施工梯路线。
+        if let Some(path) = world.site_path(cell, &goals) {
             walk_to_bench(&mut world.citizens[i], path);
         } else if let Some(bench) = order.bench_id && !order.on_bench() {
             world.cooldowns.mark_failed(FailureCooldowns::pack_id(11, bench), world.tick_count);

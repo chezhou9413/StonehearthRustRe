@@ -133,6 +133,12 @@ impl ResourceCatalog {
 }
 
 impl FurnitureSpec {
+    //同层的地毯可以铺在落地家具下，地毯之间仍检查碰撞。
+    pub fn shares_floor(&self, other: &Self) -> bool {
+        self.floor_decor != other.floor_decor && self.placeable_on_ground && other.placeable_on_ground
+            && !self.is_portal && !other.is_portal
+    }
+
     //灌木的原始边界可以落在半格上，按采集点编译后的四向占地选择工位。
     pub(crate) fn bind_plant_collision(&mut self, collision: [Option<[i16; 6]>; 4]) {
         let [Some(a), Some(b), Some(c), Some(d)] = collision else { return };

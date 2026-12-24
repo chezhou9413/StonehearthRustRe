@@ -520,8 +520,11 @@ impl GameWorld {
             *swing_timer = 0.0;
         }
         if !c.is_combat_anim_locked() {
-            let idle_pose = c.combat_idle_anim();
-            c.set_anim(if moved { AnimState::Run } else { idle_pose }, false);
+            let p = c.cell_pos();
+            let pose = if !moved { c.combat_idle_anim() }
+                else if self.terrain.is_deep_water_swim(p.x, p.y, p.z) { AnimState::Swim }
+                else { AnimState::Run };
+            c.set_anim(pose, false);
         }
     }
 
@@ -677,7 +680,8 @@ impl GameWorld {
                 self.current_order(&self.citizens[i])
             };
             //战技命中后保留施法动作到恢复结束，撤离和移动命令仍能优先接管。
-            if self.citizens[i].anim_state == AnimState::ClericCast && self.citizens[i].attack_recovery > 0.0
+            if matches!(self.citizens[i].anim_state, AnimState::ClericCast | AnimState::Roar)
+                && self.citizens[i].attack_recovery > 0.0
                 && matches!(self.citizens[i].task, CitizenTask::Fight { .. })
                 && !matches!(party_order, crate::combat::PartyOrder::Move(_)) { continue; }
             let party_target = self.order_destination(&self.citizens[i], party_order, target_id)
@@ -697,7 +701,8 @@ impl GameWorld {
                     crate::combat::PartyOrder::Defend(p) => (Vec3::from_array(p), self.defense_radius() as f32, false),
                     crate::combat::PartyOrder::Patrol(p) => (Vec3::from_array(p), 22.0, false),
                     //攻移途中以队员自身为中心索敌，避免远处的旗帜吸走沿途敌人的优先级。
-                    crate::PartyOrder::Attack(_) | crate::PartyOrder::Siege { .. } | crate::PartyOrder::None => (cpos, sight, false),
+                    crate::PartyOrder::Attack(_) | crate::PartyOrder::Siege { .. } | crate::PartyOrder::Hunt(_)
+                    | crate::PartyOrder::None => (cpos, sight, false),
                 }
             };
             let defending = alert_militia || matches!(party_order, crate::PartyOrder::Defend(_));
@@ -819,6 +824,10 @@ impl GameWorld {
                 let reach = attack.against(self.spatial.battle_radius[j]);
                 (CombatTarget::Monster(self.hostiles[j].id), pos, reach)
             }).or_else(|| {
+                //追猎途中先应敌，没有敌人时按点名位置寻找射击站位，不改射附近的其他动物。
+                if let (crate::PartyOrder::Hunt(pos), Some(id)) = (party_order, target_id) {
+                    return Some((CombatTarget::Wildlife { id, owner }, pos.into(), range));
+                }
                 if ignore_enemies || !(combat_job || attacking) { return None; }
                 ordered_structure.or_else(|| {
                     if !proactive || designated.is_some() || !has_destructible_camps
@@ -1156,12 +1165,18 @@ impl GameWorld {
             }
             *target_slot = target;
             let target_id = target.map(|i| self.citizens[i].id);
-            if target_id != m.target_citizen {
-                m.path.clear();
+            let redirected = target_id != m.target_citizen;
+            if redirected {
                 m.repath_timer = 0.0;
                 m.target_citizen = target_id;
             }
             if m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() || m.repath_timer > dt { return None; }
+            //梯顶和台阶中途换目标时，先走完脚下这一步，再从实际落脚格寻路。
+            if resume_step(&self.terrain, pos, &mut m.path) {
+                if redirected { m.path.truncate(1); }
+                return None;
+            }
+            if redirected { m.path.clear(); }
             let mut goal_opt: Option<IVec3> = None;
             let mut patrol = false;
             if let Some((goal, _, busy)) = order && target.is_none() {
@@ -1217,7 +1232,11 @@ impl GameWorld {
                         .min_by(|a, b| a.distance_squared(pos).total_cmp(&b.distance_squared(pos)))
                 };
                 if let Some(raid_dest) = raid_dest && pos.distance_squared(raid_dest) > 16.0 {
-                    goal_opt = Some(standing_cell(raid_dest));
+                    //主旗本身有碰撞，袭击者前往旗下可达的相邻格。
+                    let banner = standing_cell(raid_dest);
+                    goal_opt = crate::scheduler::adjacent_preferred_cells(&self.terrain, banner).into_iter()
+                        .filter(|&p| !self.terrain.hostile_blocked(p) && self.topology.are_connected(start, p))
+                        .min_by_key(|&p| (p - start).length_squared());
                 }
             }
             let breach = breaker && engage && objective.is_none() && !sites.is_empty();

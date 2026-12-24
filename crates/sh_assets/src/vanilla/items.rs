@@ -112,6 +112,7 @@ pub struct FurnitureSpec {
     pub safety_point: bool,
     pub is_bed: bool,
     pub is_pet_bed: bool,
+    pub floor_decor: bool,
     pub priority_care: bool,
     pub sleeping_cover: u8,
     pub bed_score: f32,
@@ -633,7 +634,7 @@ fn parse_from_vanilla_alias(
             placed_qb.or_else(|| Some(qb_path.clone())),
         _ => placed_qb,
     };
-    let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, &root_path, open_loot);
+    let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, open_loot);
     //床位由归属和睡眠系统管理，不向搬运任务开放普通仓位。
     let storage = if furniture.as_ref().is_some_and(|f| f.is_bed) { None } else { parse_storage_spec(&root_doc) };
     if let Some(spec) = &mut furniture {
@@ -906,7 +907,6 @@ fn parse_furniture_spec(
     ghost_doc: Option<&Value>,
     placed_qb: Option<String>,
     alias: &str,
-    root_path: &str,
     open_loot: bool,
 ) -> Option<FurnitureSpec> {
     let ef = &root_doc["components"]["stonehearth:entity_forms"];
@@ -932,9 +932,9 @@ fn parse_furniture_spec(
         || alias.contains("table")
         || alias.contains("desk");
     let door = super::fixtures::DoorSpec::read(root_doc);
-    let lower = format!("{alias} {root_path}").to_ascii_lowercase();
-    let is_rug = lower.contains("rug") || lower.contains("mat");
-    let blocks_walk = !is_portal && !placeable_on_walls && !is_rug && !is_pet_bed
+    let floor_decor = root_doc.pointer("/entity_data/stonehearth:floor_decor").is_some()
+        || ghost_doc.is_some_and(|g| g.pointer("/entity_data/stonehearth:floor_decor").is_some());
+    let blocks_walk = !is_portal && !placeable_on_walls && !floor_decor && !is_pet_bed
         && root_doc.pointer("/components/region_collision_shape").is_some();
     let raw_regions = root_doc.pointer("/components/region_collision_shape/region")
         .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/region_collision_shape/region")));
@@ -979,6 +979,7 @@ fn parse_furniture_spec(
         safety_point: root_doc["entity_data"]["stonehearth:safety_point"] == true,
         is_bed,
         is_pet_bed,
+        floor_decor,
         priority_care: root_doc.pointer("/entity_data/stonehearth:bed/priority_care").and_then(Value::as_bool).unwrap_or(false),
         sleeping_cover: 0,
         bed_score,
