@@ -1,7 +1,7 @@
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::{enemy_moves::EnemyRanged, jobs::FlightSpec};
 
-use super::{combat_sight, flight, in_order_area, standing_cell};
+use super::{flight, in_order_area, standing_cell};
 use crate::nav::topology::can_step_between;
 use crate::{VoxelWorld, pathfinder};
 
@@ -44,7 +44,7 @@ impl AttackArea {
     pub fn can_attack(self, terrain: &VoxelWorld, pos: Vec3, target: Vec3) -> bool {
         if !self.inside(pos) { return false; }
         let Some(launch) = self.launch else {
-            return pos.distance_squared(target) <= self.range * self.range && combat_sight(terrain, pos, target);
+            return super::melee_reaches(terrain, pos, target, self.range);
         };
         let cell = standing_cell(pos);
         if pos.floor().distance_squared(target.floor()) > self.range * self.range

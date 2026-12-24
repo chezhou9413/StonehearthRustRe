@@ -318,6 +318,7 @@ impl HostNetworkServer {
                         {
                             let elapsed = peer.frames[i].1.elapsed().as_millis();
                             peer.frames.drain(..=i);
+                            peer.pending.acknowledged = tick;
                             //首帧包含载入地图的时间。之后按实测往返补足在途帧，限制弱网积压。
                             let frames = elapsed / (crate::protocol::SNAPSHOT_SECS * 1000.0) as u128 + 2;
                             peer.pending.window = if peer.pending.window == 1 { 3 } else { frames.clamp(3, 6) as usize };
@@ -529,6 +530,8 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>, connect
 
 //打包新玩家进房所需的初始种子和全量快照。
 pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
+    let mut domain = world.capture_domain_snapshot();
+    let completed_voxels = domain.take_completed_voxels();
     WorldSnapshotPacket {
         weather: world.weather_events.view(),
         towns: world.towns.clone(),
@@ -546,7 +549,8 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         is_camp_placed: world.is_camp_placed,
         calendar_hour: world.calendar.hour_f32(),
         domain_rev: world.rev_world_state,
-        domain: world.capture_domain_snapshot(),
+        domain,
+        completed_voxels,
         paused: world.paused,
         time_scale: world.time_scale,
         mp_settings: world.mp_settings.clone(),

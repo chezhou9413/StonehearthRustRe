@@ -66,7 +66,7 @@ fn bench_stock(world: &GameWorld, counts: &[[u32; 4]], uri: &str) -> u32 {
     ids.into_iter().fold(0u32, |total, id| total.saturating_add(counts[id.0 as usize].iter().sum::<u32>()))
 }
 
-//配方格和详情使用同一帧的可领库存与本城工匠等级。
+//配方格和详情共用含在途实物的库存，当前可领量单独从货源读取。
 pub(super) struct RecipeView<'a> {
     pub world: &'a GameWorld,
     pub owner: u8,
@@ -115,6 +115,10 @@ impl RecipeView<'_> {
             let waiting = info.preparing + info.busy > 0;
             ui.colored_label(if waiting { Color32::GOLD } else { Color32::LIGHT_RED }, bench);
         }
+        let immediate = self.world.ingredient_shortages(self.owner, &recipe.ingredients, None, &self.sources.totals);
+        if immediate.iter().zip(missing).any(|(now, after)| now > after) {
+            ui.colored_label(Color32::GOLD, lang::tr("sim.work_supplies.waiting_delivery"));
+        }
         //相同原料跨多行时合并缺口，避免悬停提示重复列出。
         let mut lacks: Vec<(&sh_sim::ResolvedIngredient, u32)> = Vec::new();
         for (ing, &lack) in recipe.ingredients.iter().zip(missing) {
@@ -128,6 +132,7 @@ impl RecipeView<'_> {
         }
         for (row, lack) in lacks {
             ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.workshop.missing", &[format_args!("{}", row.label), format_args!("{lack}")]));
+            self.unavailable_hint(ui, row);
         }
         if self.full {
             ui.colored_label(Color32::LIGHT_RED, label("craft_queue_full"));

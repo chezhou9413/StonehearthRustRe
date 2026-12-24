@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 use std::io::{self, Write};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -42,6 +42,7 @@ const OUTBOX_CAPACITY: usize = 64;
 pub(super) struct Outbox {
     tx: SyncSender<Outgoing>,
     latest_tick: Arc<AtomicU32>,
+    snapshot_sent: Arc<AtomicBool>,
 }
 
 impl Outbox {
@@ -50,6 +51,8 @@ impl Outbox {
         let (tx, rx) = mpsc::sync_channel(OUTBOX_CAPACITY);
         let latest_tick = Arc::new(AtomicU32::new(0));
         let latest = latest_tick.clone();
+        let snapshot_sent = Arc::new(AtomicBool::new(false));
+        let sent = snapshot_sent.clone();
         thread::spawn(move || {
             while let Ok(msg) = rx.recv() {
                 let result = match msg {
@@ -74,6 +77,7 @@ impl Outbox {
                                 ServerPacket::Welcome { assigned_player_id, .. } => {
                                     let _ = assigned.send(assigned_player_id);
                                 }
+                                ServerPacket::WorldSnapshot(_) => sent.store(true, Ordering::Release),
                                 ServerPacket::Kicked(_) => break,
                                 _ => {}
                             }
@@ -89,7 +93,12 @@ impl Outbox {
             }
             let _ = stream.shutdown(std::net::Shutdown::Both);
         });
-        Self { tx, latest_tick }
+        Self { tx, latest_tick, snapshot_sent }
+    }
+
+    //快照全部写出后才开始计算首个画面的确认时间。
+    pub(super) fn snapshot_sent(&self) -> bool {
+        self.snapshot_sent.load(Ordering::Acquire)
     }
 
     //发送关键控制和快照包，房主日志保留每次拒绝入房的原因。

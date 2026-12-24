@@ -206,10 +206,8 @@ impl<'a> Planner<'a> {
 impl GameWorld {
     //原料格按整单预分配后的余额估算，与提交计划共用库存、在途成品和已有工单的抵扣顺序。
     pub fn projected_shortages(&self, owner: u8, recipe: &ResolvedRecipe, source: Option<&CraftOrder>,
-        physical: &[u32], batches: u32) -> Vec<u32> {
-        let mut stock = physical.to_vec();
-        self.add_incoming_products(owner, &mut stock);
-        let mut planner = Planner::for_recipe(self, owner, stock, recipe, batches, source);
+        stock: &crate::work_supplies::WorkshopStock, batches: u32) -> Vec<u32> {
+        let mut planner = Planner::for_recipe(self, owner, stock.including_transit(self).to_vec(), recipe, batches, source);
         planner.claim(recipe, batches, source, None)
     }
 

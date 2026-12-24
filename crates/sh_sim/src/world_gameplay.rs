@@ -186,9 +186,12 @@ impl GameWorld {
             self.step_campaigns(scaled_dt);
             crate::gm::GmGraphRunner::step(self, None);
         }
+        let combat_start = self.events.len();
         self.step_combat_and_monsters(scaled_dt);
         //同一轮内的箭矢、近战和装置都已结算，最后一击能打断触手。
         if !self.campaigns.titan.tentacles.is_empty() { self.step_tentacles(); }
+        //批量收包时也按动作所在的模拟步播放，弹道已有更精确的接触时刻。
+        flight::time_contacts(&mut self.events[combat_start..], self.sim_time);
         self.step_ecology_and_traders(scaled_dt, sim_hours);
     }
 
@@ -1506,16 +1509,16 @@ impl GameWorld {
     pub(crate) fn resolve_fallen_hostiles(&mut self, defeated_at: &crate::nav::FastIdMap<f32>) {
         let mut dead_rewards = Vec::new();
         let waiting_for_death = self.campaigns.titan.death_at.is_some_and(|t| self.sim_time < t);
-        //保留存活顺序，把飞行命中移除的单位移交给显示层，不复制寻路队列。
+        //近战和飞行命中都保留模型到画面播到接触帧，不复制寻路队列。
         for m in self.hostiles.extract_if(.., |m| {
             m.hp <= 0.0 && !(m.kind == MonsterKind::TitanGary && waiting_for_death)
         }) {
-            let at = defeated_at.get(&m.id).copied();
+            let at = defeated_at.get(&m.id).copied().unwrap_or(self.sim_time);
             dead_rewards.push((
                 Vec3::from_array(m.pos), m.kind, m.target_town, m.kind.is_boss(),
                 m.carried_loot, m.id, m.defeated_by, m.wave_id, at, m.template.clone(), m.stats.reward,
             ));
-            if let Some(time) = at { self.flight_removals.hostiles.push((m, time)); }
+            self.flight_removals.hostiles.push((m, at));
         }
         let combat_data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.booty_needs_monster_template");
         for (pos, mk, town, is_boss, stolen_drop, id, attacker, wave, at, override_key, reward) in dead_rewards {
@@ -1574,11 +1577,7 @@ impl GameWorld {
             //剧情触手播放完死亡动作才爆散，期间已经不能再被锁定。
             if mk.is_tentacle() && self.campaigns.titan.tentacles.iter().any(|t| t.unit == id) { continue; }
             let effect = crate::CombatEffect::Defeat { pos, actor: Some(id) };
-            self.events.push(if let Some(at) = at {
-                SimEvent::FlightImpact { at, effect }
-            } else {
-                SimEvent::Combat(effect)
-            });
+            self.events.push(SimEvent::FlightImpact { at, effect });
         }
     }
 
@@ -2195,6 +2194,11 @@ pub(crate) fn in_order_area(center: Vec3, radius: f32, defending: bool, pos: Vec
     } else {
         pos.distance_squared(center) <= (radius + extent).powi(2)
     }
+}
+
+//起手和接触都按双方的脚点检查距离和遮挡。
+pub(crate) fn melee_reaches(terrain: &crate::voxel_world::VoxelWorld, from: Vec3, to: Vec3, reach: f32) -> bool {
+    from.distance_squared(to) <= reach * reach && combat_sight(terrain, from, to)
 }
 
 //墙体和楼板会阻挡近战及远程攻击。

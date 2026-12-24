@@ -40,13 +40,15 @@ impl Transit {
             match c.task {
                 CitizenTask::HaulPickup { .. } | CitizenTask::PickingUp { .. }
                 | CitizenTask::HaulDeliver { .. } | CitizenTask::PuttingDown { .. }
-                | CitizenTask::HaulLoose { .. } => {}
+                | CitizenTask::HaulLoose { .. } | CitizenTask::DropHarvest { .. } => {}
                 CitizenTask::BuildWork { kind: BuildWorkKind::ClearSiteItem { item_id, .. }, .. } => {
                     if c.carrying.is_none() { ground.insert((item_id, c.id)); }
                 }
                 CitizenTask::Idle if c.carrying.is_some() || !c.backpack.is_empty() => {}
                 _ => continue,
             }
+            //同趟送往箱柜的主件和顺路件共用一个收货柜。
+            if world.delivering_fuel(c) { continue; }
             for source in c.haul_sources() {
                 match source {
                     HaulSource::Ground(id) => { ground.insert((id, c.id)); }

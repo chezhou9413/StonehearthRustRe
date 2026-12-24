@@ -13,6 +13,7 @@ pub struct WorkshopStock {
     pub(super) owner: u8,
     offers: HashMap<ResourceId, Vec<Offer>>,
     areas: RefCell<HashMap<u32, AreaStock>>,
+    with_transit: OnceCell<Vec<u32>>,
     production: OnceCell<crate::crafting::Production>,
     specific: Option<SpecificInputs>,
     pub(super) benches: OnceCell<super::BenchPlan>,
@@ -42,6 +43,22 @@ impl GameWorld {
 }
 
 impl WorkshopStock {
+    //界面和备料计划计入已产出、尚待交付的实物。派工只能从可领取的货源取料。
+    pub fn including_transit(&self, world: &GameWorld) -> &[u32] {
+        self.with_transit.get_or_init(|| {
+            let mut counts = self.totals.clone();
+            world.add_incoming_products(self.owner, &mut counts);
+            counts
+        })
+    }
+
+    //新单的缺口提示单列被其他任务占用或已封存的实物，不再扣一次搬运中的货物。
+    pub fn unavailable_units(&self, world: &GameWorld, ing: &ResolvedIngredient) -> u32 {
+        let town = self.production.get_or_init(|| crate::crafting::Production::collect(world, self.owner));
+        let total = world.ingredient_count(self.owner, ing, &town.actual);
+        total.saturating_sub(world.ingredient_count(self.owner, ing, self.including_transit(world)))
+    }
+
     //沿用工坊实际可领的货源，优先定位能提供最多整件原料的一处。
     pub fn ingredient_pickup(&self, choices: &[ResourceId]) -> Option<(glam::IVec3, super::PickupTarget)> {
         let offer = choices.iter().filter_map(|id| self.offers.get(id)).flatten()
@@ -93,6 +110,7 @@ impl WorkshopStock {
             owner,
             offers,
             areas: RefCell::new(HashMap::new()),
+            with_transit: OnceCell::new(),
             production: OnceCell::new(),
             specific: None,
             benches: OnceCell::new(),
@@ -128,6 +146,7 @@ impl WorkshopStock {
     //先保留同批其他行的用料，再从不影响专用配方的余量里选最近的可达货源。
     pub(super) fn assign(&mut self, world: &GameWorld, start: glam::IVec3, ings: &[ResolvedIngredient],
         mut batch: super::ingredients::Batch) -> Vec<IngredientClaim> {
+        self.with_transit.take();
         let region = world.topology.region_of(start);
         if self.specific.is_none() && ings.iter().any(|ing| choices(ing).len() > 1) {
             self.specific = Some(SpecificInputs::for_town(world, self.owner, None));

@@ -14,7 +14,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 39;
+pub const NET_PROTOCOL_VERSION: u32 = 40;
 pub mod terrain;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
@@ -379,6 +379,7 @@ pub struct WorldSnapshotPacket {
     pub calendar_hour: f32,
     pub domain_rev: u64,
     pub domain: sh_sim::WorldDomainSnapshot,
+    pub completed_voxels: sh_sim::save_types::CompletedVoxels,
     pub paused: bool,
     pub time_scale: f32,
     pub mp_settings: MultiplayerSettings,
@@ -413,12 +414,19 @@ pub struct TownSyncPacket {
     pub traders: Vec<TraderVisit>,
 }
 
+//日志同一天只追加新条目，换日时同步滚动保留的页面。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) enum JournalUpdate {
+    Append { day: u32, from: usize, entries: Vec<sh_sim::town::journal::JournalEntry> },
+    Replace(Vec<JournalDay>),
+}
+
 //本城面板只接收变化的栏目，空列表表示清空，缺省表示保留。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct TownChanges {
     pub bulletins: Option<Vec<BulletinItem>>,
     pub trades: Option<Vec<PlayerTradeOffer>>,
-    pub journal: Option<Vec<JournalDay>>,
+    pub journal: Option<JournalUpdate>,
     pub pages: Vec<(u32, Option<JournalDay>)>,
     pub settings: Option<MultiplayerSettings>,
     pub progression: Option<TownProgression>,
@@ -461,7 +469,7 @@ pub type AnimalPose = ([i16; 3], u8, bool);
 //动物的成长、身份和牧场状态低频发送，移动时按名册顺序传坐标、朝向和动作时间。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnimalUpdate {
-    Roster(Vec<WildCritter>, Vec<LivestockAnimal>),
+    Roster,
     Motion(Vec<(usize, AnimalPose, f32)>),
 }
 
@@ -551,6 +559,8 @@ pub enum ServerPacket {
     },
     WorldSnapshot(Box<WorldSnapshotPacket>),
     TownSync(Box<TownSyncPacket>),
+    HostileRoster(ironvoxel::ecs::Dense<HostileUnit>),
+    AnimalRoster(Vec<WildCritter>, Vec<LivestockAnimal>),
     Players(Vec<ConnectedPlayer>),
     Idle {
         tick: u32,
@@ -598,23 +608,35 @@ fn frame_error(error: FrameError) -> io::Error {
         FrameError::Oversize(len) => lang::trf("net.protocol.s_too_big_network_bytes", &[format_args!("{len}")]),
         FrameError::InvalidLength(n) => lang::trf("net.protocol.anomalous_network_package_length", &[format_args!("{n}")]),
         FrameError::DecompressedLimit => lang::tr("net.protocol.decompression_frame_above_security_limit").to_string(),
+        FrameError::InvalidSegment => lang::tr("net.protocol.invalid_segment").to_string(),
+        FrameError::MessageLimit => lang::tr("net.protocol.message_limit").to_string(),
     };
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-//同一帧可供多条连接复用。
-pub(crate) fn encode_packet<T: Serialize>(pkt: &T) -> io::Result<Vec<u8>> {
-    network::encode_packet(pkt).map_err(frame_error)
+//房主的全量和增量同步共用分段编码。
+pub(crate) fn encode_packet(pkt: &ServerPacket) -> io::Result<Vec<u8>> {
+    let (frames, raw) = network::encode_message(pkt).map_err(frame_error)?;
+    if let ServerPacket::WorldSnapshot(snapshot) = pkt {
+        log::info!("联机初始快照，{} 个城镇，{} 名居民，原文 {} 字节，传输 {} 字节",
+            snapshot.players.len(), snapshot.citizens.len(), raw, frames.len());
+    }
+    Ok(frames)
+}
+
+//客机收齐一个逻辑包后再更新可见帧号。
+pub(crate) fn read_server_packet(stream: &mut TcpStream) -> io::Result<ServerPacket> {
+    network::read_message(stream).map_err(frame_error)
 }
 
 //单播包同样包含长度前缀和压缩标记。
 pub fn write_packet<T: Serialize>(stream: &mut TcpStream, pkt: &T) -> std::io::Result<usize> {
-    let frame = encode_packet(pkt)?;
+    let frame = network::encode_packet(pkt).map_err(frame_error)?;
     stream.write_all(&frame)?;
     Ok(frame.len())
 }
 
-//连接线程读取一个完整的客户端或服务端包。
+//房主只接受单帧客户端请求。
 pub fn read_packet<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -> io::Result<T> {
     network::read_packet(stream).map_err(frame_error)
 }

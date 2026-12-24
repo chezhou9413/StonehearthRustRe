@@ -55,7 +55,10 @@ pub(super) fn options(
     let missing = view.world.ingredient_shortages(view.owner, &recipe.ingredients, None, view.stock);
     if !state.queue_anyway && !view.full && let Some(reason) = view.blocker(recipe, &missing) {
         let top = Rect::from_min_max(rect.min, rect.right_center());
-        skin::caption(ui, top, Align2::CENTER_CENTER, &label("requirements_unmet_general"), 23.0, Color32::LIGHT_RED);
+        let title = if state.source_order.is_some() {
+            lang::tr("ui.workshop.additional_order_unmet").to_owned()
+        } else { label("requirements_unmet_general") };
+        skin::caption(ui, top, Align2::CENTER_CENTER, &title, 23.0, Color32::LIGHT_RED);
         let button = Rect::from_center_size(rect.center() + vec2(0.0, 33.0), vec2(300.0, 57.0));
         skin::picture(ui, tex, assets, "stonehearth/ui/game/show_workshop/images/queueAnyway.png", button);
         let response = ui.interact(button, ui.id().with("queue_anyway"), Sense::click());

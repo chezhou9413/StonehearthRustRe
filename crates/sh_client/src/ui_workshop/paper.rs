@@ -162,12 +162,14 @@ pub(super) fn draw(
     target
 }
 
-//普通配方显示可领总量，工单显示本批已备和可分到的数量。
+//普通配方显示库存，工单按本批分配结果显示。待交付的材料单独标色。
 fn ingredients(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, view: &RecipeView<'_>, rec: &ResolvedRecipe,
     page: &WorkshopPage, source: Option<&CraftOrder>, batch: Option<&CraftOrder>,
 ) -> Option<RequirementLink> {
     let missing = view.world.ingredient_shortages(view.owner, &rec.ingredients, batch, view.stock);
+    let immediate = view.world.ingredient_shortages(view.owner, &rec.ingredients, batch, &view.sources.totals);
+    let waiting = Color32::from_rgb(140, 77, 0);
     let feedback = ui.id().with(("harvest_feedback", rec.job, &rec.id, page.source_order));
     let mut target = None;
     let mut has_multiple = false;
@@ -176,9 +178,14 @@ fn ingredients(
         for (col, ing) in row.iter().enumerate() {
             let index = line * 5 + col;
             let slot = Rect::from_min_size(r.min + vec2(65.0 * col as f32, 0.0), vec2(65.0, 75.0));
-            //分子显示当前真实可领库存，颜色另计本单已经送到或预约的材料。
-            let count = view.world.ingredient_count(view.owner, ing, view.stock);
-            let color = if missing[index] > 0 { Color32::from_rgb(120, 25, 25) } else { Color32::from_rgb(3, 98, 3) };
+            //同一件原料可能命中多行，缺料行只能显示它实际分得的数量。
+            let count = if batch.is_some() || missing[index] > 0 {
+                ing.amount - missing[index]
+            } else {
+                view.world.ingredient_count(view.owner, ing, view.stock)
+            };
+            let color = if missing[index] > 0 { Color32::from_rgb(120, 25, 25) }
+                else if immediate[index] > 0 { waiting } else { Color32::from_rgb(3, 98, 3) };
             let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
             let sources = view.supplier_count(rec, choices);
             has_multiple |= sources > 1;
@@ -243,6 +250,9 @@ fn ingredients(
                 target = Some(RequirementLink::Craft(next));
             }
         }
+    }
+    if immediate.iter().zip(&missing).any(|(now, after)| now > after) {
+        ui.label(RichText::new(lang::tr("sim.work_supplies.waiting_delivery")).size(15.0).color(waiting));
     }
     if let Some((until, message)) = ui.data(|d| d.get_temp::<(f64, String)>(feedback))
         && ui.input(|i| i.time) < until {

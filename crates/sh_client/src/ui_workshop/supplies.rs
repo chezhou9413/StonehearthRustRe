@@ -172,11 +172,19 @@ impl RecipeView<'_> {
             return (n, rows[index].0, rows[index].1);
         }
         let current = self.world.batch_shortages(self.owner, &rec.ingredients, source, self.stock, n);
-        let planned = self.world.projected_shortages(self.owner, rec, source, self.stock, n);
+        let planned = self.world.projected_shortages(self.owner, rec, source, self.sources, n);
         let rows: Vec<_> = current.into_iter().zip(planned).collect();
         let (missing, extra) = rows[index];
         resp.ctx.data_mut(|d| d.insert_temp(key, (state, rows)));
         (n, missing, extra)
+    }
+
+    //占用量只提示给新单，已有工单的预约在本批用料中单列。
+    pub(super) fn unavailable_hint(&self, ui: &mut Ui, ing: &ResolvedIngredient) {
+        let held = self.sources.unavailable_units(self.world, ing);
+        if held > 0 {
+            ui.weak(lang::trf("ui.workshop.unavailable_ingredients", &[format_args!("{held}")]));
+        }
     }
 
     //悬停原料格显示整单缺口、首选制作方式及右键手动选择提示。
@@ -191,8 +199,12 @@ impl RecipeView<'_> {
         missing: u32,
         extra: u32,
     ) {
-        let count = self.world.ingredient_count(self.owner, ing, self.stock);
+        let count = self.world.ingredient_count(self.owner, ing, &self.sources.totals);
         ui.strong(lang::trf("ui.workshop.each_batch_items_accessible_items", &[format_args!("{}", ing.label), format_args!("{}", ing.amount), format_args!("{count}")]));
+        let incoming = self.world.ingredient_count(self.owner, ing, self.stock) - count;
+        if incoming > 0 {
+            ui.colored_label(Color32::GOLD, lang::trf("ui.workshop.incoming_ingredients", &[format_args!("{incoming}")]));
+        }
         if choices.len() > 1 {
             let mut kinds = choices.to_vec();
             kinds.sort_by_key(|id| std::cmp::Reverse(self.stock[id.0 as usize]));
@@ -305,6 +317,14 @@ impl RecipeView<'_> {
         let resp = if preferred.is_some() { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp };
         let clicked = resp.clicked();
         resp.on_hover_ui(|ui| {
+            if source.is_none() && missing > 0 {
+                self.unavailable_hint(ui, ing);
+            } else if let Some(batch) = source.and_then(|o| self.world.workshops[rec.job.index()].supply_batch(o.id)) {
+                let committed = batch.committed_input(index);
+                if committed > 0 {
+                    ui.colored_label(Color32::LIGHT_GREEN, lang::trf("ui.workshop.committed_input", &[format_args!("{committed}")]));
+                }
+            }
             self.ingredient_tooltip(ui, ing, choices, &suppliers, n, missing, extra);
         });
         if clicked { preferred } else { None }

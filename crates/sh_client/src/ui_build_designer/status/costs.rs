@@ -329,7 +329,7 @@ impl Costs<'_> {
             let ink = if ready { Color32::WHITE } else if info.preparing + info.busy > 0 { Color32::GOLD } else { Color32::LIGHT_RED };
             ui.colored_label(ink, bench);
         }
-        let missing = world.ingredient_shortages(owner, &recipe.ingredients, None, &stock.totals);
+        let missing = world.ingredient_shortages(owner, &recipe.ingredients, None, stock.including_transit(world));
         for (ing, n) in recipe.ingredients.iter().zip(missing).filter(|(_, n)| *n > 0) {
             ui.colored_label(Color32::LIGHT_RED, lang::trf("ui.build_designer.we_re_short_making_batch", &[format_args!("{}", ing.label), format_args!("{n}")]));
         }

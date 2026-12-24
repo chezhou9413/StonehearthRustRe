@@ -280,10 +280,14 @@ impl GameWorld {
                 return (lang::trf("sim.work_supplies.existing_s_being_produced_we", &[format_args!("{}", output.available), format_args!("{}", output.incoming)]), false);
             }
         }
-        if order.ingredient_wait == Some(IngredientWait::Stuck) {
+        //搬运预约已从可领库存扣除，入库前只提示等待，不把同一件货再次派给工匠。
+        let missing = self.ingredient_shortages(owner, &rec.ingredients, Some(order), stock.including_transit(self));
+        let waiting = missing.iter().all(|&n| n == 0)
+            && self.ingredient_shortages(owner, &rec.ingredients, Some(order), &stock.totals).iter().any(|&n| n > 0);
+        if !waiting && order.ingredient_wait == Some(IngredientWait::Stuck) {
             return (lang::tr("sim.work_supplies.accessible_raw_materials_were_found").into(), true);
         }
-        if let Some(IngredientWait::Deferred { until }) = order.ingredient_wait && self.tick_count < until {
+        if !waiting && let Some(IngredientWait::Deferred { until }) = order.ingredient_wait && self.tick_count < until {
             let time = super::search::minutes_left(self, until);
             return (lang::trf("sim.work_supplies.material_available_retarded_recheck_game", &[format_args!("{time}")]), true);
         }
@@ -304,12 +308,12 @@ impl GameWorld {
                 format_args!("{level}")]));
         }
         //与派工共用可分配量，已备齐的份额及可替换材料不会重复报缺。
-        let missing = self.ingredient_shortages(owner, &rec.ingredients, Some(order), &stock.totals);
         let shortage = rec.ingredients.iter().zip(missing).filter(|(_, lack)| *lack > 0)
             .map(|(ing, lack)| format!("{} {}/{}", ing.label, ing.amount - lack, ing.amount))
             .collect::<Vec<_>>();
         if !shortage.is_empty() { reasons.push(lang::trf("sim.work_supplies.inadequate_raw_materials", &[format_args!("{}", shortage.join(lang::tr("ui.common.list_separator")))])); }
         if !reasons.is_empty() { return (reasons.join("\n"), true); }
+        if waiting { return (lang::tr("sim.work_supplies.waiting_delivery").into(), false); }
         if self.cooldowns.is_cooling(FailureCooldowns::pack_id(6, order.id), self.tick_count) {
             return (lang::tr("sim.work_supplies.t_start_work_while_check").into(), true);
         }

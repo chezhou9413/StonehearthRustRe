@@ -1,7 +1,9 @@
 use sh_assets::i18n as lang;
 mod changes;
+mod geometry;
 
 pub use changes::WorldDomainDelta;
+pub use geometry::CompletedVoxels;
 
 use std::collections::HashMap;
 

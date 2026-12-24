@@ -50,6 +50,18 @@ pub enum DeliveryLocation {
 }
 
 impl GameWorld {
+    //燃料仓只向所属工位供能，这一趟已指定送去的货物不能再分给制作订单。
+    pub(crate) fn delivering_fuel(&self, c: &Citizen) -> bool {
+        let slot = match c.task {
+            CitizenTask::HaulPickup { slot_idx, .. } | CitizenTask::PickingUp { slot_idx, .. }
+            | CitizenTask::HaulDeliver { slot_idx } | CitizenTask::PuttingDown { slot_idx, .. }
+            | CitizenTask::CraftDelivery(CraftDelivery::Storage(slot_idx)) => slot_idx,
+            _ => return false,
+        };
+        is_container_slot(slot) && self.furniture.get(decode_container_idx(slot))
+            .and_then(|f| f.storage.as_ref()).is_some_and(|st| st.fuel.is_some())
+    }
+
     //普通搬运和工匠送货都只使用公开仓储。输出箱只允许工匠投递。
     pub(crate) fn public_cabinet(&self, f: &PlacedFurniture) -> bool {
         if f.storage.as_ref().is_some_and(|st| st.fuel.is_some()) { return true; }

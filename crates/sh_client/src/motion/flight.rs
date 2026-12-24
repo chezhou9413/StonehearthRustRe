@@ -114,9 +114,9 @@ impl RenderMotion {
             !points.is_empty() || self.previous_flights.contains_key(id)
         });
         for item in &world.projectiles {
-            let pos = Vec3::from_array(item.pos);
+            let (pos, end) = self.remote.flight(item.id).unwrap_or((Vec3::from_array(item.pos), world.sim_time));
             let vel = Vec3::from_array(item.vel);
-            let (start, from, begin) = self.flight_origin(item.id, pos, world.sim_time);
+            let (start, from, begin) = self.flight_origin(item.id, pos, end);
             if time < item.launched_at || time < begin { continue; }
             let mut pose = FlightPose {
                 id: item.id, kind: item.kind, contact: false, start: world.terrain_visible(start).then_some(start),
@@ -124,12 +124,12 @@ impl RenderMotion {
                 age: time - item.launched_at, ended_ago: None, turn: None,
             };
             //在途实体的速度取自最近一次定步推进，可以还原这一步的起点。
-            let last = if world.sim_time - begin > FIXED_TICK_DT * 1.5 {
-                (pos - vel * FIXED_TICK_DT, world.sim_time - FIXED_TICK_DT)
+            let last = if end == world.sim_time && end - begin > FIXED_TICK_DT * 1.5 {
+                (pos - vel * FIXED_TICK_DT, end - FIXED_TICK_DT)
             } else { (from, begin) };
             let turns = self.flight_turns.get(&item.id).map_or(&[][..], Vec::as_slice);
-            pose.sample((from, begin), turns, last, world.sim_time, time, elapsed);
-            if pos == from && begin == world.sim_time { pose.rotation = rotation(vel); }
+            pose.sample((from, begin), turns, last, end, time, elapsed);
+            if pos == from && begin == end { pose.rotation = rotation(vel); }
             if world.terrain_visible(pose.pos) { self.flights.push(pose); }
         }
         self.endings.retain(|e| {
@@ -142,7 +142,15 @@ impl RenderMotion {
                 ended_ago: arrived.then_some(time - e.end), turn: None,
             };
             let turns = self.flight_turns.get(&e.id).map_or(&[][..], Vec::as_slice);
-            pose.sample((e.from, e.begin), turns, (e.last, e.last_at), e.end, time, elapsed);
+            //收到命中时画面可能还在播放前几段飞行，依次经过这些采样点。
+            let first = self.previous_flights.get(&e.id).copied().zip(self.previous_time)
+                .filter(|&(_, at)| at > e.begin && at < e.end).unwrap_or((e.from, e.begin));
+            if let Some((pos, at)) = self.remote.flight(e.id) && at < e.end {
+                pose.pos = pos;
+                pose.sample(first, turns, first, at, time, elapsed);
+            } else {
+                pose.sample(first, turns, (e.last, e.last_at), e.end, time, elapsed);
+            }
             if world.terrain_visible(pose.pos) { self.flights.push(pose); }
             !arrived || elapsed <= 0.0
         });

@@ -166,10 +166,19 @@ impl GameWorld {
         let remaining = c.attack_cd - mark;
         if let CombatTarget::Monster(mid) = target {
             let j = self.hostiles.index_of(mid).expect_text("sim.world_gameplay.contact_confirmed");
+            let feet = Vec3::from_array(self.hostiles[j].pos);
+            if remaining <= 0.0001 {
+                let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.close_action_loaded_yet").constants.battle;
+                let reach = self.attack_reach(c).against(self.spatial.battle_radius[j]) + rules.melee_margin;
+                if !super::melee_reaches(&self.terrain, c.pos, feet, reach) {
+                    self.citizens[i].melee.cancel();
+                    return self.citizens[i].attack_cd > 0.0;
+                }
+            }
             let mut guard = c.melee.defense;
             self.advance_response(Defender::Enemy(j), c.pos, remaining, dt, dt, &mut guard);
             self.citizens[i].melee.defense = guard;
-            if remaining <= 0.0001 && self.defended(Defender::Enemy(j), guard, Vec3::from_array(self.hostiles[j].pos) + Vec3::Y * 1.1) {
+            if remaining <= 0.0001 && self.defended(Defender::Enemy(j), guard, feet + Vec3::Y * 1.1) {
                 self.citizens[i].melee.cancel();
                 return self.citizens[i].attack_cd > 0.0;
             }
@@ -181,7 +190,7 @@ impl GameWorld {
         self.citizens[i].attack_cd > 0.0
     }
 
-    //主目标在起手时已检查距离。范围目标按接触帧的实际位置查询，先排除主目标。
+    //主目标通过接触检查后，再按当前站位查询范围内的其他单位。
     fn melee_contact(&mut self, i: usize, target: CombatTarget, action: MeleeAction, nearby: &mut Vec<usize>) {
         let c = &self.citizens[i];
         let (attacker, pos, base) = (c.id, c.pos, self.attack_power(c));

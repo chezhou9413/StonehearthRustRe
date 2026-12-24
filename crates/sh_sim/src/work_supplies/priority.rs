@@ -75,7 +75,7 @@ impl GameWorld {
         for (row, ing) in recipe.ingredients.iter().enumerate() {
             let demand = ing.amount.saturating_mul(batches);
             let received = order.map_or(0, |o| queue.family(o.id)
-                .map(|b| super::delivered(b, row) + b.promised(row)).sum());
+                .map(|b| b.committed_input(row)).sum());
             if demand > received { visit(ing, demand - received); }
         }
     }

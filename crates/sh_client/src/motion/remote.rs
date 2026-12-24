@@ -35,6 +35,12 @@ impl Playback {
         self.frames.front().map(|f| f.at)
     }
 
+    //在途弹药和射手使用同一对快照，避免用更晚的位置跨帧插值。
+    pub(super) fn flight(&self, id: u32) -> Option<(Vec3, f32)> {
+        let frame = self.frames.front()?;
+        Some((*frame.flights.get(&id)?, frame.at))
+    }
+
     //解困等立即换位的操作不能被队列中的旧位置拉回去。
     pub(super) fn snap(&mut self, id: u32) {
         for f in &mut self.frames { f.poses.remove(&id); }
@@ -53,10 +59,29 @@ impl Playback {
     }
 
     //模型、声音和选中标记取同一个时间段。
-    pub(super) fn sample(&self, id: u32, previous: &FastIdMap<Pose>, fraction: f32) -> Option<Pose> {
-        let pose = *self.frames.front()?.poses.get(&id)?;
+    pub(super) fn sample(&self, id: u32, previous: &FastIdMap<Pose>, start: Option<f32>, fraction: f32) -> Option<Pose> {
+        let frame = self.frames.front()?;
+        let pose = *frame.poses.get(&id)?;
         let old = previous.get(&id)?;
         if self.lead > 0.0 { return Some(Self::predict(old, pose, self.lead)); }
+        //一次快照可能跨过追击和出手。到起手时人已经站定，余下时间只播放攻击动作。
+        let state = pose.anim_state;
+        if Self::striding(old) && (state.is_melee_action() || state.is_bow_action()
+            || matches!(state, AnimState::MonsterCast | AnimState::ClericCast)) {
+            let span = frame.at - start?;
+            let moving = span - pose.anim_time;
+            let elapsed = span * fraction;
+            if elapsed < moving {
+                let mut step = *old;
+                step.pos = pose.pos;
+                step.yaw = pose.yaw;
+                step.anim_time += moving;
+                return Some(RenderMotion::blend(old, step, elapsed / moving, true));
+            }
+            let mut attack = pose;
+            attack.anim_time = elapsed - moving;
+            return Some(attack);
+        }
         //长间隔的行走帧仍沿实际位移追赶，楼层突变和真正的传送单独处理。
         let catching_up = Self::striding(old) && Self::striding(&pose) && (old.pos.y - pose.pos.y).abs() <= 1.0
             && pose.anim_state == old.anim_state && pose.anim_time - old.anim_time >= 0.5;

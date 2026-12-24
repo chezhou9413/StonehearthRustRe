@@ -9,7 +9,9 @@ Install Stonehearth first. The playtest reads models, audio, dictionaries and bu
 
 ## Install or update
 
-1. Close the game and dedicated server. Back up the playtest's `saves` folder. **Version 0.1.19 uses save format 13. Start a new town, or use the matching older build and mods to continue a format 12 town.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
+**Already using 0.1.19?** Check **About → Version**. If it shows network protocol 39, download the installer or portable ZIP again. Update the host, all clients and dedicated servers to protocol 40 together. You can keep the 0.1.19 mod bundle.
+
+1. Close the game and dedicated server. Back up the playtest's `saves` folder. **You can continue playing format 13 saves in 0.1.19. For format 12 saves, use the matching older build and mods.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
@@ -44,6 +46,6 @@ Hover over the bar above the speed controls to see timings for each stage. Press
 
 ## Multiplayer
 
-Use the same 0.1.19 build, mod bundle and load order on every computer, including dedicated servers. This release uses network protocol 39 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.19 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 40 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

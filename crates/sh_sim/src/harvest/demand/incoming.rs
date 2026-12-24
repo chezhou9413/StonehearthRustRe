@@ -27,11 +27,11 @@ impl Expected {
                 }
                 CitizenTask::FarmWork { .. } | CitizenTask::DropHarvest { .. } | CitizenTask::HaulDeliver { .. }
                     | CitizenTask::PuttingDown { .. } if c.carrying_food.harvest_stacks > 0 => {
-                    if let Some(item) = c.hand_cargo() && world.intact_stack_units(&item) > 0 {
+                    if !world.delivering_fuel(c) && let Some(item) = c.hand_cargo() && world.intact_stack_units(&item) > 0 {
                         items.push(Self {
                             id: item.resource_id(), region: world.topology.region_of(c.cell_pos()),
                             portions: item.food.portions,
-                            in_transit: matches!(c.task, CitizenTask::HaulDeliver { .. } | CitizenTask::PuttingDown { .. }),
+                            in_transit: !matches!(c.task, CitizenTask::FarmWork { .. }),
                         });
                     }
                 }

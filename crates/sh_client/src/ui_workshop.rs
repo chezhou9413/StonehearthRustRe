@@ -229,7 +229,7 @@ pub fn draw_original_workshop_window(
             } else { None };
             let view = RecipeView {
                 station, search: if world.ace_enabled() { settings.recipe_search } else { [true, false, true] },
-                world, owner, job, staff, level, stock: &stock.totals, sources: &stock, placement: &placement,
+                world, owner, job, staff, level, stock: stock.including_transit(world), sources: &stock, placement: &placement,
                 full: count >= world.resources.workshop_rules().max_orders,
             };
             //缺料、缺工匠或通路阻塞时保留工单诊断，不催促玩家关窗等待。

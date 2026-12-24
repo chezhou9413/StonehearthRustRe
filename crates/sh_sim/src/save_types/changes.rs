@@ -2,6 +2,8 @@ use sh_assets::i18n as lang;
 use super::*;
 mod progress;
 mod occupancy;
+mod workshops;
+use workshops::WorkshopChanges;
 use progress::{MiningProgress, SiteProgress};
 
 //列表在模拟中会交换删除，传递最终长度与变化的数组位置，保持货位、农田和施工任务的下标。
@@ -58,6 +60,7 @@ impl<T: Clone + PartialEq> ListChanges<T> {
 pub struct WorldDomainDelta {
     props: Option<ListChanges<WorldProp>>,
     harvest_nodes: Option<ListChanges<HarvestNode>>,
+    regrowth: Vec<(usize, f32)>,
     dropped_items: Option<ListChanges<DroppedItem>>,
     stockpile_zones: Option<ListChanges<StockpileZone>>,
     stockpile_slots: Option<ListChanges<StockpileSlot>>,
@@ -75,7 +78,7 @@ pub struct WorldDomainDelta {
     pasture_zones: Option<ListChanges<PastureZone>>,
     terrain_visibility: Option<ListChanges<[u32; 2]>>,
     new_ores: Vec<u32>,
-    workshops: Vec<(usize, WorkshopQueue)>,
+    workshops: Vec<WorkshopChanges>,
     mod_counters: Option<HashMap<String, i64>>,
     mod_components: crate::mod_components::Updates,
     mod_needs: Vec<(u32, Option<Vec<u32>>)>,
@@ -98,13 +101,8 @@ impl WorldDomainSnapshot {
 
     //每个服务器只对比一次，所有已入房的客机共享同一批更新。
     pub fn take_changes(&mut self, world: &GameWorld) -> Option<WorldDomainDelta> {
-        let mut workshops = Vec::new();
-        for (i, (old, queue)) in self.workshops.iter_mut().zip(&world.workshops).enumerate() {
-            if old != queue {
-                old.clone_from(queue);
-                workshops.push((i, queue.clone()));
-            }
-        }
+        let workshops = self.workshops.iter_mut().zip(&world.workshops).enumerate()
+            .filter_map(|(i, (old, queue))| WorkshopChanges::collect(i, old, queue)).collect();
         let maker_names = (self.maker_names != world.maker_names).then(|| {
             self.maker_names.clone_from(&world.maker_names);
             self.maker_names.clone()
@@ -118,6 +116,7 @@ impl WorldDomainSnapshot {
         self.known_ores.extend_from_slice(ores);
         let mut mining_progress = Vec::new();
         let mut site_progress = Vec::new();
+        let mut regrowth = Vec::new();
         let delta = WorldDomainDelta {
             new_ores: ores.to_vec(),
             mod_battle: self.mod_battle.changes(&world.mod_state.battle),
@@ -136,7 +135,17 @@ impl WorldDomainSnapshot {
                 self.mod_text.clone()
             }),
             props: ListChanges::collect(&mut self.props, &world.props, Clone::clone),
-            harvest_nodes: ListChanges::collect(&mut self.harvest_nodes, &world.harvest_nodes, Clone::clone),
+            //再生倒计时连续变化，只在再生开始、结束或实体变化时重发整株。
+            harvest_nodes: ListChanges::collect_by(&mut self.harvest_nodes, &world.harvest_nodes, Clone::clone,
+                |i, old, node| {
+                    if old.regrow_timer == node.regrow_timer { return old == node; }
+                    if old.regrow_timer <= 0.0 || node.regrow_timer <= 0.0 { return false; }
+                    old.regrow_timer = node.regrow_timer;
+                    if old != node { return false; }
+                    regrowth.push((i, node.regrow_timer));
+                    true
+                }),
+            regrowth,
             dropped_items: ListChanges::collect(&mut self.dropped_items, &world.dropped_items, Clone::clone),
             stockpile_zones: ListChanges::collect(&mut self.stockpile_zones, &world.stockpile_zones, Clone::clone),
             stockpile_slots: ListChanges::collect(&mut self.stockpile_slots, &world.stockpile_slots, Clone::clone),
@@ -161,7 +170,7 @@ impl WorldDomainSnapshot {
         let any = !delta.new_ores.is_empty() || !delta.mod_battle.is_empty() || delta.work_cooldowns.is_some()
             || !delta.mod_components.is_empty() || !delta.mod_needs.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some()
             || !delta.workshops.is_empty() || delta.maker_names.is_some() || delta.crafted_items.is_some()
-            || delta.props.is_some() || delta.harvest_nodes.is_some()
+            || delta.props.is_some() || delta.harvest_nodes.is_some() || !delta.regrowth.is_empty()
             || delta.dropped_items.is_some() || delta.stockpile_zones.is_some()
             || delta.stockpile_slots.is_some() || delta.farm_zones.is_some()
             || delta.farm_plots.is_some() || delta.growing_saplings.is_some() || delta.mining_zones.is_some()
@@ -224,6 +233,11 @@ impl GameWorld {
                 }
             }
             d.apply(&mut self.harvest_nodes)?;
+        }
+        for (i, timer) in delta.regrowth {
+            let node = self.harvest_nodes.get_mut(i).filter(|n| n.regrow_timer > 0.0 && timer > 0.0)
+                .ok_or(lang::tr("sim.save_types.invalid_regrowth"))?;
+            node.regrow_timer = timer;
         }
         if let Some(d) = delta.dropped_items {
             self.spatial.cargo.take();
@@ -288,9 +302,7 @@ impl GameWorld {
             d.apply(&mut self.terrain_visibility)?;
             self.spatial.layout.sight += 1;
         }
-        for (idx, queue) in delta.workshops {
-            *self.workshops.get_mut(idx).ok_or(lang::tr("sim.save_types.workshop_number_town_sync_invalid"))? = queue;
-        }
+        for change in delta.workshops { change.apply(self)?; }
         if !delta.mod_components.is_empty() { self.mod_state.components.apply(delta.mod_components); }
         self.mod_state.needs.apply(delta.mod_needs);
         if let Some(values) = delta.mod_counters { self.mod_counters = values; }

@@ -8,6 +8,7 @@ const ALL_PARTS: u8 = (1 << ROSTER_PARTS) - 1;
 //每条连接只保留一份待追赶状态。地图按格覆盖，经营和名册在恢复时直接读取最新值。
 pub(super) struct Pending {
     pub(super) window: usize,
+    pub(super) acknowledged: u32,
     pub(super) date: crate::protocol::NetDate,
     pub(super) weather: sh_sim::weather_events::WeatherView,
     pub(super) citizens: sh_sim::nav::FastIdMap<frame::LastCitizen>,
@@ -30,7 +31,7 @@ impl Pending {
     pub(super) fn new(world: &GameWorld, tick: u32, mail: mail::Mailbox) -> Self {
         Self {
             date: crate::protocol::NetDate::capture(world), weather: world.weather_events.view(),
-            window: 1, citizens: Default::default(), animals: Vec::new(), wild_count: 0, last_animals: 0, paused: false,
+            window: 1, acknowledged: tick, citizens: Default::default(), animals: Vec::new(), wild_count: 0, last_animals: 0, paused: false,
             pose_tick: world.tick_count, hostiles: world.hostiles.iter().map(frame::LastPose::hostile).collect(), last_hostiles: tick,
             cells: TerrainEdits::default(), towns: false, roster: 0, players: false,
             mail,
@@ -62,7 +63,7 @@ impl HostNetworkServer {
             if peer.frames.front().is_some_and(|(_, sent)| sent.elapsed() >= Duration::from_secs(90)) {
                 log::warn!("联机玩家 {pid} 超过 90 秒未确认画面，连接已关闭");
                 expired.push(pid);
-            } else if peer.frames.len() < peer.pending.window {
+            } else if peer.frames.len() < peer.pending.window && peer.tx_out.snapshot_sent() {
                 ready.insert(pid);
             }
         }
@@ -164,7 +165,8 @@ impl HostNetworkServer {
 
     //落后者追赶时从它最后收到的列表直接比对当前世界，包含交换删除和期间新增的条目。
     fn sync_domains(&mut self, world: &mut GameWorld, ready: PlayerSet, terrain_changed: bool) {
-        let force = self.server_tick % 20 == 0 || terrain_changed || self.domains.len() > 1
+        let force = self.server_tick % 20 == 0 || terrain_changed
+            || self.domains.iter().filter(|g| !g.peers.intersection(ready).is_empty()).nth(1).is_some()
             || self.peers.iter().any(|(&pid, p)| ready.contains(pid) && p.inputs.after_map);
         let mut aligned: Option<DomainGroup> = None;
         let mut packets = Vec::new();

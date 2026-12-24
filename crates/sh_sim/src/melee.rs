@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::VanillaData;
 use crate::combat::defense::{Defender, EnemyMemory, Response};
 use crate::nav::FastIdMap;
-use crate::world_gameplay::{combat_sight, strikes};
+use crate::world_gameplay::{combat_sight, melee_reaches, strikes};
 use crate::combat::{CombatTarget, SiegeTarget};
 use crate::{CombatEffect, GameWorld, HostileUnit, SimEvent};
 
@@ -102,11 +102,11 @@ impl GameWorld {
                 if s.remaining > 0.0001 { return true; }
                 if m.raid_order(&self.towns).is_some_and(|(_, leaving, _)| leaving) { return false; }
                 let Some(pos) = self.siege_position(target) else { return false };
-                let reach = m.range(self.resources.vanilla.as_ref().expect_text("sim.melee.we_need_monster_template_close"));
+                let data = self.resources.vanilla.as_ref().expect_text("sim.melee.we_need_monster_template_close");
+                let mut reach = m.range(data);
+                if matches!(target, SiegeTarget::Guardian(_)) { reach += data.constants.battle.melee_margin; }
                 let point = pos + Vec3::Y;
-                //守护兽和居民一样只在起手时检查近战距离，接触前跑开仍会受击。
-                if matches!(target, SiegeTarget::Guardian(_))
-                    || from.distance_squared(pos) <= reach * reach && self.terrain.has_line_of_sight(from + Vec3::Y * 1.4, point) {
+                if melee_reaches(&self.terrain, from, pos, reach) {
                     self.hit_siege_target(target, s.damage, pos, point, pierce);
                     self.enemy_area_hits(s, from, pierce, &mut nearby);
                 }
@@ -117,6 +117,11 @@ impl GameWorld {
             let c = &self.citizens[ci];
             if c.is_incapacitated() { return false; }
             let feet = c.pos;
+            if s.remaining <= 0.0001 {
+                let data = self.resources.vanilla.as_ref().expect_text("sim.melee.we_need_monster_template_close");
+                let reach = m.range(data) + data.constants.battle.melee_margin;
+                if !melee_reaches(&self.terrain, from, feet, reach) { return false; }
+            }
             let point = feet + Vec3::Y * 1.1;
             self.advance_response(Defender::Resident(ci), from, s.remaining, dt, dt, &mut s.defense);
             if s.remaining > 0.0001 { return true; }

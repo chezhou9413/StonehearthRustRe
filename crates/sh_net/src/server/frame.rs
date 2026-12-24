@@ -9,27 +9,33 @@ pub(super) struct LastCitizen {
     state: CitizenState,
 }
 
-//只有从最近一次可靠名册起一直未变的姿态才可省略，避免跳过旧帧时丢掉停步或转身。
+//位置或动作发生变化后持续发送，直到客机确认收到该画面或更新的画面。
 pub(super) struct LastPose<T> {
     id: u32,
-    pose: Option<T>,
+    pose: T,
     time: f32,
+    changed_at: Option<u32>,
 }
 
 impl LastPose<HostilePose> {
     //入房或换队时记住当前敌人的显示状态。
     pub(super) fn hostile(h: &sh_sim::HostileUnit) -> Self {
-        Self { id: h.id, pose: Some(HostilePose::capture(h)), time: h.anim_time }
+        Self { id: h.id, pose: HostilePose::capture(h), time: h.anim_time, changed_at: None }
     }
 }
 
-impl<T: PartialEq> LastPose<T> {
+impl<T: PartialEq + Clone> LastPose<T> {
     //原地循环的时钟按模拟步推进。动作重启或时钟漂移时连同姿态一起校正。
-    fn changed(&mut self, pose: &T, time: f32, elapsed: f32) -> bool {
+    fn changed(&mut self, pose: &T, time: f32, elapsed: f32, tick: u32, seen: u32) -> bool {
         self.time += elapsed;
-        if self.pose.as_ref() == Some(pose) && (self.time - time).abs() <= 0.016 { return false; }
-        self.pose = None;
-        true
+        if &self.pose != pose || (self.time - time).abs() > 0.016 {
+            self.pose.clone_from(pose);
+            self.time = time;
+            self.changed_at = Some(tick);
+        } else if self.changed_at.is_some_and(|sent| tick.wrapping_sub(sent) >= tick.wrapping_sub(seen)) {
+            self.changed_at = None;
+        }
+        self.changed_at.is_some()
     }
 }
 
@@ -42,6 +48,11 @@ impl HostNetworkServer {
         let tick = self.server_tick;
         let date = crate::protocol::NetDate::capture(world);
         let weather = world.weather_events.view();
+        //同一轮需要名册的连接共用压缩结果，按各自的画面顺序入队。
+        let hostiles = std::cell::LazyCell::new(|| Broadcast::new(ServerPacket::HostileRoster(world.hostiles.clone())));
+        let animals = std::cell::LazyCell::new(|| Broadcast::new(ServerPacket::AnimalRoster(
+            world.wild_critters.clone(), world.livestock.clone(),
+        )));
         //所有连接共用本次区域索引。本城居民始终同步，其他城镇按镜头粗筛后再计算精确距离。
         let visibility = std::cell::LazyCell::new(|| {
             let mut regions = ironvoxel::stream::RegionIndex::default();
@@ -92,8 +103,9 @@ impl HostNetworkServer {
                     if c.owner != pid {
                         let distance = c.pos.distance_squared(peer.camera_focus);
                         if distance > 160.0 * 160.0 { continue; }
-                        //只降低远处其他城镇的姿态频率，首次入镜及附近单位仍即时同步。
+                        //交战时双方和弹道每帧同步，避免远处友军停在上次追击的位置。
                         if distance > 48.0 * 48.0 && !tick.wrapping_add(c.id).is_multiple_of(stride)
+                            && !matches!(c.task, CitizenTask::Fight { .. }) && !c.is_combat_anim_locked()
                             && let Some(last) = peer.pending.citizens.get_mut(&c.id) {
                             last.seen = tick;
                             continue;
@@ -117,6 +129,13 @@ impl HostNetworkServer {
                     travelers: travelers(world), signal_pings: world.signal_pings.clone(),
                 }))
             };
+            if let ServerPacket::TickDelta(frame) = &packet {
+                if matches!(frame.hostiles, HostileUpdate::Roster) && peer.tx_out.broadcast(&hostiles).is_err()
+                    || matches!(frame.animals, AnimalUpdate::Roster) && peer.tx_out.broadcast(&animals).is_err() {
+                    disconnected.push(pid);
+                    continue;
+                }
+            }
             if peer.tx_out.send(packet).is_err() { disconnected.push(pid); }
             else { peer.frames.push_back((tick, Instant::now())); }
         }
@@ -179,15 +198,15 @@ impl sync::Pending {
     fn hostile_update(&mut self, world: &GameWorld, tick: u32, elapsed: f32) -> HostileUpdate {
         let ids = world.hostiles.iter().map(|h| h.id);
         if self.hostiles.iter().map(|h| h.id).ne(ids)
-            || !self.hostiles.is_empty() && tick.wrapping_sub(self.last_hostiles) >= 10 {
+            || !self.hostiles.is_empty() && (tick % 10 == 4 || tick.wrapping_sub(self.last_hostiles) >= 10) {
             self.hostiles.clear();
             self.hostiles.extend(world.hostiles.iter().map(LastPose::hostile));
             self.last_hostiles = tick;
-            HostileUpdate::Roster(world.hostiles.clone())
+            HostileUpdate::Roster
         } else {
             HostileUpdate::Motion(self.hostiles.iter_mut().zip(&world.hostiles).enumerate().filter_map(|(i, (old, h))| {
                 let pose = HostilePose::capture(h);
-                old.changed(&pose, h.anim_time, elapsed).then_some((i, pose, h.anim_time))
+                old.changed(&pose, h.anim_time, elapsed, tick, self.acknowledged).then_some((i, pose, h.anim_time))
             }).collect())
         }
     }
@@ -203,16 +222,18 @@ impl sync::Pending {
             (p.map(|v| (v * 16.0).round() as i16), (angle * 255.0).round() as u8, moving)
         };
         if self.wild_count != wild.len() || self.animals.iter().map(|a| a.id).ne(animals.clone().map(|a| a.0))
-            || !self.animals.is_empty() && tick.wrapping_sub(self.last_animals) >= 10 {
+            || !self.animals.is_empty() && (tick % 10 == 9 || tick.wrapping_sub(self.last_animals) >= 10) {
             self.animals.clear();
-            self.animals.extend(animals.map(|(id, p, yaw, time, moving)| LastPose { id, time, pose: Some(pose(p, yaw, moving)) }));
+            self.animals.extend(animals.map(|(id, p, yaw, time, moving)| LastPose {
+                id, time, pose: pose(p, yaw, moving), changed_at: None,
+            }));
             self.wild_count = wild.len();
             self.last_animals = tick;
-            return AnimalUpdate::Roster(wild.clone(), herd.clone());
+            return AnimalUpdate::Roster;
         }
         AnimalUpdate::Motion(self.animals.iter_mut().zip(animals).enumerate().filter_map(|(i, (old, (_, p, yaw, time, moving)))| {
             let pose = pose(p, yaw, moving);
-            old.changed(&pose, time, elapsed).then_some((i, pose, time))
+            old.changed(&pose, time, elapsed, tick, self.acknowledged).then_some((i, pose, time))
         }).collect())
     }
 }

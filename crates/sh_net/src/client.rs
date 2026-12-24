@@ -15,7 +15,7 @@ use sh_sim::{
 
 use crate::protocol::{
     AnimalUpdate, ClientPacket, NET_PROTOCOL_VERSION, NetCitizenMeta, ServerPacket, TickDeltaPacket,
-    TickUpdates, TownSyncPacket, WorldSnapshotPacket, read_packet, write_packet,
+    TickUpdates, TownSyncPacket, WorldSnapshotPacket, read_server_packet, write_packet,
 };
 
 
@@ -40,6 +40,9 @@ pub struct RemoteClientSession {
     inputs: inputs::Inputs,
     rx_in: Receiver<ServerPacket>,
     animations: sh_sim::nav::FastIdMap<crate::protocol::Animation>,
+    //公共名册紧随其后的画面带有各自的命中事件，应用画面时再一起替换。
+    hostile_roster: Option<ironvoxel::ecs::Dense<sh_sim::HostileUnit>>,
+    animal_roster: Option<(Vec<sh_sim::WildCritter>, Vec<sh_sim::LivestockAnimal>)>,
     latest_tick: Arc<AtomicU32>,
     last_focus: Option<Vec3>,
 }
@@ -89,7 +92,7 @@ impl RemoteClientSession {
         thread::spawn(move || {
             let mut stage = lang::tr("net.client.waiting_owner_s_confirmation");
             loop {
-                match read_packet::<ServerPacket>(&mut read_stream) {
+                match read_server_packet(&mut read_stream) {
                     Ok(pkt) => {
                         match &pkt {
                             ServerPacket::Welcome { .. } => stage = lang::tr("net.client.receive_initial_maps"),
@@ -135,6 +138,8 @@ impl RemoteClientSession {
             inputs: inputs::Inputs::default(),
             rx_in,
             animations: Default::default(),
+            hostile_roster: None,
+            animal_roster: None,
             latest_tick,
             last_focus: None,
         })
@@ -222,6 +227,8 @@ impl RemoteClientSession {
                     town.parties = *parties;
                     town.orders = *orders;
                 }
+                ServerPacket::HostileRoster(units) => self.hostile_roster = Some(units),
+                ServerPacket::AnimalRoster(wild, herd) => self.animal_roster = Some((wild, herd)),
                 ServerPacket::TownSync(towns) => {
                     controls_changed = true;
                     let target = rebuilt_world.as_mut().unwrap_or(&mut *world);
@@ -348,7 +355,18 @@ impl RemoteClientSession {
         if let Some(town) = updates.town {
             if let Some(list) = town.bulletins { world.bulletins = list; }
             if let Some(offers) = town.trades { world.pending_trades = offers; }
-            if let Some(journal) = town.journal { world.town_mut(self.local_player_id).journal = journal; }
+            if let Some(update) = town.journal {
+                use crate::protocol::JournalUpdate;
+                let journal = &mut world.town_mut(self.local_player_id).journal;
+                match update {
+                    JournalUpdate::Replace(pages) => *journal = pages,
+                    JournalUpdate::Append { day, from, entries } => {
+                        let page = journal.last_mut().filter(|p| p.day == day && p.entries.len() == from)
+                            .ok_or(lang::tr("net.protocol.invalid_journal"))?;
+                        page.entries.extend(entries);
+                    }
+                }
+            }
             for (id, page) in town.pages {
                 if let Some(i) = world.citizens.index_of(id) { world.citizens[i].journal.latest = page; }
             }
@@ -398,9 +416,10 @@ impl RemoteClientSession {
     //先接住旧快照中的飞行命中目标，再替换本轮的单位与事件。
     fn apply_tick_delta(&mut self, world: &mut GameWorld, d: TickDeltaPacket) -> Result<(), String> {
         let elapsed = d.tick_count.saturating_sub(world.tick_count) as f32 * sh_sim::calendar::FIXED_TICK_DT;
-        let hostiles = d.hostiles.apply(&mut world.hostiles, elapsed);
+        let hostiles = d.hostiles.apply(&mut world.hostiles, elapsed, &mut self.hostile_roster)?;
         match d.animals {
-            AnimalUpdate::Roster(wild, herd) => {
+            AnimalUpdate::Roster => {
+                let (wild, herd) = self.animal_roster.take().ok_or(lang::tr("net.protocol.missing_roster"))?;
                 world.replace_remote_creatures(hostiles, wild, &d.updates.events);
                 world.livestock = herd;
             }
@@ -552,7 +571,7 @@ impl RemoteClientSession {
 
 //世界参数校验通过后才替换本机地图。
 pub fn apply_world_snapshot(
-    snap: WorldSnapshotPacket,
+    mut snap: WorldSnapshotPacket,
     resources: Arc<ResourceCatalog>,
     crops: Arc<CropCatalog>,
 ) -> Result<GameWorld, String> {
@@ -562,6 +581,7 @@ pub fn apply_world_snapshot(
     let cfg = EmbarkConfig::from_snapshot(snap.world_seed, snap.town_name, snap.landing_norm, snap.map_options,
         snap.kingdom_idx, snap.biome_idx, snap.game_mode_idx, snap.date.season as u8, &resources)?;
 
+    snap.domain.restore_completed_voxels(snap.completed_voxels).map_err(lang::tr)?;
     let mut world = GameWorld::new_empty_for_load(&cfg, resources, crops, &snap.domain)?;
     world.sim_time = snap.sim_time;
     world.tick_count = snap.tick_count;

@@ -4,9 +4,16 @@ use super::priority::PlanInputs;
 use std::collections::HashMap;
 
 //只计算从货源实际领走的件数，仍在路上的预约不算到货。
-pub(crate) fn delivered(order: &CraftOrder, row: usize) -> u32 {
+pub(super) fn delivered(order: &CraftOrder, row: usize) -> u32 {
     (order.supplies.iter().filter(|(r, _)| *r == row).count()
         + order.reserve_supplies.iter().filter(|(r, _)| *r == row).count()) as u32
+}
+
+impl CraftOrder {
+    //只统计本批该行已领取和已预约的原料，不包含并行工位的份额。
+    pub fn committed_input(&self, row: usize) -> u32 {
+        delivered(self, row) + self.promised(row)
+    }
 }
 
 //指定品种也作为单元素候选处理，账本条目没有物理编号。
@@ -188,7 +195,7 @@ impl GameWorld {
         let mut accounts = Vec::new();
         for (row, ing) in ings.iter().enumerate() {
             if ing.exact_res.is_some() || ing.candidates.is_some() { continue; }
-            let units = ing.amount.saturating_sub(order.map_or(0, |o| delivered(o, row) + o.promised(row)));
+            let units = ing.amount.saturating_sub(order.map_or(0, |o| o.committed_input(row)));
             if units == 0 { continue; }
             if accounts.is_empty() {
                 let camp = super::camp_pickup(self, stock.owner);

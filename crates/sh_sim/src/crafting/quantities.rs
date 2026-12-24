@@ -72,7 +72,8 @@ impl GameWorld {
             .flat_map(|o| &o.products);
         let citizen_items = self.citizens.iter()
             .filter(move |c| c.owner == owner)
-            .flat_map(|c| &c.craft_pack);
+            //工匠逐件选仓，只有背包首件已经确定交付目标。
+            .flat_map(move |c| c.craft_pack.iter().skip(usize::from(self.delivering_fuel(c))));
         workshop_items.chain(citizen_items)
     }
 

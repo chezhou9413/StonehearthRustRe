@@ -28,7 +28,6 @@ pub use construction::{SiteMaterials, material_stock};
 pub use delivery::CraftDelivery;
 pub use handling::CraftHandling;
 pub(crate) use assign_craft::{CraftDispatch, assign_craft, prioritize_apprentices};
-pub(crate) use ingredients::delivered;
 pub(crate) use handling::{TRANSFER_TIME, carry_animation, collect_for_site, complete_work, drop_craft_pack, drop_haul_pack, face};
 pub(crate) use orders::{cancel_order, prepare_craft, release_craft_lock, release_workbench, reroute_bench, return_supplies};
 pub(crate) use source::{Offer, Source, route_public, route_preferred, route_to_source, route_with_quality, take_unit, take_unit_of_quality, visit_sources};

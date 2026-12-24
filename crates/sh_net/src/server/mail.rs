@@ -1,5 +1,5 @@
 use sh_sim::{BulletinItem, GameWorld, MultiplayerSettings, PlayerId, PlayerTradeOffer, TownProgression, town::journal::JournalDay};
-use crate::protocol::{TownChanges, WorldSnapshotPacket};
+use crate::protocol::{JournalUpdate, TownChanges, WorldSnapshotPacket};
 
 //每条连接只保留自己能查看的公告、交易和日记，慢连接从上次实际发出的内容追赶。
 pub(super) struct Mailbox {
@@ -57,8 +57,13 @@ impl Mailbox {
         let journal = &world.town(pid).journal;
         let now = cursor(journal);
         if self.journal != now {
+            changes.journal = Some(match (self.journal, journal.last()) {
+                (Some((day, from)), Some(page)) if day == page.day && from < page.entries.len() => {
+                    JournalUpdate::Append { day, from, entries: page.entries[from..].to_vec() }
+                }
+                _ => JournalUpdate::Replace(journal.clone()),
+            });
             self.journal = now;
-            changes.journal = Some(journal.clone());
         }
         let mut count = 0;
         for c in world.citizens.iter().filter(|c| c.owner == pid) {

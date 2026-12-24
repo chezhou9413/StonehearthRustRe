@@ -34,7 +34,7 @@ impl ResolvedRecipe {
 //每轮派工或库存查询只清点一次本城。实物按资源下标查询，账面产物沿用原有键。
 pub(crate) struct Production {
     owner: u8,
-    actual: Vec<u32>,
+    pub(crate) actual: Vec<u32>,
     reserves: HashMap<ResourceId, u32>,
     incoming: Vec<u32>,
     accounts: HashMap<String, u32>,
@@ -114,8 +114,7 @@ fn uncollected(batch: &CraftOrder, recipe: &ResolvedRecipe, kind: ResourceId) ->
     for (row, ing) in recipe.ingredients.iter().enumerate() {
         let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
         if choices == [kind] {
-            let unclaimed = ing.amount.saturating_sub(crate::work_supplies::delivered(batch, row))
-                .saturating_sub(batch.promised(row));
+            let unclaimed = ing.amount.saturating_sub(batch.committed_input(row));
             used = used.saturating_add(unclaimed);
         }
     }

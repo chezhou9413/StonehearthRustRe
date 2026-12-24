@@ -282,7 +282,7 @@ impl RenderMotion {
 
     //沿最短角度转身，动作重启时从零开始，传送直接使用新位置。
     pub fn sample(&self, id: u32, now: Pose) -> Pose {
-        if let Some(pose) = self.remote.sample(id, &self.previous, self.fraction) { return pose; }
+        if let Some(pose) = self.remote.sample(id, &self.previous, self.previous_time, self.fraction) { return pose; }
         self.interpolate(id, now, self.fraction)
     }
 
