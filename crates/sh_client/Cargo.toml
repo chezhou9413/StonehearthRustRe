@@ -20,10 +20,13 @@ glam.workspace = true
 image.workspace = true
 log.workspace = true
 rayon.workspace = true
+regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 wgpu.workspace = true
 winit.workspace = true
+zip.workspace = true
 sh_assets = { path = "../sh_assets" }
 sh_net = { path = "../sh_net" }
 sh_sim = { path = "../sh_sim" }

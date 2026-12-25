@@ -2,6 +2,7 @@
 
 use sh_assets::i18n as lang;
 mod app;
+mod feedback;
 mod frame_time;
 mod activity_overlays;
 mod build_editor;

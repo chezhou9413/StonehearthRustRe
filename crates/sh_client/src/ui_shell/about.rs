@@ -83,7 +83,7 @@ fn draw_feedback(
     stage: Stage1080,
     actions: &mut UiActions,
 ) {
-    const GROUP: &str = "386067624";
+    use crate::feedback::GROUP;
     let top = ui.max_rect().center_top();
     let center = |y| top + vec2(0.0, y * stage.scale);
     let label = |y, size, text: &str, color| {

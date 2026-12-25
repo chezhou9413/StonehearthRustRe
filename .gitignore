@@ -40,6 +40,7 @@ target/
 
 # 编辑器与本机凭据
 /.ironvoxel/
+.wrangler/
 /.idea/
 /.vscode/
 .DS_Store

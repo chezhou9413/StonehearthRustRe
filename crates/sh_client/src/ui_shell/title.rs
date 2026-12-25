@@ -173,15 +173,15 @@ pub fn draw_title_screen(
             state.show_mods_panel = true;
             actions.small_click = true;
         }
-        for (idx, label) in [t("ui.title.about"), t("ui.title.settings"), t("ui.title.quit")].iter().enumerate() {
+        for (idx, label) in [t("ui.title.about"), t("ui.title.settings"), t("ui.feedback.short"), t("ui.title.quit")].iter().enumerate() {
             if sh_flat_button(
                 ui,
                 ctx,
                 tex,
                 assets,
-                rect(idx as f32 * 236.0, 522.0, 228.0, 78.0),
+                rect(idx as f32 * 177.0, 522.0, 169.0, 78.0),
                 label,
-                40.0 * s,
+                32.0 * s,
                 s,
                 true,
             )
@@ -193,6 +193,7 @@ pub fn draw_title_screen(
                         state.about_tab = AboutTab::Version;
                     }
                     1 => state.show_settings_panel = true,
+                    2 => state.feedback.open = true,
                     _ => actions.exit_app = true,
                 }
                 actions.small_click = true;

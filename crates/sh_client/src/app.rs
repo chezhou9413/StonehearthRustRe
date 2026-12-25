@@ -274,6 +274,7 @@ impl GameApp {
         settings.init_multiplayer_names();
         self.assets = Some(assets);
         let mut ui_state = UiState::default();
+        ui_state.feedback.check_crash();
         ui_state.saved_templates = saved_templates;
         self.state = Some(RunningState {
             project_root: self.paths.root.clone(),
@@ -1386,6 +1387,7 @@ fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate
     state.ui_state = UiState {
         title_splash_skipped: true,
         title_fade: 1.0,
+        feedback: std::mem::take(&mut state.ui_state.feedback),
         saved_templates: std::mem::take(&mut state.ui_state.saved_templates),
         scanned_mods: state.ui_state.scanned_mods.take(),
         ..UiState::default()
@@ -1492,6 +1494,7 @@ fn tick_and_render(
             state.pending_blueprint = None;
             state.pending_placements.clear();
             state.ui_state = UiState {
+                feedback: std::mem::take(&mut state.ui_state.feedback),
                 saved_templates: std::mem::take(&mut state.ui_state.saved_templates),
                 scanned_mods: state.ui_state.scanned_mods.take(),
                 ..UiState::default()
@@ -1992,6 +1995,16 @@ fn tick_and_render(
             host_port,
             remote_status,
         );
+        if state.ui_state.feedback.open && state.ui_state.quit_request.is_none()
+            && (state.screen == ScreenState::InGame || (state.screen == ScreenState::Title && state.ui_state.title_fade >= 1.0))
+        {
+            state.ui_state.feedback.draw(ctx, &mut state.ui_textures, assets, &mut ui_actions, || {
+                let mode = if state.screen == ScreenState::Title { "Menu" }
+                    else if is_remote_client { "Client" } else if host_port.is_some() { "Host" } else { "Solo" };
+                crate::feedback::environment(assets, &state.renderer.gpu_name, state.window.inner_size(),
+                    mode, state.fps_window.fps(), state.world.citizens.len())
+            });
+        }
         if ui_actions.scene_frame {
             state.world_input_rect = egui::Rect::NOTHING;
             return;

@@ -9,7 +9,7 @@ Install Stonehearth first. The playtest reads models, audio, dictionaries and bu
 
 ## Install or update
 
-**0.0.2 is the release after 0.1.19.** Setup compares version numbers and will prompt you to downgrade when installing over 0.1.19. Back up your saves, check that the package version is 0.0.2, then select **Yes** to continue. Update hosts, clients and dedicated servers together.
+If you already have 0.0.2, download the new installer and continue when setup displays **Repair**. Look for **Feedback** on the main menu after updating. If you are upgrading from 0.1.19, setup will display a downgrade prompt based on the version number. Back up your saves, check that the target version is 0.0.2 and select **Yes**. Update hosts, clients and dedicated servers together.
 
 1. Close the game and dedicated server. Back up the playtest's `saves` folder. **This release uses save format 13. For format 12 saves, use the matching older build and mods.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
@@ -34,9 +34,15 @@ Save your preferred graphics API under **Settings → Graphics** and restart the
 
 Hover over the bar above the speed controls to see timings for each stage. Press F11 to open the current log and look for `[gpu]` to see the graphics API, adapter, driver information, and frame acquisition, submission and presentation times.
 
+## Reporting a problem
+
+Choose **Feedback** on the main menu or press Esc and choose **Send feedback**. Describe what happened, preview the report and submit it. You can copy the issue number or open the issue without signing in to GitHub.
+
+Your description, game version and selected system details will be public on GitHub. If you include a log, the game filters the last 96 KiB locally and stores it privately on Cloudflare for 30 days. Select **Crash** after restarting to use `logs/Player.prev.log`. Nothing is uploaded automatically. If submission fails, export a ZIP to `logs/feedback` and check its contents for personal information before sharing it.
+
 ## Optional mods
 
-**If you use ACE or Firefly Clan, download the 0.0.2 mod bundle too.** Setup preserves existing mods, so extract the bundle separately.
+**If you already use the 0.0.2 mod bundle, keep it.** For a fresh install or an upgrade from an older bundle, extract one of the 0.0.2 bundles separately.
 
 1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully` and, for Dragon Rider, `windroost`.
 2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
