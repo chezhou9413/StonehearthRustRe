@@ -282,7 +282,7 @@ pub(super) fn draw(
             if wait > 0.0 {
                 ui.label(lang::trf("ui.hud.we_ll_have_wait_till", &[format_args!("{:.0}", wait.ceil())]));
             } else if let Some(b) = world.reembark_notice(owner) {
-                let label = if b.portrait_path.is_some() { &lang::resolve_text(&b.title) } else { lang::tr("ui.hud.set_up_expeditions") };
+                let label = if b.portrait_path.is_some() { &world.bulletin_text(b, &b.title) } else { lang::tr("ui.hud.set_up_expeditions") };
                 if crate::ui_game_skin::skin_button(ui, tex, assets, label, Vec2::new(146.0, 34.0), false).clicked() {
                     state.open_bulletin(b, world, owner, actions);
                 }

@@ -102,14 +102,6 @@ impl HarvestKind {
         })
     }
 
-    //工坊定位和派工同时考虑固定产物及掉落表保证发放的物品。
-    pub fn harvest_products(self, catalog: &ResourceCatalog, biome: sh_assets::palette::BiomeKind)
-        -> impl Iterator<Item = ResourceId> + '_ {
-        let products = self.landscape(catalog, biome).map_or(&[][..], |p| p.guaranteed.as_slice());
-        let single = if products.is_empty() { self.drop_resource(catalog, biome) } else { None };
-        products.iter().copied().chain(single)
-    }
-
     //每次完整动作消耗一次耐久，场景实体的耐久由群系定义。
     pub fn durability_in(self, catalog: &ResourceCatalog, biome: sh_assets::palette::BiomeKind) -> f32 {
         if let Some(ent) = self.landscape(catalog, biome) {
@@ -210,6 +202,18 @@ pub struct HarvestNode {
 }
 
 impl HarvestNode {
+    //工坊和派工只预估本次操作必得的物品，清除果树时取木材。
+    pub fn harvest_products<'a>(&self, catalog: &'a ResourceCatalog, biome: sh_assets::palette::BiomeKind)
+        -> impl Iterator<Item = ResourceId> + 'a {
+        let plant = self.kind.landscape(catalog, biome);
+        let timber = plant.and_then(|p| p.timber).filter(|_| self.clear_permanently);
+        let products = plant.filter(|_| timber.is_none() && !self.depleted).map_or(&[][..], |p| p.guaranteed.as_slice());
+        let single = if !self.depleted && products.is_empty() && timber.is_none() {
+            self.kind.drop_resource(catalog, biome)
+        } else { timber };
+        products.iter().copied().chain(single)
+    }
+
     //有指定去处的整株在离地前就已预约，不能算进工坊预计收货。
     pub fn transplant_target(&self) -> Option<u32> {
         if let Some(HarvestPlan::Transplant(id)) = self.plan { Some(id) } else { None }

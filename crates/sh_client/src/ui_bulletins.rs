@@ -1,4 +1,3 @@
-use sh_assets::i18n as lang;
 mod board;
 mod dialog;
 mod scroll;
@@ -73,14 +72,18 @@ fn draw_generic_story_bulletin_dialog(
     };
     let Some(b) = world.bulletins.iter().find(|b| b.id == bid && b.visible_for(owner)) else {
         ui_state.active_bulletin_id = None;
+        //备货清单或商人回访倒计时到期时，只跟随同一封信的下一页。
+        if let Some(next) = world.bulletins.iter().find(|b| b.continued_from == Some(bid) && b.visible_for(owner)) {
+            ui_state.open_bulletin(next, world, owner, actions);
+        }
         return;
     };
     //保存和同步的公告保留词条，换语言后按当前客户端重新排版。
     let mut local = b.clone();
-    local.title = lang::resolve_text(&b.title);
-    local.message = lang::resolve_text(&b.message);
-    local.speaker_name = b.speaker_name.as_deref().map(lang::resolve_text);
-    local.choices = b.choices.iter().map(|s| lang::resolve_text(s)).collect();
+    local.title = world.bulletin_text(b, &b.title);
+    local.message = world.bulletin_text(b, &b.message);
+    local.speaker_name = b.speaker_name.as_deref().map(|s| world.bulletin_text(b, s));
+    local.choices = b.choices.iter().map(|s| world.bulletin_text(b, s)).collect();
     let b = &local;
     let return_trade = b.kind == BulletinKind::TradeOffer && b.ref_id.is_none();
     if b.portrait_path.is_some() || (!b.choices.is_empty() && !return_trade) {

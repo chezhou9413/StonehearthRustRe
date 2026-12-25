@@ -35,7 +35,7 @@ pub(super) fn actor_stats(actor: &Actor, h: &mut HostileUnit) -> Appearance {
 }
 
 impl GameWorld {
-    //先确认所有来客都能落脚，陈设沿各自的地表高度安放。
+    //所有来客和陈设共用营地原点，保留定义中的离地高度。
     pub(super) fn establish_outpost(&mut self, owner: u8, camp: &Camp, residents: &[Actor], shape: Option<&TerrainShape>) -> bool {
         let seats: Vec<_> = camp.anchors.iter().map(|p| p.map(i32::from)).collect();
         let radius = camp.pieces.iter().flat_map(|p| p.offset).map(|n| u32::from(n.unsigned_abs())).max().unwrap() + 1;
@@ -51,12 +51,7 @@ impl GameWorld {
             let below = self.terrain.get(origin.x, origin.y - 1, origin.z);
             self.cast_landmark(owner, shape, origin, 0, below);
         }
-        let ground = |[dx, dz]: [i8; 2]| {
-            let (x, z) = (center[0] + f32::from(dx), center[2] + f32::from(dz));
-            if shape.is_some() { return [x, center[1], z]; }
-            let y = self.terrain.surface_y(x.floor() as i32, z.floor() as i32).map_or(center[1], |v| (v + 1) as f32);
-            [x, y, z]
-        };
+        let ground = |[dx, dz]: [i8; 2]| [center[0] + f32::from(dx), center[1], center[2] + f32::from(dz)];
         let pieces = camp.pieces.iter().map(|p| {
             let mut pos = ground(p.offset);
             pos[1] += f32::from(p.height);

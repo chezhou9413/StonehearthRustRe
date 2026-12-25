@@ -39,12 +39,14 @@ fn visit_hour(world: &GameWorld) -> f32 {
 }
 
 impl Visits {
-    //来客已经进场时沿用地图时钟，下次抽取来访的间隔按城镇在线时间计算。
+    //来访生成器和等待节点按本城在线时间计时，破壳动画独立使用地图时钟。
     pub(crate) fn resume(&mut self, elapsed: f32) {
         let hours = elapsed / crate::calendar::SIM_SECONDS_PER_HOUR;
         self.next_cat += hours;
         self.next_dragon += hours;
         self.next_hestia += hours;
+        if let Some(visit) = &mut self.hestia { visit.started += hours; }
+        if let Some(guard) = &mut self.dragon_guard && guard.fighting() { guard.until += hours; }
     }
 
     //同一场来访的下一句通过当前公告编号衔接，其他任务不会接管对话窗口。
@@ -162,7 +164,7 @@ impl GameWorld {
         let now = visit_hour(self);
         if self.town(owner).story.visits.cats_active() { self.step_visiting_cats(owner, now, dt); }
         if let Some(guard) = self.town(owner).story.visits.dragon_guard { self.check_dragon_guard(owner, guard); }
-        if self.town(owner).story.visits.hestia.is_some() { self.step_hestia(owner, dt, now); }
+        if self.town(owner).story.visits.hestia.is_some() { self.step_hestia(owner, dt, self.story_hour(owner)); }
         let story = &self.town(owner).story;
         if story.suspended_at.is_some() { return; }
         let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.visit_requires_definition_battle");
@@ -211,4 +213,50 @@ impl GameWorld {
         self.events.push(SimEvent::StoryArrival { pos: nest });
         id
     }
+}
+
+//访客离线超过整个来访期限，期间地图照常推进，重连后应保留守城、问候和远征邀请。
+#[test]
+#[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
+fn campaign_visits() {
+    use crate::gameplay_tests::campaigns::{towns, check_letter};
+    let mut w = towns();
+    let now = visit_hour(&w);
+    assert!(w.start_hestia(1, now));
+    let greeting = w.bulletins[0].id;
+    check_letter(&w, greeting);
+    assert!(w.start_dragonborn_visit(1, now));
+    let plea = w.bulletins[0].id;
+    check_letter(&w, plea);
+    let guard = |w: &GameWorld| w.town(1).story.visits.dragon_guard.unwrap();
+    let remaining = guard(&w).hours_left(&w);
+    w.town_mut(1).town_progression.reembark_hour = Some(now + 12.0);
+    w.players[1].online = false;
+    w.step_campaigns(0.0);
+    let elapsed = 72.0 * crate::calendar::SIM_SECONDS_PER_HOUR;
+    w.sim_time += elapsed;
+    w.calendar.advance(elapsed);
+    w.step_campaigns(0.0);
+    assert_eq!(guard(&w).hours_left(&w), remaining);
+    assert!(w.reembark_notice(1).is_none());
+    w.players[1].online = true;
+    w.step_campaigns(0.0);
+    assert_eq!(guard(&w).hours_left(&w), remaining);
+    assert_eq!(w.reembark_wait(1), Some(12.0));
+    check_letter(&w, greeting);
+    w.resolve_bulletin(1, plea, 0);
+    assert_eq!(w.bulletins[0].continued_from, Some(plea));
+    w.players[1].online = false;
+    let wave = guard(&w).wave;
+    w.hostiles.retain(|h| h.wave_id != wave);
+    w.step_campaigns(0.0);
+    assert!(!guard(&w).fighting());
+    w.players[1].online = true;
+    w.step_campaigns(0.0);
+    check_letter(&w, guard(&w).bulletin);
+    w.spawn_single_citizen(1, "旅伴".into(), "工人".into()).unwrap();
+    w.topology.ensure_fresh(&mut w.terrain);
+    w.visit_cat(1, 0, visit_hour(&w));
+    assert!(w.town(1).story.visits.cats_active());
+    check_letter(&w, w.bulletins[0].id);
 }

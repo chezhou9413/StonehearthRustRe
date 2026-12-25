@@ -114,7 +114,14 @@ fn item(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameW
         }
     });
     if !notice.is_empty() { ui.colored_label(OCHRE, notice.as_str()); }
-    for (i, crop) in world.crops.items.iter().enumerate().filter(|(_, c)| c.drop_resource == id) {
+    if world.can_forage(id) {
+        ui.label(lang::trf("ui.workshop.forage_source", &[format_args!("{}", world.resources.get(id).display_name)]));
+    }
+    if let Some((recipe, hint)) = crate::ui_workshop::planter_source(world, owner, id)
+        && link(ui, &hint, lang::tr("ui.compendium.open_recipe")) {
+        jump = Some(Jump::Recipe(recipe.job, recipe.id.clone()));
+    }
+    for (i, crop) in world.crops.items.iter().enumerate().filter(|(_, c)| c.drop_resource == id && world.crops.harvestable_field(c.id)) {
         let label = lang::trf("ui.compendium.grown", &[format_args!("{}", crop.display_name), format_args!("{}", crop.level_requirement)]);
         if link(ui, &label, &crop.uri) { jump = Some(Jump::Read(Entry::Crop(i))); }
     }

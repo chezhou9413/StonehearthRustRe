@@ -153,7 +153,7 @@ impl GameWorld {
             }
         }
         let markers = shape.markers.iter().map(|&(p, color)| Marker { cell: world_cell(p), color, angle });
-        changed |= self.place_landmark_entities(owner, markers);
+        changed |= self.place_landmark_entities(Some(owner), markers);
         changed
     }
 

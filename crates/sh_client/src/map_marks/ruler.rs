@@ -83,6 +83,25 @@ pub fn draw_ruler(ctx: &Context, camera: &OrbitCamera, ruler: DragRuler) {
     }
 }
 
+//沿墙顶投影两段柱距，旋转镜头时数值仍跟随各自的墙段。
+pub fn draw_split_ruler(ctx: &Context, camera: &OrbitCamera, [a, split, b]: [glam::IVec3; 3]) {
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let matrix = camera.view_proj();
+    let screen = ctx.screen_rect();
+    let project = |p: glam::IVec3| project_label(matrix, screen, p.as_vec3() + Vec3::new(0.5, 1.3, 0.5));
+    let Some(center) = project(split) else { return };
+    let stroke = Stroke::new(1.5_f32, Color32::from_white_alpha(190));
+    for end in [a, b] {
+        let Some(point) = project(end) else { continue };
+        painter.line_segment([center, point], stroke);
+        let tick = egui::vec2(0.0, 4.0);
+        painter.line_segment([point - tick, point + tick], stroke);
+        let delta = point - center;
+        let label = center + delta.normalized() * (delta.length() * 0.5).max(13.0);
+        draw_length(&painter, label - egui::vec2(0.0, 12.0), (end - split).abs().max_element());
+    }
+}
+
 //保留视口外端点，让绘图器裁剪跨出屏幕的长标尺。
 fn project_label(matrix: Mat4, screen: Rect, pos: Vec3) -> Option<Pos2> {
     let p = matrix * pos.extend(1.0);

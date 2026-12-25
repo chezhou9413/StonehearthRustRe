@@ -16,7 +16,7 @@ impl GameWorld {
             1 => self.blight_crops(owner),
             2 => self.threaten_building(owner),
             _ => {
-                let Some(pos) = self.titan_ground(owner, 60.0, 180.0) else { return };
+                let Some(pos) = self.titan_ground(owner, [60, 180], 4) else { return };
                 let count = 2 + (self.next_rand_u32() % 2) as usize;
                 self.spawn_town_squad(Some(owner), pos, &[MonsterKind::CorruptHearthling, MonsterKind::CorruptWolf], count);
                 self.titan_alert(Some(owner), "i18n(sim.campaigns_titan.corps_decays)".into(), "i18n(sim.campaigns_titan.corruption_population_wolf_approaching_they)".into(), Vec3::from_array(pos));

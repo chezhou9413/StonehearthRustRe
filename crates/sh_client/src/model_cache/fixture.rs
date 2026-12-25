@@ -70,8 +70,8 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
         (&door.rig, door.effect("closed"))
     } else if let Some(bench) = &spec.workshop && let Some(path) = &bench.animation_table {
         (path, bench.idle_effect.clone().ok_or_else(|| lang::trf("client.model_cache.workspace_skeleton_missing_standby_effect", &[format_args!("{path}")]))?)
-    } else if spec.static_pivot {
-        return anchored_mesh(assets, entry);
+    } else if spec.static_pivot || entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.storage.is_some()) {
+        return static_mesh(assets, entry, spec.static_pivot).map(|(mesh, _)| mesh);
     } else if spec.is_portal || spec.workshop.is_some() {
         return combine(assets, entry, None, &[], |_, _| {});
     } else {
@@ -84,17 +84,26 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
     combine(assets, entry, Some(&rig), &[&clip], |_, _| {})
 }
 
-//原版模型局部正面朝向负 Z。挂点在实体坐标系中，额外的美术转向只转模型，不转挂点。
-fn anchored_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<MeshData, String> {
+//静态家具的顶点、法线和货位共用同一局部变换。无挂点的箱柜按占地中心摆放。
+pub(super) fn static_mesh(assets: &AssetDatabase, entry: &CatalogEntry, anchored: bool) -> Result<(MeshData, Mat4), String> {
     let (mut mesh, center) = super::centered_geometry(assets, &entry.qb_path)?;
-    let offset = center * Vec3::new(-1.0, 1.0, -1.0) * entry.scale - entry.model_origin;
-    let local = fixture_transform(Some(entry), Vec3::ZERO, 0.0).inverse().transform_vector3(offset);
-    for v in &mut mesh.vertices { v.position = (Vec3::from(v.position) + local).to_array(); }
-    Ok(mesh)
+    let axes = Vec3::new(-1.0, 1.0, -1.0);
+    let local = if anchored {
+        let offset = center * axes * entry.scale - entry.model_origin;
+        fixture_transform(Some(entry), Vec3::ZERO, 0.0).inverse().transform_vector3(offset)
+    } else { Vec3::ZERO };
+    //床椅在乘坐变换中已转换到实体坐标。
+    let basis = if entry.is_chair || entry.category == sh_assets::catalog::CatalogCategory::Bed { Vec3::ONE } else { axes };
+    for v in &mut mesh.vertices {
+        v.position = (Vec3::from(v.position) * basis + local).to_array();
+        v.normal = (Vec3::from(v.normal) * basis).to_array();
+    }
+    let slots = Mat4::from_scale_rotation_translation(basis, glam::Quat::IDENTITY, local - center * basis);
+    Ok((mesh, slots))
 }
 
 //按挂点编号读取待机首帧，货位的位置、旋转和比例只在加载家具时计算一次。
-pub(super) fn storage_slots(assets: &AssetDatabase, display: &StorageDisplay, center: Vec3)
+pub(super) fn storage_slots(assets: &AssetDatabase, display: &StorageDisplay, local: Mat4)
     -> Result<Vec<Mat4>, String> {
     let folder = display.rig.rsplit_once('/').ok_or_else(|| format!("骨架缺少目录 {}", display.rig))?.0;
     let rig = assets.load_rig(&display.rig).map_err(|e| e.to_string())?;
@@ -104,8 +113,8 @@ pub(super) fn storage_slots(assets: &AssetDatabase, display: &StorageDisplay, ce
     for name in rig.bones.keys() {
         let Some(i) = name.strip_prefix("ATTITEM").and_then(|s| s.parse::<usize>().ok()) else { continue };
         let pose = clip.sample_bone(name, 0.0).ok_or_else(|| format!("{path} 缺少货位 {name}"))?;
-        let pos = pose.pos + rig.root_pivot - center;
-        slots.push((i, Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pos)));
+        let pos = pose.pos + rig.root_pivot;
+        slots.push((i, local * Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pos)));
     }
     slots.sort_unstable_by_key(|&(i, _)| i);
     Ok(slots.into_iter().map(|(_, mat)| mat).collect())

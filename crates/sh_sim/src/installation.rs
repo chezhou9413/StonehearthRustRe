@@ -43,6 +43,8 @@ pub enum Delivery {
     AwaitingPlant(u32),
     //就地施工不预约库存，完工前取消也没有成品可退。
     Construct,
+    //天然地标中的摆件尚未由城镇取回，搬迁或收起后才进入正常交付流程。
+    Landmark,
 }
 
 impl GameWorld {

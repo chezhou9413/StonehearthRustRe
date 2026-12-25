@@ -166,6 +166,13 @@ impl FurnitureSpec {
         center + origin - self.grid_origin(angle) - MIDDLE
     }
 
+    //操作格按格心旋转，再和碰撞盒一起对齐。锻炉等以格线为轴的工位不能直接绕锚点格心转。
+    pub fn work_cell_transform(&self, yaw: f32) -> impl Fn(IVec3) -> IVec3 {
+        let angle = (yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
+        let shift = self.grid_origin(angle) + MIDDLE;
+        move |cell| (rotate(cell.as_vec3() + MIDDLE, angle) - shift).as_ivec3()
+    }
+
     //取最近整数时负半格归到大的一侧。木窗的切口在零度和一百八十度都是 [-1, 1)。
     fn grid_origin(&self, degrees: i32) -> Vec3 {
         (rotate(self.region_origin, degrees) - MIDDLE + Vec3::splat(0.5)).floor()

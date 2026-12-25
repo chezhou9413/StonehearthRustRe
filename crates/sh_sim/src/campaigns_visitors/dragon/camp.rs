@@ -1,6 +1,6 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3, Vec3};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use crate::voxel_world::{VoxelMaterial, scenery::material};
 use crate::{GameWorld, HarvestKind};
@@ -61,31 +61,18 @@ impl GameWorld {
 
     //在战役给出的城外范围选址，追兵和来信城镇必须在同一个可达区域。
     fn dragon_site(&mut self, owner: u8) -> Option<(IVec3, [f32; 3])> {
-        self.topology.ensure_fresh(&mut self.terrain);
-        let regions: HashSet<_> = self.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
-            .map(|c| self.topology.region_of(c.cell_pos())).filter(|id| *id != 0).collect();
-        let home = self.player_camp(owner);
-        let [near, far] = self.resources.vanilla.as_ref().expect_text("sim.campaigns_visitors.castle_needs_definition_dragon_king")
-            .visits.castle_distance.map(|v| v as f32);
-        let heading = self.next_rand_f32() * std::f32::consts::TAU;
-        for i in 0..96 {
-            let angle = heading + 2.39996 * i as f32;
-            let distance = near + (far - near) * self.next_rand_f32();
-            let x = (home.x + angle.cos() * distance).floor() as i32;
-            let z = (home.z + angle.sin() * distance).floor() as i32;
-            if x < 32 || z < 36 || x + 32 > self.terrain.size_x() || z + 32 > self.terrain.size_z() { continue; }
-            let Some((origin, region)) = self.encounter_ground(x, z - 35) else { continue };
-            if !regions.contains(&region) { continue; }
-            let center = IVec3::new(x, origin[1] as i32, z);
-            if center.y + 16 >= self.terrain.size_y() || self.players.iter().any(|p| p.is_camp_placed
-                && Vec3::from_array(p.camp_center).distance_squared(center.as_vec3()) < near * near) { continue; }
-            if self.visits().filter_map(|v| v.dragon_guard).any(|g| {
-                let offset = Vec3::from_array(g.king) - center.as_vec3();
-                offset.x.abs() < 64.0 && offset.z.abs() < 80.0
-            }) { continue; }
-            if self.dragon_site_free(center) { return Some((center, origin)); }
-        }
-        None
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.castle_needs_definition_dragon_king");
+        let rules = &data.visits;
+        //城堡画刷占六十四格，追兵的落点还要往北留出三十五格。
+        let center = self.outside_town(owner, rules.castle_distance.map(|n| n as i32), 36.max(rules.castle_radius), |world, p, area| {
+            p.y + 16 < world.terrain.size_y() && world.camp_site_clear(p, rules.castle_radius)
+                && world.encounter_ground(p.x, p.z - 35).is_some_and(|(origin, r)| r == area && origin[1] == p.y as f32)
+                && !world.visits().filter_map(|v| v.dragon_guard).any(|g| {
+                    let offset = Vec3::from_array(g.king) - p.as_vec3();
+                    offset.x.abs() < 64.0 && offset.z.abs() < 80.0
+                }) && world.dragon_site_free(p)
+        })?;
+        Some((center, self.encounter_ground(center.x, center.z - 35)?.0))
     }
 
     //按地标颜色写入土层、石墙与金矿，清除城内天然障碍，保留原有基岩。

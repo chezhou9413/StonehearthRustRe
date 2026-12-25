@@ -1,6 +1,5 @@
-use sh_assets::i18n::ExpectText as _;
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::{resolve_text, t};
 
 use super::{GameWorld, GoblinWarStage, MonsterKind, SIM_SECONDS_PER_HOUR, Tribute};
 use crate::{BulletinKind, campaigns_step::{EVT_CHIEF_DEATH, EVT_SCOUT_WARNING}};
@@ -64,14 +63,18 @@ impl GameWorld {
         let lines = if event == EVT_CHIEF_DEATH { &rules.death } else { &rules.warning };
         let story = &self.towns[owner as usize].story.tribute.aftermath;
         let next = if let Some(line) = lines.get(index) {
-            let text = |key: &str| resolve_text(key).replace("[name(i18n_data.boss)]", &story.speaker);
-            let title = text(&line.title);
-            let message = text(&line.message);
-            let name = text(&line.dialog_title);
+            let (title, name, focus, previous) = if event == EVT_CHIEF_DEATH {
+                let title = lang::message("sim.campaigns_tribute.defeated", &[format_args!("{}", story.speaker)]);
+                (title, story.speaker.clone(), story.camp, story.last_words)
+            } else {
+                (line.title.clone(), line.dialog_title.clone(), Some(self.player_camp(owner).to_array()), story.traveller)
+            };
+            let title = self.campaign_title(owner, title);
+            let choice = format!("i18n({})", line.choice);
             let portrait = line.portrait.trim_start_matches('/').to_owned();
-            let focus = if event == EVT_CHIEF_DEATH { story.camp } else { Some(self.player_camp(owner).to_array()) };
-            let id = self.push_bulletin_for(owner, BulletinKind::Quest, title, message, Some(event), vec![t(&line.choice)]);
+            let id = self.push_bulletin_for(owner, BulletinKind::Quest, title, line.message.clone(), Some(event), vec![choice]);
             let b = &mut self.bulletins[0];
+            b.continued_from = previous.map(|(id, _)| id);
             b.portrait_path = Some(portrait);
             b.speaker_name = Some(name);
             b.focus_pos = focus;

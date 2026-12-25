@@ -3,7 +3,6 @@ use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::{resolve_text, t};
 use sh_assets::vanilla::goblin_tribute::Exit;
 use sh_assets::vanilla::hestia::{Rules, Traveler};
 
@@ -39,7 +38,7 @@ pub(super) struct HestiaVisit {
     chapter: Chapter,
     node: String,
     speaker: usize,
-    started: f32,
+    pub(super) started: f32,
     pub(super) bulletin: u32,
 }
 
@@ -93,9 +92,9 @@ impl HestiaVisit {
         }
         let previous = self.bulletin;
         let message = &page.message[world.loot_count([0, page.message.len() as u32 - 1]) as usize];
-        let choices = page.choices.keys().map(|s| t(&s.replace(':', "."))).collect();
-        self.bulletin = world.push_story_bulletin_at(owner, BulletinKind::Quest, resolve_text(&page.title),
-            resolve_text(message), &resolve_text(&page.dialog_title), portrait, Some(EVT_HESTIA), choices, Some(speaker.pos));
+        let choices = page.choices.keys().map(|key| format!("i18n({key})")).collect();
+        self.bulletin = world.push_story_bulletin_at(owner, BulletinKind::Quest, page.title.clone(),
+            message.clone(), &page.dialog_title, portrait, Some(EVT_HESTIA), choices, Some(speaker.pos));
         if previous != 0 && let Some(b) = world.bulletins.iter_mut().find(|b| b.id == self.bulletin) {
             b.continued_from = Some(previous);
         }
@@ -108,7 +107,7 @@ impl GameWorld {
         let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.travelers_need_visit_definition");
         let rules = &data.hestia;
         let Some(rally) = self.outside_town(owner, rules.distance, rules.radius, |world, p, area| {
-            rules.friends.iter().all(|d| {
+            world.camp_site_clear(p, rules.radius) && rules.friends.iter().all(|d| {
                 let q = p + d.offset;
                 world.camp_ground(q.x, q.z, q.y, |r| r == area).is_some()
             })

@@ -459,9 +459,9 @@ impl SceneEffects {
             }
             if let Some(effect) = item.meta.lamp.as_ref().and_then(|lamp| lamp.light_effect.as_deref()) {
                 let mut tracks = load(effect, Vec3::ZERO);
-                //工位效果的局部正面与模型相反，烛芯、光晕和点光源共用同一变换。
-                if let Some(spec) = &item.meta.furniture && spec.workshop.is_some() {
-                    let turn = Quat::from_rotation_y(std::f32::consts::PI + spec.model_yaw);
+                //灯效和模型共用模组声明的美术偏角。
+                if let Some(spec) = &item.meta.furniture && spec.model_yaw != 0.0 {
+                    let turn = Quat::from_rotation_y(spec.model_yaw);
                     for track in &mut tracks.emitters {
                         track.offset = turn * track.offset;
                         track.rotation = turn * track.rotation;

@@ -24,32 +24,24 @@ impl GameWorld {
             (x, z, yaw)
         }).collect();
         let range = &info["spawn_range"];
-        let start = range["min"].as_i64().unwrap_or_default() as i32;
-        let end = range["max"].as_i64().unwrap_or_default() as i32;
-        let first = self.next_rand_f32() * std::f32::consts::TAU;
-        let radius = (self.next_rand_u32() % (end - start + 1) as u32) as i32;
-        let mut cells = Vec::with_capacity(offsets.len());
-        let home = self.player_camp(owner);
-        for step in (0..=end - start).step_by(5) {
-            let distance = (start + (radius + step) % (end - start + 1)) as f32;
-            for i in 0..64 {
-                let angle = first + i as f32 * std::f32::consts::TAU / 64.0;
-                let x = (home.x + distance * angle.cos()) as i32;
-                let z = (home.z + distance * angle.sin()) as i32;
-                cells.clear();
-                for &(dx, dz, yaw) in &offsets {
-                    let (tx, tz) = (x + dx, z + dz);
-                    let Some(y) = self.terrain.surface_y(tx, tz) else { break };
-                    let cell = IVec3::new(tx, y + 1, tz);
-                    if !self.terrain.is_dry_ground(tx, tz) || !self.terrain.is_walkable(tx, y + 1, tz)
-                        || !self.harvest_site_free(kind, cell) { break; }
-                    cells.push((cell, yaw));
-                }
-                if cells.len() != offsets.len() { continue; }
-                let focus = cells[cells.len() / 2].0.as_vec3().to_array();
-                for &(cell, yaw) in &cells { self.try_spawn_harvest_node(kind, cell, yaw, scale); }
+        let number = |n: &serde_json::Value| n.as_u64().and_then(|v| u16::try_from(v).ok()).map(u32::from);
+        let (Some(start), Some(end), Some(radius)) = (number(&range["min"]), number(&range["max"]), number(&info["radius"])) else {
+            log::error!("{}", lang::trf("sim.campaigns_quests.lack_definition_amberstone_plantation_area", &[format_args!("{name}")]));
+            return;
+        };
+        let points: Vec<_> = offsets.iter().map(|&(x, z, _)| [x, z]).collect();
+        let site = self.find_camp_site(owner, [start, end], radius, &points, |world, origin| {
+            points.iter().all(|&[x, z]| world.harvest_site_free(kind, origin + IVec3::new(x, 0, z)))
+        });
+        if let Some(focus) = site {
+            let origin = glam::Vec3::from_array(focus).floor().as_ivec3();
+            let mut planted = 0;
+            for (x, z, yaw) in offsets {
+                if self.try_spawn_harvest_node(kind, origin + IVec3::new(x, 0, z), yaw, scale) { planted += 1; }
+            }
+            if planted > 0 {
                 self.clan_message(owner, BulletinKind::Info, "i18n(sim.campaigns_quests.gift_hood)",
-                    &lang::message("sim.campaigns_quests.travelers_planted_them_outside_city", &[format_args!("{}", cells.len()), format_args!("{}", kind.label())]),
+                    &lang::message("sim.campaigns_quests.travelers_planted_them_outside_city", &[format_args!("{planted}"), format_args!("{}", kind.label())]),
                     HOODED, None, Vec::new(), Some(focus));
                 return;
             }

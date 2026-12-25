@@ -65,6 +65,22 @@ impl GameWorld {
         result
     }
 
+    //来源提示和实际觅食共用当前群系、季节对应的采集点。
+    fn forage_spot(&self, rule: &sh_assets::activities::Gathering) -> (u16, u32, u32) {
+        let biome = &self.resources.biomes[self.biome.slot as usize].id;
+        let def = rule.regions.get(biome).and_then(|row| row.get(self.season.key())).unwrap_or(&rule.default);
+        let species = self.resources.vanilla.as_ref().unwrap().landmarks.gathering[&def.uri];
+        (species, def.density, def.gain)
+    }
+
+    //随机觅食不计入工坊保底产量，也不定位地图上的未探索物品。
+    pub fn can_forage(&self, item: crate::ResourceId) -> bool {
+        let Some(rule) = &self.resources.activities.gathering else { return false };
+        let (species, _, _) = self.forage_spot(rule);
+        let node = &self.resources.vanilla.as_ref().unwrap().landmarks.flora[species as usize].node;
+        node.harvest == Some(item) || node.extra_items.contains(&item)
+    }
+
     //在游戏主机计算野性值。植物取相交占地，动物贡献五点，建筑按占用格扣分。
     pub fn forage_rect(&mut self, owner: u8, a: IVec2, b: IVec2, y: i32) -> usize {
         let Some(rule) = self.resources.activities.gathering.as_ref() else { return 0 };
@@ -103,10 +119,8 @@ impl GameWorld {
         let area = i64::from(size.x * size.y);
         let score = i64::from(wilderness);
         if score * 1_000_000 < area * i64::from(rule.minimum) { return 0; }
-        let biome = &self.resources.biomes[self.biome.slot as usize].id;
-        let def = rule.regions.get(biome).and_then(|row| row.get(self.season.key())).unwrap_or(&rule.default);
-        let count = (area * i64::from(def.density) + score * i64::from(def.gain)) / 1_000_000;
-        let species = self.resources.vanilla.as_ref().unwrap().landmarks.gathering[&def.uri];
+        let (species, density, gain) = self.forage_spot(rule);
+        let count = (area * i64::from(density) + score * i64::from(gain)) / 1_000_000;
         let mut placed = 0;
         for _ in 0..count.min(area) {
             let x = lo.x + (self.next_rand_u32() % size.x as u32) as i32;

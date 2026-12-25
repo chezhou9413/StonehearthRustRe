@@ -34,7 +34,7 @@ impl Site {
                 !n.depleted && !n.uproot && !n.clear_permanently && n.harvest_owner.is_none() && n.reserved_by == worker
                     && n.planted_by.is_none_or(|p| p == owner)
                     && n.kind.landscape(&w.resources, w.biome).is_some_and(|v| v.uri == action.source)
-                    && (action.stop.is_none() || w.growing_saplings.iter().any(|s| s.id == n.id && s.owner == owner))
+                    && (action.stop.is_none() || w.growing_saplings.iter().any(|s| s.id == n.id && s.owner == Some(owner)))
             }
             Self::Fixture(i) => {
                 let f = &w.furniture[i];

@@ -39,6 +39,11 @@ pub(crate) fn draw_list(
             normal_all.push(b);
         }
     }
+    //优先保留本城索贡的入口，包括收起后仍在计时的清单。
+    if let Some(b) = world.tribute_bulletin(owner)
+        && let Some(i) = normal_all.iter().position(|item| item.id == b.id) {
+        normal_all[..=i].rotate_right(1);
+    }
     let normal_count = normal_all.len() + toasts.len();
     let alert_count = alert_all.len();
     let total_count = normal_count + alert_count;
@@ -113,13 +118,14 @@ pub(crate) fn draw_list(
                 for (kind, group) in [(BulletinFilter::Normal, normal_all), (BulletinFilter::Alert, alert_all)] {
                     if filter != BulletinFilter::All && filter != kind { continue; }
                     for b in group {
-                        if !query.is_empty() && !matches_query(&lang::resolve_text(&b.title), &clean_message(&lang::resolve_text(&b.message)), &query) { continue; }
+                        let title = world.bulletin_text(b, &b.title);
+                        if !query.is_empty() && !matches_query(&title, &clean_message(&world.bulletin_text(b, &b.message)), &query) { continue; }
                         any = true;
                         let active = is_bulletin_active(state, world, b);
                         let can_focus = bulletin_focus_pos(world, b).is_some();
                         let meta = row_meta(b, world, owner, active);
                         let (response, locate) = ui.push_id(b.id, |ui| {
-                            bulletin_row(ui, tex, assets, b, &meta, kind, active, can_focus)
+                            bulletin_row(ui, tex, assets, b, title, &meta, kind, active, can_focus)
                         }).inner;
                         hover_sound(&response, actions);
                         if response.secondary_clicked() {
@@ -130,7 +136,7 @@ pub(crate) fn draw_list(
                         }
                         response.on_hover_ui(|ui| {
                             if !b.message.is_empty() {
-                                ui.label(preview_text(&lang::resolve_text(&b.message), 160));
+                                ui.label(preview_text(&world.bulletin_text(b, &b.message), 160));
                             } else if active { ui.label(lang::tr("ui.bulletins.currently_viewing")); }
                             ui.weak(lang::tr(if b.close_on_handle() {
                                 "ui.bulletins.right_delete"
@@ -213,13 +219,13 @@ fn row_meta(b: &BulletinItem, world: &GameWorld, owner: u8, active: bool) -> Str
 #[allow(clippy::too_many_arguments)]
 fn bulletin_row(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, b: &BulletinItem,
-    meta: &str, category: BulletinFilter, active: bool, can_focus: bool,
+    title: String, meta: &str, category: BulletinFilter, active: bool, can_focus: bool,
 ) -> (egui::Response, Option<egui::Response>) {
     let w = ui.available_width();
     let locate_space = if can_focus { 66.0 } else { 0.0 };
     let text_w = (w - 50.0 - locate_space).max(40.0);
     let color = if category == BulletinFilter::Alert { Color32::LIGHT_RED } else { Color32::WHITE };
-    let text = ui.painter().layout(lang::resolve_text(&b.title), control_font(16.0), color, text_w);
+    let text = ui.painter().layout(title, control_font(16.0), color, text_w);
     let meta_galley = (!meta.is_empty()).then(|| {
         let meta_color = if active { Color32::from_rgb(255, 212, 111) } else { Color32::from_rgb(198, 184, 152) };
         ui.painter().layout(meta.to_owned(), control_font(12.5), meta_color, text_w)

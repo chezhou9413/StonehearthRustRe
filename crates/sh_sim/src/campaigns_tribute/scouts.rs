@@ -76,6 +76,15 @@ impl GameWorld {
         for id in ids { self.close_camp_quest(id); }
     }
 
+    //任务定位与小队命令共用主墓室和未开启狼笼的构件编号。
+    pub fn camp_objective(&self, camp: &EnemyCamp) -> Option<usize> {
+        match camp.kind {
+            CampKind::UndeadCrypt => Some(self.resources.vanilla.as_ref()?.crypt.core),
+            CampKind::GoblinWolfOutpost if self.scout_cage(camp.id).is_some() => Some(CAGE),
+            _ => None,
+        }
+    }
+
     //任务窗口、进攻指令与头顶倒计时共用实际狼笼的格心和剩余分钟。
     pub fn scout_cage(&self, id: u32) -> Option<([f32; 3], u32)> {
         let cage = self.towns.iter().flat_map(|town| &town.story.tribute.scouts.cages).find(|c| c.camp == id)?;
@@ -106,28 +115,23 @@ impl GameWorld {
         self.find_camp_site(owner, distance, radius, pieces, |_, _| true)
     }
 
-    //特殊营地在同一次选址中检查整块地面，跳过不合适的候选位置。
+    //先检查整座营地的地面，再核对各构件、驻军和物资的落脚点。
     pub(crate) fn find_camp_site(&mut self, owner: u8, distance: [u32; 2], radius: u32, pieces: &[[i32; 2]],
         accepts: impl Fn(&Self, IVec3) -> bool) -> Option<[f32; 3]> {
         let spread = pieces.iter().fold(radius as i32, |r, &[x, z]| r.max(x.abs()).max(z.abs()));
         let cell = self.outside_town(owner, distance.map(|n| n as i32), spread, |world, p, region| {
-            let center = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-            if world.enemy_camps.iter().any(|c|
-                center.distance_squared(Vec3::from_array(c.center)) < (2.0 * radius as f32).powi(2)) {
-                return false;
-            }
+            if !world.camp_site_clear(p, spread) { return false; }
             for &[x, z] in pieces {
-                let Some((pos, r)) = world.encounter_ground(p.x + x, p.z + z) else { return false; };
-                let cell = Vec3::from_array(pos).floor().as_ivec3();
-                if r != region || world.is_plot_blocked_by_obstacle(cell)
-                    || world.stockpile_lookup.contains_key(&cell) { return false; }
+                let cell = p + IVec3::new(x, 0, z);
+                if world.topology.region_of(cell) != region || !world.terrain.is_walkable(cell.x, cell.y, cell.z)
+                    || world.is_plot_blocked_by_obstacle(cell) || world.stockpile_lookup.contains_key(&cell) { return false; }
             }
             accepts(world, p)
         })?;
         Some((cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array())
     }
 
-    //狼笼、帐篷和火塘各自需要一块平整地面，允许三处的海拔不同。
+    //狼笼、帐篷和火塘共享一个地面高度，笼内还要给狼留出站位。
     fn scout_site(&mut self, owner: u8, spec: &Outpost, distance: [u32; 2]) -> Option<[f32; 3]> {
         let [cx, cz] = spec.cage.offset;
         let [tx, tz] = spec.trainer_offset;
@@ -142,7 +146,7 @@ impl GameWorld {
         plots: &[(IVec2, IVec2)]) -> Option<[f32; 3]> {
         self.find_camp_site(owner, distance, radius, pieces, |world, p| {
             plots.iter().all(|&(lo, hi)| {
-                let Some(y) = world.terrain.surface_y(p.x + lo.x, p.z + lo.y) else { return false };
+                let y = p.y - 1;
                 (p.z + lo.y..p.z + hi.y).all(|z| (p.x + lo.x..p.x + hi.x).all(|x| {
                     world.terrain.surface_y(x, z) == Some(y) && world.terrain.is_dry_ground(x, z)
                         && world.terrain.is_walkable(x, y + 1, z)
@@ -162,7 +166,7 @@ impl GameWorld {
         self.placement_cells(base, 0, radius).filter_map(|p| {
             if !accepts(IVec2::new(p.x - origin.x, p.z - origin.z)) { return None; }
             let (pos, r) = self.encounter_ground(p.x, p.z)?;
-            (region == r && !self.is_plot_blocked_by_obstacle(Vec3::from_array(pos).floor().as_ivec3())).then_some(pos)
+            (region == r && pos[1] == center[1] && !self.is_plot_blocked_by_obstacle(Vec3::from_array(pos).floor().as_ivec3())).then_some(pos)
         }).take(count as usize).collect()
     }
 

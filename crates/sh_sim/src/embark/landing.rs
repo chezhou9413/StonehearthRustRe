@@ -55,7 +55,7 @@ impl GameWorld {
         let mut kinds = HashMap::new();
         let mut wood: Vec<_> = self.nearby_harvest_nodes(origin.as_vec3(), search as f32 + reach.sqrt())
             .filter(|node| node.can_harvest(&self.resources)
-            && *kinds.entry(node.kind).or_insert_with(|| node.kind.harvest_products(&self.resources, self.biome)
+            && *kinds.entry(node.kind).or_insert_with(|| node.harvest_products(&self.resources, self.biome)
                 .any(|id| self.tutorial_wood(id))))
             .map(|node| (node, None)).collect();
         if wood.is_empty() { return None; }

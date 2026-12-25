@@ -5,7 +5,7 @@ use sh_assets::{AssetDatabase, defs::planters::{Planters, Pot, PottedCrop}, i18n
 use sh_sim::{GameWorld, PlacedFurniture, PlayerCommand, planters::PlanterOrder};
 
 //缺少翻译的品种显示产物名，面板不显示本地化表达式。
-fn label(world: &GameWorld, d: &PottedCrop) -> String {
+pub(crate) fn label(world: &GameWorld, d: &PottedCrop) -> String {
     let text = resolve_text(&d.name);
     if text.starts_with("i18n(") { world.resources.get(d.item).display_name.clone() } else { text }
 }

@@ -1,5 +1,5 @@
 use crate::i18n as lang;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -49,14 +49,39 @@ fn pair(raw: &str) -> Option<(&str, &str)> {
         .then_some((prefix, key))
 }
 
-//核心包直接使用工坊中的“职业:配方”编号，同一次奖励不重复发放。
+//ACE 把魔像零件交给地质师自行制作，其他工匠按模组的协作配方表解锁。
+pub(in crate::vanilla) fn geomancer_grants(vfs: &super::ModVfs, registry: &super::ModRegistry) -> Result<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Helpers {
+        #[serde(rename = "stonehearth:kingdoms:ascendancy")]
+        jobs: BTreeMap<String, BTreeMap<String, bool>>,
+    }
+    let source = "stonehearth_ace:jobs:geomancer:helper_recipes";
+    let helpers: Helpers = registry.definition(vfs, source)?;
+    let mut ids = Vec::new();
+    for (job, recipes) in helpers.jobs {
+        for (entry, enabled) in recipes {
+            if !enabled { continue; }
+            let (_, key) = pair(&entry).ok_or_else(|| AssetError::Definition(lang::trf(
+                "assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{entry}")],
+            )))?;
+            ids.push(super::recipe_id(&job, key));
+        }
+    }
+    check_grants(source, &ids)?;
+    Ok(ids)
+}
+
+//扩展职业的编号带有命名空间，同一次奖励不重复发放。
 pub(in crate::vanilla) fn check_grants(source: &str, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Err(AssetError::Definition(lang::trf("assets.vanilla.list_recipes_empty", &[format_args!("{source}")])));
     }
     let mut seen = HashSet::with_capacity(ids.len());
     for id in ids {
-        if pair(id).is_none() {
+        let short = id.split_once(":jobs:").filter(|(ns, _)| !ns.is_empty() && !ns.contains(':') && !ns.contains(char::is_whitespace))
+            .map_or(id.as_str(), |(_, rest)| rest);
+        if pair(short).is_none() {
             return Err(AssetError::Definition(lang::trf("assets.vanilla.s_lack_valid_occupation_recipe", &[format_args!("{source}"), format_args!("{id}")])));
         }
         if !seen.insert(id) {

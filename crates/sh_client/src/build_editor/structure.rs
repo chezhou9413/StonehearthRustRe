@@ -32,6 +32,13 @@ impl BuildingDraft {
         Ok((i, None, foot, top))
     }
 
+    //以柱心为分界，显示分段后两面墙各自的跨度。合并时沿用两侧的外端柱。
+    pub fn split_spans(&self, hit: IVec3) -> Option<[IVec3; 3]> {
+        let (left, right, _, top) = self.split_target(hit).ok()?;
+        let walls = &self.layout.walls;
+        Some([walls[left].a.with_y(top.y), top, walls[right.unwrap_or(left)].b.with_y(top.y)])
+    }
+
     //去掉共用的分段柱，独立墙的墙格及门窗背衬一起归回左段。
     fn join_wall(&mut self, i: usize, j: usize, assets: &AssetDatabase, cache: &mut BrushCache) {
         let left = &self.layout.walls[i];

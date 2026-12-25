@@ -52,6 +52,8 @@ pub struct Mission {
     pub raid_timeout_variance_minutes: u32,
     #[serde(default)]
     pub require_free_stockpile_space: bool,
+    #[serde(default)]
+    pub only_notify_owner: bool,
     #[serde(skip_serializing)]
     pub sighted_bulletin: Sighting,
 }

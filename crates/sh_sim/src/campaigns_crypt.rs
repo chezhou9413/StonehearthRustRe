@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::crypt::{CryptRules, Group, Role};
 
-use crate::campaigns_tribute::scouts::prop;
+use crate::campaigns_tribute::scouts::{footprint, prop};
 use crate::{CampKind, GameModeKind, GameWorld, HostileUnit, MonsterKind, SimEvent};
 
 //每座墓穴分别记录首次受击和下次出兵。时间使用从开局起算的游戏小时。
@@ -31,7 +31,8 @@ impl GameWorld {
         let data = self.resources.vanilla.clone().expect_text("sim.campaigns_crypt.tombs_need_battle_data");
         let rules = &data.crypt;
         let offsets: Vec<_> = rules.parts.iter().map(|p| p.piece.offset).collect();
-        let center = self.campaign_camp_site(owner, rules.distance, rules.radius, &offsets)?;
+        let plots: Vec<_> = rules.parts.iter().map(|part| footprint(&part.piece)).collect();
+        let center = self.camp_on_plots(owner, rules.distance, rules.radius, &offsets, &plots)?;
         let id = self.place_enemy_camp(owner, CampKind::UndeadCrypt, name, center, Vec::new());
         let first = rules.first[0] + self.next_rand_f32() * rules.first[1];
         let next = next_clock(self.crypt_hour(), first);
@@ -53,10 +54,11 @@ impl GameWorld {
     }
 
     //按组在原始偏移周围选择不同的可达地点，先安置位置固定的成员。
-    fn crypt_positions(&mut self, center: [f32; 3], groups: &[Group]) -> Vec<(usize, [f32; 3])> {
+    fn crypt_positions(&mut self, owner: u8, center: [f32; 3], groups: &[Group]) -> Vec<(usize, [f32; 3])> {
         self.topology.ensure_fresh(&mut self.terrain);
         let origin = Vec3::from_array(center).floor().as_ivec3();
-        let region = self.topology.region_of(origin);
+        //墓室可能已占据布局原点，用目标城镇的可达区域筛选出兵格。
+        let Some((_, _, region)) = self.arrival_ground(owner) else { return Vec::new() };
         let mut order: Vec<_> = (0..groups.len()).collect();
         order.sort_by_key(|&i| groups[i].radius);
         let mut result = Vec::new();
@@ -69,7 +71,7 @@ impl GameWorld {
             for cell in self.placement_cells(base, 0, group.radius) {
                 if placed == count { break; }
                 let Some((pos, r)) = self.encounter_ground(cell.x, cell.z) else { continue };
-                if r != region || self.is_plot_blocked_by_obstacle(Vec3::from_array(pos).floor().as_ivec3())
+                if r != region || pos[1] != center[1] || self.is_plot_blocked_by_obstacle(cell)
                     || !taken.insert((cell.x, cell.z)) { continue; }
                 result.push((i, pos));
                 placed += 1;
@@ -83,7 +85,7 @@ impl GameWorld {
         let camp = &self.enemy_camps[index];
         let (camp_id, center, owner) = (camp.id, camp.center, camp.owner);
         let groups = if nightly { &rules.nightly } else { &rules.guards };
-        let members = self.crypt_positions(center, groups);
+        let members = self.crypt_positions(owner, center, groups);
         if members.is_empty() { return; }
         let worth = self.town(owner).scores.net_worth();
         let home = self.player_camp(owner);

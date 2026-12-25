@@ -4,11 +4,12 @@ use crate::ai::JobCapabilities;
 use crate::nav::FailureCooldowns;
 use crate::scheduler::adjacent_preferred_cells;
 
-//工坊可以指向待标记的野外资源，也可以指向由农夫管理的具体田格。
+//工坊可定位野外资源、田格和已经选种的药壶。
 pub enum IngredientSource {
     Harvest(u32),
     Transplant(u32),
     Field { zone_id: u32, pos: glam::Vec3 },
+    Planter { id: u32, pos: glam::Vec3 },
 }
 
 //同一片可通行区域只检查一次。正在处理其他工作的居民忙完仍能接单。
@@ -65,10 +66,26 @@ impl GameWorld {
         (tillers, harvesters)
     }
 
-    //优先定位可采收的成熟田格，其次找可采集的野外资源，再看在长的作物或已选种的农田。
+    //积存的实物可以直接取出。自动采收则区分整株和普通产物。
+    fn planter_ingredient(&self, owner: u8, choices: &[ResourceId]) -> Option<IngredientSource> {
+        let defs = self.crops.planters.as_ref()?;
+        self.furniture.iter().filter(|f| f.built && f.owner == owner && !f.should_restock && !f.unclaimed())
+            .find(|f| f.planter.as_ref().is_some_and(|s| {
+                s.stored.iter().any(|(item, _)| choices.contains(item))
+                    || s.harvest && s.selected.is_some_and(|n| {
+                        let crop = &defs.crops[n];
+                        let product = if s.whole { crop.plant.unwrap_or(crop.item) } else { crop.item };
+                        choices.contains(&product)
+                    })
+            }))
+            .map(|f| IngredientSource::Planter { id: f.id, pos: f.pos })
+    }
+
+    //优先定位可采收的成熟田格，其次找野生资源和栽培容器，再看在长的作物或已选种的农田。
     pub fn ingredient_source(&self, owner: u8, choices: &[ResourceId]) -> Result<IngredientSource, HarvestBlock> {
-        let wild = || self.nearest_ingredient_harvest(owner, choices);
-        if !self.crops.items.iter().any(|d| choices.contains(&d.drop_resource)) { return wild(); }
+        let gather = || self.nearest_ingredient_harvest(owner, choices)
+            .or_else(|problem| self.planter_ingredient(owner, choices).ok_or(problem));
+        if !self.crops.items.iter().any(|d| choices.contains(&d.drop_resource)) { return gather(); }
         let matches = |crop| choices.contains(&self.crops.get(crop).drop_resource);
         let selected: std::collections::HashSet<_> = self.farm_zones.iter()
             .filter(|z| z.owner == owner && !z.harvest_disabled && z.crop.is_some_and(matches)).map(|z| z.id).collect();
@@ -85,10 +102,10 @@ impl GameWorld {
                         && !self.cooldowns.is_cooling(FailureCooldowns::pack_cell(3, p.cell), self.tick_count));
                     (if ready { 0 } else { 2 }, self.crop_rot_hours(p, &plan).unwrap_or(f32::INFINITY))
                 }
-                FarmPlotState::Growing { crop, stage, timer } if matches(crop) => {
+                FarmPlotState::Growing { crop, stage, timer } if matches(crop) && selected.contains(&p.zone_id) => {
                     (if harvesters.reaches(self, p) { 1 } else { 3 }, self.mature_hours(crop, stage, timer, &plan))
                 }
-                FarmPlotState::Renewing { crop, timer: Some(timer) } if matches(crop) => {
+                FarmPlotState::Renewing { crop, timer: Some(timer) } if matches(crop) && selected.contains(&p.zone_id) => {
                     (if harvesters.reaches(self, p) { 1 } else { 3 }, timer.remaining_hours(self.tick_count))
                 }
                 _ if selected.contains(&p.zone_id) => (4, 0.0),
@@ -102,8 +119,8 @@ impl GameWorld {
         }
         match best {
             Some(((0, ..), source)) => Ok(source),
-            Some((_, field)) => Ok(wild().unwrap_or(field)),
-            None => wild(),
+            Some((_, field)) => Ok(gather().unwrap_or(field)),
+            None => gather(),
         }
     }
 

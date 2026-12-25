@@ -6,6 +6,31 @@ mod outskirts;
 pub(crate) use outskirts::OutskirtsSearch;
 
 impl GameWorld {
+    //以落脚点为基准检查整个正方形，内部的水沟和台阶也不能穿过营地。
+    pub(crate) fn level_ground(&self, cell: IVec3, radius: i32) -> bool {
+        let y = cell.y - 1;
+        let level = |x, z| self.terrain.surface_y(x, z) == Some(y);
+        //先用高度缓存排除跨越山坡的四角，再按连续的地表行检查台阶和积水。
+        if y <= 0 || ![-radius, radius].into_iter().all(|dx| [-radius, radius].into_iter().all(|dz| level(cell.x + dx, cell.z + dz))) {
+            return false;
+        }
+        (cell.z - radius..=cell.z + radius).all(|z| (cell.x - radius..=cell.x + radius).all(|x|
+            level(x, z) && !self.terrain.get(x, cell.y, z).is_water()))
+    }
+
+    //营地边界不能穿过矿区，也不能和其他战役据点或残留的墓穴重叠。
+    pub(crate) fn camp_site_clear(&self, p: IVec3, spread: i32) -> bool {
+        if !self.level_ground(p, spread) { return false; }
+        let data = self.resources.vanilla.as_ref().unwrap();
+        !self.camp_scenery().any(|c| {
+            let q = Vec3::from_array(c.center).floor().as_ivec3();
+            (p.x - q.x).abs().max((p.z - q.z).abs()) <= spread + c.layout_radius(data) as i32
+        }) && !self.mining_zones.iter().any(|z| {
+            z.min.y <= p.y && z.max.y >= p.y - 1 && z.min.x <= p.x + spread && z.max.x >= p.x - spread
+                && z.min.z <= p.z + spread && z.max.z >= p.z - spread
+        })
+    }
+
     //来客从本城居民可以接应的外围进入。
     pub(crate) fn origin_reachable_by(&mut self, owner: u8, radius: f32) -> Option<[f32; 3]> {
         let regions: std::collections::HashSet<_> = self.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())

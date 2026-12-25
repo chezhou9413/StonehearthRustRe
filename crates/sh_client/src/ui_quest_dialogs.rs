@@ -25,7 +25,7 @@ use crate::ui_shell_kit::{
 pub(crate) fn quest_focus(world: &GameWorld, quest: &sh_sim::ActiveQuest) -> Option<[f32; 3]> {
     match quest.objective {
         QuestObjective::DefeatCamp { camp_id, .. } => world.known_enemy_camps().find(|c| c.id == camp_id)
-            .map(|c| world.scout_cage(camp_id).map_or(c.center, |(pos, _)| pos)),
+            .map(|c| world.camp_objective(c).map_or(c.center, |part| c.prop_world_pos(&world.terrain, part).to_array())),
         QuestObjective::EndGoblinWar => world.expedition_focus(quest.owner),
         QuestObjective::KhanChallenge => world.khan_leader(quest.owner).and_then(|m| {
             if world.hostile_in_view(m) { return Some(m.pos); }
@@ -279,7 +279,10 @@ pub fn draw_active_quest_dialog(
                     let item = if khan {
                         if let Some(leader) = world.khan_leader(quest.owner) && world.hostile_in_view(leader) && !world.hostile_at_truce(leader) {
                             ui.label(lang::trf("ui.quest_dialogs.chief_s_life_value", &[format_args!("{:.0}", leader.hp), format_args!("{:.0}", leader.max_hp)]));
-                            quest_parties(ui, tex, assets, world, ui_state, owner, actions, leader.pos, Some(leader.id), lang::tr("ui.quest_dialogs.attack_chief"));
+                            quest_parties(ui, tex, assets, world, ui_state, owner, actions, leader.pos,
+                                lang::tr("ui.quest_dialogs.attack_chief"), |party_idx| PlayerCommand::SetPartyOrder {
+                                    party_idx, citizen_id: None, order_kind: 2, target_pos: leader.pos, target_id: Some(leader.id),
+                                });
                         }
                         let gong = world.challenge_gong(quest.owner);
                         if let Some(id) = gong.and_then(|c| c.recipes[world.player_kingdom(quest.owner) as usize]) {
@@ -316,24 +319,36 @@ pub fn draw_active_quest_dialog(
                 }
                 QuestObjective::DefeatCamp { camp_id, .. } => {
                     let g = world.visible_camp_guards(*camp_id);
-                    let p = world.known_enemy_camps().find(|c| c.id == *camp_id).map_or(0, |c| c.alive_props());
-                    if let Some((pos, minutes)) = world.scout_cage(*camp_id) {
-                        let clock = lang::trf("ui.quest_dialogs.wolves_will_hours_then_wake", &[format_args!("{}", minutes / 60), format_args!("{:02}", minutes % 60)]);
-                        ui.label(RichText::new(clock).font(control_font(16.0)).color(Color32::from_rgb(255, 204, 93)));
-                        quest_parties(ui, tex, assets, world, ui_state, owner, actions, pos, None, lang::tr("ui.quest_dialogs.broken_cage"));
-                        ui.add_space(6.0);
+                    if let Some(camp) = world.known_enemy_camps().find(|c| c.id == *camp_id) {
+                        if let Some(part) = world.camp_objective(camp) {
+                            let prop = &camp.props[part];
+                            let (label, task) = if let Some((_, minutes)) = world.scout_cage(*camp_id) {
+                                (lang::trf("ui.quest_dialogs.wolves_will_hours_then_wake",
+                                    &[format_args!("{}", minutes / 60), format_args!("{:02}", minutes % 60)]),
+                                    lang::tr("ui.quest_dialogs.broken_cage"))
+                            } else {
+                                (lang::trf("ui.quest_dialogs.tomb_health",
+                                    &[format_args!("{:.0}", prop.hp.ceil()), format_args!("{:.0}", prop.max_hp), format_args!("{g}")]),
+                                    lang::tr("ui.quest_dialogs.attack_tomb"))
+                            };
+                            ui.label(RichText::new(label).font(control_font(16.0)).color(Color32::from_rgb(255, 204, 93)));
+                            if prop.hp > 0.0 {
+                                let pos = camp.prop_world_pos(&world.terrain, part).to_array();
+                                quest_parties(ui, tex, assets, world, ui_state, owner, actions, pos, task,
+                                    |party_idx| PlayerCommand::AttackCamp { party_idx, citizen_id: None, camp_id: *camp_id, part: Some(part) });
+                            }
+                        }
+                        if camp.kind == sh_sim::CampKind::UndeadCrypt {
+                            ui.label(lang::tr("ui.quest_dialogs.tomb_hint"));
+                        } else {
+                            let p = camp.alive_props();
+                            ui.label(RichText::new(lang::trf("ui.quest_dialogs.clear_target_visible_guard_hearthlings",
+                                &[format_args!("{g}"), format_args!("{p}")])).font(control_font(15.0)).color(Color32::from_rgb(255, 168, 92)));
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(lang::tr("ui.quest_dialogs.after_defeating_all_guards_destroying"))
+                                .size(13.0).color(Color32::from_rgb(228, 220, 204)));
+                        }
                     }
-                    ui.label(
-                        RichText::new(lang::trf("ui.quest_dialogs.clear_target_visible_guard_hearthlings", &[format_args!("{g}"), format_args!("{p}")]))
-                            .font(control_font(15.0))
-                            .color(Color32::from_rgb(255, 168, 92)),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(lang::tr("ui.quest_dialogs.after_defeating_all_guards_destroying"))
-                            .size(13.0)
-                            .color(Color32::from_rgb(228, 220, 204)),
-                    );
                 }
                 QuestObjective::DispatchSelection { .. } | QuestObjective::Deliver { .. }
                 | QuestObjective::TownUpgradeTrial { .. } => unreachable!(),
@@ -398,9 +413,10 @@ pub fn draw_active_quest_dialog(
     });
 }
 
-//从任务窗口下达小队命令，移动中的首领按编号追踪，狼笼按地面位置锁定。
+//从任务窗口下达小队命令，移动中的首领按编号追踪，固定目标按营地和部件编号锁定。
 fn quest_parties(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    ui_state: &mut UiState, owner: u8, actions: &mut UiActions, pos: [f32; 3], target_id: Option<u32>, task: &str) {
+    ui_state: &mut UiState, owner: u8, actions: &mut UiActions, pos: [f32; 3], task: &str,
+    order: impl Fn(u8) -> PlayerCommand) {
     ui.horizontal_wrapped(|ui| {
         let mut available = false;
         for (i, party) in world.town(owner).parties.iter().enumerate() {
@@ -410,9 +426,7 @@ fn quest_parties(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase
             available = true;
             let label = lang::trf("ui.quest_dialogs.pie", &[format_args!("{}", party.name), format_args!("{task}")]);
             if skin_button(ui, tex, assets, &label, Vec2::new(150.0, 36.0), false).clicked() {
-                actions.player_commands.push(PlayerCommand::SetPartyOrder {
-                    party_idx: idx, citizen_id: None, order_kind: 2, target_pos: pos, target_id,
-                });
+                actions.player_commands.push(order(idx));
                 ui_state.selected_party_idx = idx;
                 ui_state.active_quest_id = None;
                 actions.focus_pos = Some(glam::Vec3::from_array(pos));

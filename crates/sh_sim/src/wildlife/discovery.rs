@@ -82,7 +82,7 @@ impl GameWorld {
     //新局只生成地表实体，矿床和需探索的场景先按地貌格登记。
     pub(crate) fn start_scenery(&mut self, scenery: Scenery) {
         let data = self.resources.vanilla.clone().expect_text("sim.wildlife.new_bureau_needs_scene_catalogues");
-        self.place_landmark_entities(0, scenery.markers);
+        self.place_landmark_entities(None, scenery.markers);
         self.wildlife.pending.extend((0..self.terrain.deposits.len()).map(|i| Some(Scenario::Ore(i as u32))));
         for site in scenery.sites {
             let spec = &data.landmarks.entries[site.index];

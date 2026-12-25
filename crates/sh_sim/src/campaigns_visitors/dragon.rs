@@ -31,7 +31,7 @@ pub struct DragonGuard {
     pub egg_destroyed: bool,
     page: Page,
     pub(super) bulletin: u32,
-    until: f32,
+    pub(super) until: f32,
 }
 
 impl DragonGuard {
@@ -97,7 +97,8 @@ impl DragonGuard {
 
     //战役页与失守判定使用同一个日历时钟。
     pub fn hours_left(&self, world: &GameWorld) -> f32 {
-        (self.until - visit_hour(world)).max(0.0)
+        let now = if self.fighting() { world.story_hour(self.owner) } else { visit_hour(world) };
+        (self.until - now).max(0.0)
     }
 
     //龙王立于石台面朝龙蛋，北侧闸门由门组件单独绘制。
@@ -178,9 +179,11 @@ impl GameWorld {
         };
         let (speaker, portrait) = if matches!(page, Plea | Failed) { ("i18n(sim.campaigns_visitors.ghost_like_voice)", GHOST) } else { ("i18n(sim.campaigns_visitors.felix_ice_dragon)", FLOX) };
         let focus = if page == Hatch { guard.egg } else { guard.king };
+        let previous = guard.bulletin;
         guard.page = page;
         guard.bulletin = self.push_story_bulletin_at(owner, BulletinKind::Quest, title.into(), message.into(), speaker, portrait,
             Some(EVT_DRAGONBORN), choices.iter().map(|s| (*s).to_string()).collect(), Some(focus));
+        self.bulletins[0].continued_from = (previous != 0).then_some(previous);
         self.town_mut(owner).story.visits.dragon_guard = Some(guard);
     }
 

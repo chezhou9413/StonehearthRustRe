@@ -9,7 +9,7 @@ mod recipes;
 mod requirements;
 mod supplies;
 mod workers;
-pub(crate) use links::{ReturnPage, WorkshopTarget, locate_ingredient};
+pub(crate) use links::{ReturnPage, WorkshopTarget, locate_ingredient, planter_source};
 pub(crate) use requirements::bench_status;
 use requirements::RecipeView;
 use crate::audio::SfxKind;

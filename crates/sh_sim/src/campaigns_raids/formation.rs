@@ -90,7 +90,7 @@ impl GameWorld {
         if let Some(origin) = req.search.entrance(self, req.owner, party.distance, spread(party))
             && let Some((wave, pos)) = self.deploy_ambient_party(req.owner, party, origin, req.announcement.is_some(), departure) {
             if let Some(text) = req.announcement {
-                self.announce_raid(req.owner, wave, None, "i18n(sim.campaigns_raids.contact_alert)".into(), text, pos);
+                self.announce_raid(req.owner, wave, None, "i18n(sim.campaigns_raids.contact_alert)".into(), text, pos, true);
             }
             return;
         }

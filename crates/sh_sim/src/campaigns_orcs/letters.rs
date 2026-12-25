@@ -1,6 +1,5 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::goblin_tribute::{Dialog, Exit};
 use super::{GameWorld, HOUR, Rules, Stage, Story, Tier};
 use crate::BulletinKind;
@@ -46,7 +45,7 @@ impl GameWorld {
     fn unlock_khan_challenge(&mut self, owner: u8, tier: Tier, rules: &Rules) {
         if let Some((recipe, title)) = &rules.challenges[&tier].unlock && self.unlock_recipe_for(owner, recipe) {
             let name = &rules.camps[&tier].name;
-            self.push_bulletin_for(owner, BulletinKind::Info, resolve_text(title),
+            self.push_bulletin_for(owner, BulletinKind::Info, title.clone(),
                 lang::message("sim.campaigns_orcs.blacksmith_learns_recipe_new_turn", &[format_args!("{name}")]), None, Vec::new());
         }
         self.set_orc_stage(owner, Stage::WaitingForGong(tier), Some(self.sim_time + rules.check_hours * HOUR));
@@ -61,7 +60,7 @@ impl GameWorld {
     }
 
     //每个答复只在对应的战役阶段生效，未读完的旧通知不能重新开战。
-    pub(crate) fn reply_khan(&mut self, owner: u8, exit: Exit, rules: &Rules) {
+    pub(crate) fn reply_khan(&mut self, owner: u8, previous: u32, exit: Exit, rules: &Rules) {
         match (self.towns[owner as usize].story.orc_war, exit) {
             (Stage::Invitation, Exit::WaitForFirstGreenToken) => {
                 self.open_khan_quest(owner);
@@ -72,7 +71,13 @@ impl GameWorld {
             | (Stage::Challenge(Tier::Purple), Exit::GeneratePurpleTierRaids) => {
                 self.towns[owner as usize].story.khan.raid_at = Some(self.sim_time);
             }
-            (Stage::Challenge(Tier::Blue), Exit::BlueTierShakedown) => self.start_blue_tribute(owner),
+            (Stage::Challenge(Tier::Blue), Exit::BlueTierShakedown) => {
+                self.start_blue_tribute(owner);
+                if let Some(id) = self.town(owner).story.tribute.bulletin
+                    && let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
+                    b.continued_from = Some(previous);
+                }
+            }
             (Stage::Debrief(Tier::Green), Exit::UnlockBlueTokenRecipe) => self.unlock_khan_challenge(owner, Tier::Blue, rules),
             (Stage::Debrief(Tier::Red), Exit::UnlockPurpleTokenRecipe) => self.unlock_khan_challenge(owner, Tier::Purple, rules),
             (Stage::Debrief(Tier::Purple), Exit::WaitForWarchiefReturn) => {

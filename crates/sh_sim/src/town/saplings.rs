@@ -11,7 +11,7 @@ use crate::{GameWorld, HarvestKind, HarvestNode, ResourceId};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GrowingSapling {
     pub id: u32,
-    pub owner: u8,
+    pub owner: Option<u8>,
     pub cell: IVec3,
     timer: GrowthDeadline,
 }
@@ -26,32 +26,36 @@ impl GameWorld {
     pub fn next_plant_growth(&self, node: &HarvestNode) -> Option<(&str, f32)> {
         let HarvestKind::Flora { species, .. } = node.kind else { return None };
         let flora = &self.resources.vanilla.as_ref()?.landmarks.flora;
-        let step = flora[species as usize].growth?;
+        let step = flora[species as usize].growth.as_ref()?;
         let sapling = self.growing_saplings.iter().find(|s| s.id == node.id)?;
-        Some((&flora[step.next as usize].node.name, sapling.timer.remaining_hours(self.tick_count)))
+        Some((&flora[step.next_for(node.id) as usize].node.name, sapling.timer.remaining_hours(self.tick_count)))
     }
 
     //按实体定义抽取本阶段的模拟秒数，固定周期不消耗随机数。
-    fn tree_period(&mut self, growth: GrowthStep) -> f32 {
+    fn tree_period(&mut self, growth: &GrowthStep) -> f32 {
         let fraction = if growth.spread > 0.0 { self.next_rand_f32() } else { 0.0 };
         growth.duration(fraction) * SIM_SECONDS_PER_HOUR
     }
 
     //工人交付后才开始生长，交付前只有安装预约。
     pub(crate) fn plant_sapling(&mut self, owner: u8, species: u16, cell: IVec3, yaw: f32, quality: crate::storage::ItemQuality) {
-        let plant = &self.resources.vanilla.as_ref().unwrap().landmarks.flora[species as usize];
+        let resources = self.resources.clone();
+        let plant = &resources.vanilla.as_ref().unwrap().landmarks.flora[species as usize];
         let kind = HarvestKind::flora(species, plant, yaw);
-        let growth = plant.growth;
+        let growth = plant.growth.as_ref();
         let id = self.insert_harvest_node(kind, cell, yaw, plant.scale);
         let node = self.harvest_nodes.last_mut().expect_text("sim.town.new_plant_already_list");
         node.planted_by = Some(owner);
         node.quality = quality;
-        if let Some(step) = growth {
-            let rate = self.crop_clock_rate() * self.town(owner).crop_growth_mult();
-            let timer = GrowthDeadline::after(self.tick_count as f64, self.tree_period(step), rate);
-            self.growing_saplings.push(GrowingSapling { id, owner, cell, timer });
-        }
+        if let Some(step) = growth { self.schedule_plant_growth(id, cell, Some(owner), step); }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
+    //天然幼株沿用群系与天气的生长速度，只有人工种植才应用城镇加成。
+    pub(crate) fn schedule_plant_growth(&mut self, id: u32, cell: IVec3, owner: Option<u8>, step: &GrowthStep) {
+        let rate = self.crop_clock_rate() * owner.map_or(1.0, |p| self.town(p).crop_growth_mult());
+        let timer = GrowthDeadline::after(self.tick_count as f64, self.tree_period(step), rate);
+        self.growing_saplings.push(GrowingSapling { id, owner, cell, timer });
     }
 
     //新树干只能覆盖旧树自己的碰撞区，避开建筑、活物、其他植株和地上的货物。
@@ -84,13 +88,16 @@ impl GameWorld {
     }
 
     //在原位更新碰撞与再生周期。树木保留砍伐进度，腐烂和落种会撤销旧产物的采集标记。
-    fn advance_tree(&mut self, index: usize, growth: GrowthStep) -> Option<GrowthStep> {
+    fn advance_tree(&mut self, index: usize, next: u16) {
         let node = &self.harvest_nodes[index];
         let resources = self.resources.clone();
-        let plant = &resources.vanilla.as_ref().unwrap().landmarks.flora[growth.next as usize];
-        let kind = HarvestKind::flora(growth.next, plant, node.yaw);
-        if !self.tree_fits(node, kind) { return Some(growth); }
-        let growing_tree = node.kind.is_tree() && kind.is_tree();
+        let plant = &resources.vanilla.as_ref().unwrap().landmarks.flora[next as usize];
+        let kind = HarvestKind::flora(next, plant, node.yaw);
+        if !self.tree_fits(node, kind) { return; }
+        //果树在两轮结果之间仍会长大，保留本轮剩余等待时间和采摘标记。
+        let fruit_tree = plant.node.timber.is_some()
+            && node.kind.landscape(&resources, self.biome).is_some_and(|p| p.timber.is_some());
+        let growing_tree = fruit_tree || node.kind.is_tree() && kind.is_tree();
         let spent = if growing_tree { node.kind.durability_in(&resources, self.biome) - node.durability } else { 0.0 };
         let renewal_period = self.renewal_period(kind);
         let node = &mut self.harvest_nodes[index];
@@ -100,7 +107,7 @@ impl GameWorld {
         if !growing_tree && node.harvest_owner.is_some() { self.harvest_index.set_marked(node, None); }
         node.kind = kind;
         node.renewal_period = renewal_period;
-        node.regrow_timer = 0.0;
+        if !fruit_tree { node.regrow_timer = 0.0; }
         node.durability = (plant.node.durability as f32 - spent).max(1.0);
         node.scale = plant.scale;
         if let Some((min, max)) = node.collision_bounds() { self.terrain.add_collision_box(min, max); }
@@ -108,7 +115,6 @@ impl GameWorld {
         self.terrain.update_harvest_space(lo, hi, true);
         self.spatial.layout.nodes += 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        plant.growth
     }
 
     //清除城镇时一起移除已栽种的植株及其阻挡区，成熟后仍保留归属。
@@ -132,11 +138,11 @@ impl GameWorld {
         let resources = self.resources.clone();
         let flora = &resources.vanilla.as_ref().unwrap().landmarks.flora;
         for tree in &mut trees {
-            if !changed[tree.owner as usize] || tree.timer.due_by(self.tick_count) { continue; }
+            if tree.owner.is_some_and(|p| !changed[p as usize]) || tree.timer.due_by(self.tick_count) { continue; }
             let Some(index) = self.harvest_index.ids.get(tree.id) else { continue };
             let HarvestKind::Flora { species, .. } = self.harvest_nodes[index].kind else { continue };
-            let Some(step) = flora[species as usize].growth else { continue };
-            let rate = base * self.town(tree.owner).crop_growth_mult();
+            let Some(step) = flora[species as usize].growth.as_ref() else { continue };
+            let rate = base * tree.owner.map_or(1.0, |p| self.town(p).crop_growth_mult());
             tree.timer.recalculate(self.tick_count as f64, self.tree_period(step), rate);
         }
         self.growing_saplings = trees;
@@ -146,23 +152,26 @@ impl GameWorld {
     pub(crate) fn step_growing_saplings(&mut self, base: f32) {
         if self.growing_saplings.is_empty() { return; }
         let mut trees = std::mem::take(&mut self.growing_saplings);
+        let resources = self.resources.clone();
+        let flora = &resources.vanilla.as_ref().unwrap().landmarks.flora;
         trees.retain_mut(|s| {
             if !s.timer.due_by(self.tick_count) { return true; }
             let Some(index) = self.harvest_index.ids.get(s.id) else { return false };
             let node = &self.harvest_nodes[index];
-            if node.depleted { return false; }
             if node.reserved_by.is_some() || node.clear_permanently || node.uproot { return true; }
             let HarvestKind::Flora { species, .. } = node.kind else { return false };
-            let flora = &self.resources.vanilla.as_ref().unwrap().landmarks.flora;
-            let Some(step) = flora[species as usize].growth else { return false };
-            let next = self.advance_tree(index, step);
+            let plant = &flora[species as usize];
+            if node.depleted && plant.node.timber.is_none() { return false; }
+            let Some(step) = &plant.growth else { return false };
+            self.advance_tree(index, step.next_for(node.id));
             let kind = self.harvest_nodes[index].kind;
-            if kind.landscape_index() != species as usize && self.stop_growth_at(s.owner, s.id, kind) { return false; }
-            let Some(next) = next else {
-                self.town_mut(s.owner).story.gm.alterations.remove(&s.id);
+            if kind.landscape_index() != species as usize && let Some(owner) = s.owner
+                && self.stop_growth_at(owner, s.id, kind) { return false; }
+            let Some(next) = flora[kind.landscape_index()].growth.as_ref() else {
+                if let Some(owner) = s.owner { self.town_mut(owner).story.gm.alterations.remove(&s.id); }
                 return false;
             };
-            let rate = base * self.town(s.owner).crop_growth_mult();
+            let rate = base * s.owner.map_or(1.0, |p| self.town(p).crop_growth_mult());
             s.timer = GrowthDeadline::after(self.tick_count as f64, self.tree_period(next), rate);
             true
         });

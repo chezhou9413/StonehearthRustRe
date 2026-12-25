@@ -102,6 +102,8 @@ impl GameWorld {
             let hi = (IVec2::new(hi.x, hi.z) + pad + ceil) / step;
             reveal(rows, stride, size, lo, hi);
         };
+        let center = Vec3::from_array(camp.center).floor().as_ivec3();
+        mark(center, center);
         for part in 0..camp.props.len() {
             let p = camp.prop_world_pos(&self.terrain, part).floor().as_ivec3();
             mark(p, p);

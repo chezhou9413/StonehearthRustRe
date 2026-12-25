@@ -19,19 +19,18 @@ fn at(center: IVec3, [x, z]: [i8; 2]) -> IVec3 {
 impl GameWorld {
     //在可达的平地上一次核对所有站位、铺盖和临时物资。
     fn outpost_site(&mut self, owner: u8, camp: &Camp) -> Option<IVec3> {
+        let spread = camp.pieces.iter().map(|p| &p.offset).chain(&camp.anchors)
+            .flatten().map(|&n| i32::from(n).abs()).max()?;
         let fits = |world: &Self, center: IVec3, region: u32| {
-            camp.anchors.iter().chain(camp.pieces.iter().map(|p| &p.offset)).all(|&offset| {
+            world.camp_site_clear(center, spread) && camp.anchors.iter().chain(camp.pieces.iter().map(|p| &p.offset)).all(|&offset| {
                 let p = at(center, offset);
-                world.terrain.surface_y(p.x, p.z) == Some(p.y - 1)
-                    && world.terrain.is_walkable(p.x, p.y, p.z) && world.terrain.is_dry_ground(p.x, p.z)
+                world.terrain.is_walkable(p.x, p.y, p.z)
                     && world.topology.region_of(p) == region && !world.is_plot_blocked_by_obstacle(p)
                     && !world.stockpile_lookup.contains_key(&p)
-                    && !world.mining_zones.iter().any(|z| p.cmpge(z.min).all() && p.cmple(z.max).all())
                     && !world.furniture.iter().any(|f| f.cell == p)
             })
         };
         let range = camp.spawn_range.map(i32::from);
-        let spread = camp.pieces.iter().flat_map(|p| p.offset).map(|n| i32::from(n).abs()).max()?;
         if let Some(p) = self.outside_town(owner, range, spread, fits) { return Some(p); }
         //边缘聚落或小地图容不下长途来客时，在同一片可达地面上向城镇收近。
         let (home, _, region) = self.arrival_ground(owner)?;

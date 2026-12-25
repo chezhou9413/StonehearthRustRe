@@ -1,5 +1,4 @@
 use sh_assets::i18n::ExpectText as _;
-use sh_assets::i18n::{resolve_text, t};
 
 use super::{GameWorld, Letter, Rules};
 use crate::calendar::SIM_SECONDS_PER_HOUR;
@@ -41,22 +40,18 @@ impl GameWorld {
             Letter::Gift { .. } => "simple_message",
         };
         let choices = match &letter {
-            Letter::Due(_) => vec![t("stonehearth.ui.game.bulletin.collection_quest.pay"),
-                t("stonehearth.ui.game.bulletin.collection_quest.cancel")],
-            Letter::Gift { .. } => vec![t(&rules.gift_choice.replace(':', "."))],
-            _ => vec![t("stonehearth.ui.game.common.ok")],
+            Letter::Due(_) => vec!["i18n(stonehearth.ui.game.bulletin.collection_quest.pay)".into(),
+                "i18n(stonehearth.ui.game.bulletin.collection_quest.cancel)".into()],
+            Letter::Gift { .. } => vec![format!("i18n({})", rules.gift_choice)],
+            _ => vec!["i18n(stonehearth.ui.game.common.ok)".into()],
         };
         let node = &rules.letters[page].bulletin;
         let index = self.loot_count([0, node.message.len() as u32 - 1]) as usize;
-        let town = &self.players.iter().find(|p| p.player_id == owner).expect_text("sim.campaigns_raids.recipient_letter_encamped").town_name;
-        let text = |line: &str| resolve_text(line).replace("[str(i18n_data.town_name)]", town);
-        let speaker = text(&node.dialog_title);
-        self.push_bulletin(BulletinKind::Quest, text(&node.title), text(&node.message[index]), None, choices);
+        self.push_bulletin_for(owner, BulletinKind::Quest, node.title.clone(), node.message[index].clone(), None, choices);
         let b = &mut self.bulletins[0];
-        b.recipient = Some(owner);
         b.continued_from = previous;
         b.portrait_path = Some(node.portrait.trim_start_matches('/').to_owned());
-        b.speaker_name = (!speaker.is_empty()).then_some(speaker);
+        b.speaker_name = (!node.dialog_title.is_empty()).then(|| node.dialog_title.clone());
         if matches!(letter, Letter::Gift { .. }) {
             b.expires_at = Some(self.sim_time + rules.gift_timeout * SIM_SECONDS_PER_HOUR);
         }

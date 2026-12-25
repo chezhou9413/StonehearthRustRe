@@ -5,7 +5,7 @@ use crate::camera::Frustum;
 use glam::IVec3;
 use sh_sim::MiningZone;
 
-const GOLD: [u8; 3] = [255, 255, 0];
+const GOLD: [u8; 3] = [209, 165, 85];
 
 //遮挡部分仅保留淡轮廓，不让半透明填充叠成一片。
 fn outline(marks: &mut MapMarks, start: usize, color: [u8; 3]) {

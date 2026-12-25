@@ -1,7 +1,6 @@
 use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::{VanillaData, raids::wild::Kind};
 
 use super::{GameWorld, MonsterKind, Rules, SIM_SECONDS_PER_HOUR, Tribute};
@@ -184,9 +183,9 @@ impl GameWorld {
         nearby.unwrap_or(cell)
     }
 
-    //敌袭警报与守军接应共用居民的实际视距和地形遮挡。
-    pub(super) fn raid_visible(&self, owner: u8, point: Vec3) -> bool {
-        self.citizens.iter().any(|c| c.owner == owner && !c.is_incapacitated()
+    //共享任务允许盟友先发现敌人，专属任务只检查本城居民的真实视线。
+    pub(super) fn raid_visible(&self, owner: Option<u8>, point: Vec3) -> bool {
+        self.citizens.iter().any(|c| owner.is_none_or(|id| c.owner == id) && !c.is_incapacitated()
             && self.sees_opponent(c, point) && !self.on_expedition(c))
     }
 }
@@ -284,14 +283,15 @@ impl Party {
             let pos = Vec3::from_array(h.pos);
             let thief = h.kind.is_thief();
             let smash = h.kind == MonsterKind::GoblinBannerman;
-            if !self.sighted && let Some(mission) = mission && world.raid_visible(owner, pos) {
+            if !self.sighted && let Some(mission) = mission
+                && world.raid_visible(mission.only_notify_owner.then_some(owner), pos) {
                 self.sighted = true;
                 let b = &mission.sighted_bulletin;
                 let progress = match self.source {
                     Source::Chief(_, n) => Some((n, rules.raid_count)),
                     _ => None,
                 };
-                world.announce_raid(owner, h.wave_id, progress, resolve_text(&b.title), resolve_text(&b.message), pos.to_array());
+                world.announce_raid(owner, h.wave_id, progress, b.title.clone(), b.message.clone(), pos.to_array(), mission.only_notify_owner);
             }
             if world.hostiles[hi].carried_loot.is_some() {
                 if let Some(i) = ci && !world.enemy_camps[i].store_slots.is_empty() {

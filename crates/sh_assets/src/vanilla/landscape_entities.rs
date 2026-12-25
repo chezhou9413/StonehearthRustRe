@@ -49,6 +49,8 @@ pub struct LandscapeEntity {
     #[serde(skip)]
     pub depleted: Option<String>,
     pub harvest: Option<ResourceId>,
+    //果树的树干单独产木材，采摘只结算可再生节点。
+    pub timber: Option<ResourceId>,
     pub pollinatable: bool,
     pub stump: Option<String>,
     pub shovel: bool,
@@ -145,13 +147,14 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
     }).collect();
     let renew = &entity["components"]["stonehearth:renewable_resource_node"];
     let res_node = &entity["components"]["stonehearth:resource_node"];
-    let harvest = [renew, res_node].iter().find_map(|c| {
-        c["resource"].as_str().and_then(|r| resources.find(r))
-    });
-    //整株物品只来自允许收起的地面植株，种子、树木和岩石不能替代植株交料。
     let source = if renew.is_null() { res_node } else { renew };
+    let product = |node: &Value| node["resource"].as_str().and_then(|r| resources.find(r));
+    let harvest = product(source);
+    let timber = if !renew.is_null() && res_node["harvester_effect"] == "chop" { product(res_node) } else { None };
+    //采摘类花草和菌菇也能收起，仍遵守实体的放置与收起限制。
     let transplant = resources.find(uri).filter(|&id| {
-        !source.is_null() && source["harvester_effect"] != "chop" && source["category"] == "harvest"
+        matches!(source["category"].as_str(), Some("harvest" | "plucking")) && res_node["harvester_effect"] != "chop"
+            && source["harvester_effect"] != "chop"
             && resources.get(id).meta.furniture.as_ref().is_some_and(|f| f.placeable_on_ground && !f.hide_undeploy_ui)
     });
     let durability = res_node["durability"]
@@ -204,6 +207,7 @@ pub(super) fn from_entity(reader: &TableReader<'_>,
         seasonal,
         depleted: model("depleted"),
         harvest,
+        timber,
         pollinatable,
         transplant,
         guaranteed,

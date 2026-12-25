@@ -120,3 +120,26 @@ impl GameWorld {
         taken
     }
 }
+
+//树精取木只结算收信城镇的库存，回礼衔接原来信。
+#[test]
+#[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
+fn campaign_forest() {
+    use crate::gameplay_tests::campaigns::{towns, check_letter};
+    let mut w = towns();
+    let data = w.resources.vanilla.clone().unwrap();
+    let rules = &data.raid_parties.forest;
+    let wood = rules.resources[0];
+    let count = rules.threshold[1] as usize + 1;
+    w.land_supplies(1, [2, 15], &[(wood, count, crate::storage::ItemQuality::Normal)]);
+    w.check_forest_stock(1, rules);
+    for _ in 0..3 {
+        let id = w.bulletins[0].id;
+        check_letter(&w, id);
+        w.resolve_bulletin(1, id, 0);
+        assert_eq!(w.bulletins[0].continued_from, Some(id));
+    }
+    check_letter(&w, w.bulletins[0].id);
+    assert!(w.bulletins[0].forest_gifts().is_some());
+    assert!(w.owned_count(1, wood) < count as u32);
+}

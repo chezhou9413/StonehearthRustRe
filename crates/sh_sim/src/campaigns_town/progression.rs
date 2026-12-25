@@ -3,7 +3,6 @@ use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::quests::QuestObjective;
 use crate::{BulletinKind, GameWorld, TownBannerBuff};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::{resolve_text, t};
 
 //一个城镇同一时间只有一个定时入口，已经寄出的回信与之独立。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -110,10 +109,9 @@ impl GameWorld {
                 if self.unlock_recipes_for(owner, ids)
                     && let Some(title) = self.town_encounter(owner, edge)
                     .and_then(|data| data["unlock_recipe_info"]["bulletin_title"].as_str())
-                    .map(resolve_text)
+                    .map(str::to_owned)
                 {
-                    self.push_bulletin(BulletinKind::Info, title.clone(), title, None, Vec::new());
-                    self.bulletins[0].recipient = Some(owner);
+                    self.push_bulletin_for(owner, BulletinKind::Info, title.clone(), title, None, Vec::new());
                 }
             }
             "reembark_delay" => {
@@ -157,9 +155,8 @@ impl GameWorld {
         if self.city_tier(owner) >= 3 || self.town_choice_pending(owner) || has_trial {
             return;
         }
-        let title = t("stonehearth.ui.game.bulletin.town_upgrade_choice.title");
-        self.push_bulletin(BulletinKind::CityTier, title, String::new(), None, Vec::new());
-        self.bulletins[0].recipient = Some(owner);
+        self.push_bulletin_for(owner, BulletinKind::CityTier, "i18n(stonehearth.ui.game.bulletin.town_upgrade_choice.title)".into(),
+            String::new(), None, Vec::new());
         self.bulletins[0].continued_from = previous;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }

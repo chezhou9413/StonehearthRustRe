@@ -1,6 +1,5 @@
 use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::{resolve_text, t};
 use sh_assets::vanilla::goblin_tribute::{Aftermath, Dialog, Exit};
 
 use super::{GameWorld, GoblinWarStage, SIM_SECONDS_PER_HOUR};
@@ -127,11 +126,11 @@ impl GameWorld {
         let node = next.map_or(tree.start_node.as_str(), |(_, name)| name);
         let page = &tree.nodes[node].bulletin;
         let msg = self.loot_count([0, page.message.len() as u32 - 1]) as usize;
-        let choices = page.choices.keys().map(|s| t(&s.replace(':', "."))).collect();
-        let id = self.push_bulletin_for(owner, BulletinKind::Quest, resolve_text(&page.title),
-            resolve_text(&page.message[msg]), None, choices);
+        let choices = page.choices.keys().map(|key| format!("i18n({key})")).collect();
+        let title = self.campaign_title(owner, page.title.clone());
+        let id = self.push_bulletin_for(owner, BulletinKind::Quest, title, page.message[msg].clone(), None, choices);
         let b = &mut self.bulletins[0];
-        b.speaker_name = Some(resolve_text(&page.dialog_title));
+        b.speaker_name = Some(page.dialog_title.clone());
         b.portrait_path = (!page.portrait.is_empty()).then(|| page.portrait.trim_start_matches('/').to_owned());
         b.continued_from = next.map(|(previous, _)| previous);
         b.focus_pos = Some(focus);
@@ -193,7 +192,7 @@ impl GameWorld {
             }
             Some(Exit::UnlockWindchimes) => {
                 if self.unlock_recipe_for(owner, &rules.recipe) {
-                    self.push_bulletin_for(owner, BulletinKind::Info, resolve_text(&rules.recipe_title),
+                    self.push_bulletin_for(owner, BulletinKind::Info, rules.recipe_title.clone(),
                         "i18n(sim.campaigns_tribute.make_mountain_bells_carpentry_workshop)".into(), None, Vec::new());
                 }
             }
@@ -205,7 +204,7 @@ impl GameWorld {
             Some(Exit::GoblinHostility) => self.resume_goblin_attack(owner),
             Some(Exit::Finish) => self.finish_goblin_war(owner),
             Some(Exit::Depart) | None => {}
-            Some(exit) => self.reply_khan(owner, exit, &data.orc_war),
+            Some(exit) => self.reply_khan(owner, id, exit, &data.orc_war),
         }
         if let Some(name) = &answer.next_node {
             self.post_scout_letter(owner, page.story, page.focus, Some((id, name)));

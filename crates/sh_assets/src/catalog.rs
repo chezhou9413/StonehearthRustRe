@@ -79,6 +79,11 @@ impl EntityCatalog {
                 continue;
             };
             let cat = classify_category(&def.uri, &def.meta.raw_category, furn);
+            //骨架按模型局部坐标减去挂点，先反向换算，避免磨坊、陶轮转向时偏出占地。
+            let mut model_origin = furn.model_origin;
+            if furn.workshop.as_ref().is_some_and(|w| w.animation_table.is_some()) {
+                model_origin = glam::Quat::from_rotation_y(-furn.model_yaw) * model_origin;
+            }
             entries.push(CatalogEntry {
                 resource_id: Some(def.id),
                 uri: def.uri.clone(),
@@ -87,7 +92,7 @@ impl EntityCatalog {
                 qb_path: furn.placed_qb.clone(),
                 icon_path: def.icon_path.clone(),
                 scale: def.scale,
-                model_origin: furn.model_origin,
+                model_origin,
                 model_yaw: furn.model_yaw,
                 is_chair: furn.is_chair,
                 is_portal: furn.is_portal,

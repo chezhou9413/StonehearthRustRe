@@ -5,6 +5,9 @@ impl crate::TownState {
     //生成器和等待节点保留离线时剩余的时间，已在地图上的单位、天气和庆典继续模拟。
     pub(crate) fn resume_story(&mut self, now: f32, hour: f32, elapsed: f32) {
         if let Some((_, due)) = &mut self.town_step { *due += elapsed; }
+        if let Some(due) = &mut self.town_progression.reembark_hour {
+            *due += elapsed / crate::calendar::SIM_SECONDS_PER_HOUR;
+        }
         self.story.tribute.resume(elapsed);
         self.story.khan.resume(elapsed);
         self.story.visits.resume(elapsed);
@@ -17,6 +20,13 @@ impl crate::TownState {
 }
 
 impl GameWorld {
+    //王国的等待节点在掉线时暂停。地图上的战斗、移动和已经启动的特效仍照常推进。
+    pub(crate) fn story_hour(&self, owner: u8) -> f32 {
+        let now = self.calendar.total_day() as f32 * 24.0 + self.calendar.hour;
+        let elapsed = self.town(owner).story.suspended_at.map_or(0.0, |at| self.sim_time - at);
+        now - elapsed / crate::calendar::SIM_SECONDS_PER_HOUR
+    }
+
     //永久移除玩家前收回该城镇的剧情实体。普通掉线保留进度，重连后继续。
     pub(crate) fn retire_town_story(&mut self, owner: u8, transfer: bool) {
         for link in self.mod_state.maps.extract_if(.., |link| link.owner == owner) {

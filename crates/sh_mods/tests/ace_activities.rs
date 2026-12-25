@@ -28,6 +28,8 @@ fn ace_activities() {
     let fresh = |job| {
         let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2), db.resources.clone(), db.crops.clone());
         w.is_camp_placed = true;
+        //本用例验证最新称号在手动选择前的归属。
+        w.town_mut(0).preferences.highest_renown = false;
         let y = w.terrain.surface_y(12, 12).unwrap() + 1;
         w.spawn_single_citizen(0, "练习".into(), "工人".into()).unwrap();
         let c = &mut w.citizens[0];

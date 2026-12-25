@@ -1,20 +1,19 @@
-use sh_assets::i18n::{self as lang, ExpectText as _};
-use sh_assets::i18n::{resolve_text, t};
+use sh_assets::i18n as lang;
 use sh_assets::vanilla::goblin_tribute::{Exit, Rules};
 
 use super::{GameWorld, Stage};
 use crate::{BulletinKind, SimEvent, campaigns_step::EVT_GOBLIN_SHAKEDOWN};
 
-//索要、备货和收取使用收集任务的三组按钮。
+//按钮直接说明本次是否扣货、是否结束停战。只发送词条，由收件人选择语言。
 fn options(stage: &Stage) -> Vec<String> {
-    let common = |key: &str| t(&format!("stonehearth.ui.game.common.{key}"));
-    let quest = |key: &str| t(&format!("stonehearth.ui.game.bulletin.collection_quest.{key}"));
-    match stage {
-        Stage::Offer => vec![common("accept"), common("decline")],
-        Stage::Preparing => vec![common("ok"), quest("cancel")],
-        Stage::Due => vec![quest("pay"), quest("cancel")],
-        _ => vec![common("ok")],
-    }
+    let labels: &[&str] = match stage {
+        Stage::Offer => &["agree", "refuse"],
+        Stage::Preparing => &["close", "withdraw"],
+        Stage::Due => &["deliver", "withdraw"],
+        Stage::Refused | Stage::Failed => &["defend"],
+        _ => return vec!["i18n(stonehearth:ui.game.common.ok)".into()],
+    };
+    labels.iter().map(|key| format!("i18n(sim.campaigns_tribute.{key})")).collect()
 }
 
 impl GameWorld {
@@ -27,8 +26,10 @@ impl GameWorld {
 
     //随机对白在寄信时确定，重开窗口和读档沿用同一条。
     pub(super) fn tribute_letter(&mut self, owner: u8, stage: Stage, rules: &Rules) {
-        let letters = if self.is_blue_tribute(owner) { &self.resources.vanilla.as_ref().unwrap().orc_war.tribute.letters }
-            else { &rules.letters };
+        let blue = self.is_blue_tribute(owner).then(|| &self.resources.vanilla.as_ref().unwrap().orc_war.tribute);
+        let letters = blue.map_or(&rules.letters, |r| &r.letters);
+        let hours = blue.map_or(rules.collect_hours, |r| r.hours);
+        let total = blue.map_or(rules.successes, |r| r.successes);
         let node = match &stage {
             Stage::Offer => &letters["shakedown"],
             Stage::Preparing => &letters["collection_progress"],
@@ -49,17 +50,46 @@ impl GameWorld {
             return;
         };
         let name = boss.custom_name.as_deref().unwrap_or_else(|| boss.kind.label());
-        let text = |key: &str| resolve_text(key).replace("[name(i18n_data.boss)]", name);
-        let title = text(&page.title);
-        let speaker = text(&page.dialog_title);
-        let message = text(&page.message[index]);
+        let speaker = if lang::resolve_text(&page.dialog_title).trim() == "[name(i18n_data.boss)]" {
+            name.to_owned()
+        } else { page.dialog_title };
         let focus = Some(boss.pos);
+        let t = &self.town(owner).story.tribute;
+        let previous = t.bulletin;
+        let round = if matches!(stage, Stage::Paid) { t.paid } else { t.paid.saturating_add(1) };
+        let mut message = page.message[index].clone();
+        let title = match stage {
+            Stage::Offer => {
+                message.push_str("\n\n");
+                message.push_str(&lang::message("sim.campaigns_tribute.offer_terms", &[format_args!("{hours}")]));
+                "offer_title"
+            }
+            Stage::Preparing => "preparing_title",
+            Stage::Due => "due_title",
+            Stage::Paid => {
+                message.push_str("\n\n");
+                message.push_str(if round == total { "i18n(sim.campaigns_tribute.all_paid)" }
+                    else { "i18n(sim.campaigns_tribute.more_rounds)" });
+                "paid_title"
+            }
+            Stage::Failed | Stage::Refused => {
+                message.push_str("\n\ni18n(sim.campaigns_tribute.raid_warning)");
+                "hostility_title"
+            }
+            _ => "",
+        };
+        let title = if title.is_empty() { page.title } else {
+            lang::message(&format!("sim.campaigns_tribute.{title}"),
+                &[format_args!("{speaker}"), format_args!("{round}"), format_args!("{total}")])
+        };
+        let title = self.campaign_title(owner, title);
         let labels = if matches!(stage, Stage::Talk { .. }) {
-            page.choices.keys().map(|s| t(&s.replace(':', "."))).collect()
+            page.choices.keys().map(|key| format!("i18n({key})")).collect()
         } else { options(&stage) };
         self.close_tribute_letter(owner);
         let id = self.push_bulletin_for(owner, BulletinKind::Quest, title, message, Some(EVT_GOBLIN_SHAKEDOWN), labels);
         let b = &mut self.bulletins[0];
+        b.continued_from = previous;
         b.speaker_name = Some(speaker);
         b.portrait_path = Some(page.portrait.trim_start_matches('/').to_owned());
         b.focus_pos = focus;
@@ -69,22 +99,19 @@ impl GameWorld {
 
     //先完整复核再扣货，整批交付在同一条房主指令内结束。
     fn pay_tribute(&mut self, owner: u8, id: u32, rules: &Rules) {
-        let Some(progress) = self.tribute_progress(owner, id).filter(|p| p.payable()) else {
-            //发送后若有工人先预约了物品，用新编号重开原信，不重抽需求和对白。
+        let items = std::mem::take(&mut self.towns[owner as usize].story.tribute.items);
+        if !self.pay_physical_items(owner, &items) {
+            //来信发出后可能有工人先预约货物。沿用同一份清单，重开交付页。
             let next = self.alloc_entity_id();
-            if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
-                b.id = next;
-                b.shown_to = Default::default();
-                self.towns[owner as usize].story.tribute.bulletin = Some(next);
-            }
+            let b = self.bulletins.iter_mut().find(|b| b.id == id).unwrap();
+            b.id = next;
+            b.continued_from = Some(id);
+            b.shown_to = Default::default();
+            let t = &mut self.towns[owner as usize].story.tribute;
+            t.bulletin = Some(next);
+            t.items = items;
             return;
-        };
-        for (kind, _, count) in progress.items {
-            for _ in 0..count {
-                self.take_owned_item(owner, kind).expect_text("sim.campaigns_tribute.entire_inventory_verified_prior_delivery");
-            }
         }
-        self.towns[owner as usize].story.tribute.items.clear();
         self.towns[owner as usize].story.tribute.paid += 1;
         self.events.push(SimEvent::QuestCompleted { owner, quest_id: id, pos: self.player_camp(owner), is_epic: false });
         self.tribute_letter(owner, Stage::Paid, rules);

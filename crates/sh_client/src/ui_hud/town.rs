@@ -89,7 +89,7 @@ pub fn draw_original_town_window(
                                 0 => overview::draw(ui, tex, assets, world, state, owner, actions),
                                 3 => bonuses::draw(ui, tex, assets, world, owner),
                                 5 => market::draw(ui, tex, assets, world, state, owner, actions),
-                                _ => draw_campaigns(ui, tex, assets, world, owner, actions),
+                                _ => draw_campaigns(ui, tex, assets, world, state, owner, actions),
                             }
                         });
                     }
@@ -164,6 +164,7 @@ fn draw_campaigns(
     tex: &mut UiTextures,
     assets: &AssetDatabase,
     world: &GameWorld,
+    state: &mut UiState,
     owner: u8,
     actions: &mut UiActions,
 ) {
@@ -220,6 +221,16 @@ fn draw_campaigns(
         ui.label(lang::trf("ui.hud.sheiks_have_dispatched_boggles", &[format_args!("{n}"), format_args!("{total}")]));
     }
     ui.label(lang::trf("ui.hud.old_khan_orc_war", &[format_args!("{ow}")]));
+    if let Some(b) = world.tribute_bulletin(owner) {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(GOLD, lang::resolve_text(&b.title));
+            if ui.small_button(lang::tr("ui.bulletins.open_tribute")).clicked() {
+                state.show_town_panel = false;
+                state.open_bulletin(b, world, owner, actions);
+                actions.clicked_ui = true;
+            }
+        });
+    }
     let relations = match c.amberstone_progress.stage {
         0 => lang::tr("ui.hud.first_time"), 1 => lang::tr("ui.hud.transactions"), 10 => lang::tr("ui.hud.friends"), 20 => lang::tr("ui.hud.alliance"),
         30 => lang::tr("ui.hud.research_geology"), 40 => lang::tr("ui.hud.process_exchange"), _ => lang::tr("ui.hud.fight_together"),
@@ -319,14 +330,15 @@ fn draw_campaigns(
     }
     for camp in camps {
         let alive = world.visible_camp_guards(camp.id);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let status = if camp.peaceful_truce { lang::tr("ui.hud.cease_fire") } else { lang::tr("ui.hud.hostile") };
-            ui.label(lang::trf("ui.hud.visible_guard_hearthlings_reward_g", &[format_args!("{}", camp.name),
+            ui.label(lang::trf("ui.hud.visible_guard_hearthlings_reward_g", &[format_args!("{}", world.campaign_title(camp.owner, camp.name.clone())),
                     format_args!("{status}"),
                     format_args!("{alive}"),
                     format_args!("{}", camp.reward_gold)]));
             if ui.small_button(lang::tr("ui.hud.positioning_camera")).clicked() {
-                actions.focus_pos = Some(glam::Vec3::from_array(camp.center));
+                actions.focus_pos = Some(world.camp_objective(camp).map_or_else(|| camp.center.into(),
+                    |part| camp.prop_world_pos(&world.terrain, part)));
                 actions.small_click = true;
             }
             if !camp.peaceful_truce {
@@ -339,7 +351,8 @@ fn draw_campaigns(
                         available = true;
                         if ui.button(&party.name).clicked() {
                             actions.player_commands.push(PlayerCommand::AttackCamp {
-                                party_idx: party.index, citizen_id: None, camp_id: camp.id, part: None,
+                                party_idx: party.index, citizen_id: None, camp_id: camp.id,
+                                part: world.camp_objective(camp).filter(|_| camp.kind == sh_sim::CampKind::UndeadCrypt),
                             });
                             actions.select_target = Some(crate::ui::SelectedTarget::Party(party.index));
                             actions.small_click = true;

@@ -9,6 +9,7 @@ use sh_sim::{EmbarkConfig, GameWorld, JobId, LivestockKind, PlayerCommand};
 fn ace_agriculture() {
     let db = common::ace_assets().unwrap();
     let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    fruit_tree(&db);
     let index = |key: &str| db.crops.layouts.iter().position(|s| s.key == key).unwrap();
     assert_eq!(index("farm"), 0);
     let orchard = index("orchard") as u8;
@@ -84,6 +85,52 @@ fn ace_agriculture() {
         }
     }
     shepherd_care(&mut world, corner);
+}
+
+//在育苗盆产出的树苗落地后推进到结果期，采果和清除分别结算两种资源。
+fn fruit_tree(db: &sh_assets::AssetDatabase) {
+    use sh_sim::calendar::{SIM_SECONDS_PER_HOUR, FIXED_TICK_DT};
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    w.is_camp_placed = true;
+    let cell = IVec3::new(13, w.terrain.surface_y(13, 13).unwrap() + 1, 13);
+    w.submit_placement(0, "stonehearth_ace:trees:apple:sapling".into(), cell, 0.0, true, None).unwrap();
+    let id = w.harvest_nodes.last().unwrap().id;
+    let (_, hours) = w.next_plant_growth(w.harvest_node(id).unwrap()).unwrap();
+    w.tick_count += ((hours + 1.0) * SIM_SECONDS_PER_HOUR / FIXED_TICK_DT) as u64;
+    w.step_one_tick();
+    let tree = w.harvest_node(id).unwrap();
+    let def = tree.kind.landscape(&w.resources, w.biome).unwrap();
+    let (fruit, wood, hits) = (def.harvest.unwrap(), def.timber.unwrap(), def.durability);
+    assert!(hits > 1);
+    w.spawn_single_citizen(0, "采集者".into(), "工人".into()).unwrap();
+    w.citizens[0].pos = cell.as_vec3() + glam::Vec3::new(-3.5, 0.0, 0.5);
+    assert!(w.request_harvest_node(0, id));
+    for _ in 0..1500 {
+        if w.harvest_node(id).unwrap().depleted { break; }
+        w.step_one_tick();
+    }
+    let tree = w.harvest_node(id).unwrap();
+    assert!(tree.depleted);
+    assert_eq!(tree.durability, hits as f32);
+    assert_eq!(w.dropped_items.iter().filter(|d| d.kind == fruit).count(), 1);
+    //提前摘空小树不应中止生长，长成中树也不能立即刷出第二轮果实。
+    let (_, hours) = w.next_plant_growth(tree).unwrap();
+    w.citizens[0].pos = cell.as_vec3() + glam::Vec3::new(-4.5, 0.0, 0.5);
+    w.tick_count += ((hours + 1.0) * SIM_SECONDS_PER_HOUR / FIXED_TICK_DT) as u64;
+    w.step_one_tick();
+    let tree = w.harvest_node(id).unwrap();
+    let grown = tree.kind.landscape(&w.resources, w.biome).unwrap();
+    assert_eq!(grown.uri, "stonehearth_ace:trees:apple:medium");
+    assert!(tree.depleted && tree.regrow_timer > 0.0);
+    let hits = grown.durability;
+    w.apply_player_command(0, PlayerCommand::ClearHarvestNode { node_id: id });
+    assert_eq!(w.harvest_node(id).unwrap().harvest_products(&w.resources, w.biome).next(), Some(wood));
+    for _ in 0..2500 {
+        if w.harvest_node(id).is_none() { break; }
+        w.step_one_tick();
+    }
+    assert!(w.harvest_node(id).is_none());
+    assert_eq!(w.dropped_items.iter().filter(|d| d.kind == wood).count(), hits);
 }
 
 //让牧羊人从城外带回一只兔子，在两次治疗之间恢复快照，再通过牧场指令屠宰。

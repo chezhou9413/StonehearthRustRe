@@ -157,8 +157,8 @@ impl GameWorld {
                 || node.transplant_target().is_some() { continue; }
             let marked = node.harvest_owner.is_some();
             if !marked && node.reserved_by.is_some() { continue; }
-            let (pick, whole) = *kinds.entry(node.kind).or_insert_with(|| {
-                let pick = node.kind.harvest_products(&self.resources, self.biome).any(&accepts);
+            let (pick, whole) = *kinds.entry((node.kind, node.clear_permanently)).or_insert_with(|| {
+                let pick = node.harvest_products(&self.resources, self.biome).any(&accepts);
                 let whole = allow_transplant && node.kind.landscape(&self.resources, self.biome)
                     .and_then(|p| p.transplant).is_some_and(&accepts);
                 (pick, whole)

@@ -100,7 +100,7 @@ impl GameWorld {
     //客户端和房主共用同一套开箱条件，重复命令找不到已取走的箱子。
     pub fn can_open_loot(&self, owner: u8, f: &PlacedFurniture) -> bool {
         f.built && match f.treasure {
-            Some(TreasureSource::World) => true,
+            Some(TreasureSource::World) => self.terrain_explored_for(owner, f.pos),
             Some(TreasureSource::Camp { id, kind: CampKind::Khan(_), .. }) => {
                 let story = &self.town(owner).story;
                 f.owner == owner && story.khan.camp != Some(id) && !story.gm.guarding_camp(id)
@@ -128,7 +128,7 @@ impl GameWorld {
             _ => &object.drops,
         };
         let chest = self.remove_furniture_raw(index);
-        let (count, gold) = self.drop_loot_table(owner, chest.cell, table);
+        let (count, gold) = self.scatter_loot(owner, chest.cell, table, true);
         if object.destruction_effect {
             self.events.push(SimEvent::ObjectDestroyed { pos: chest.pos });
         } else {
@@ -162,8 +162,22 @@ impl GameWorld {
         (loot.items, loot.gold)
     }
 
-    //开箱、剧情和作物附产物共用落地范围和自动拾取标记。
+    //地标和开箱战利品沿用拾取流程。实体编号从一开始，零表示没有所属营地。
+    pub(crate) fn place_unclaimed_loot(&mut self, item: ResourceId, cell: IVec3) -> usize {
+        let index = crate::scheduler::place_ground_resource(self, item, cell, None, None);
+        self.dropped_items[index].camp_loot = Some(crate::resources::CampLoot {
+            camp: 0, lootable: true, stolen_from: None,
+        });
+        index
+    }
+
+    //剧情和作物附产物在掉落时已有归属。
     pub(crate) fn drop_loot_table(&mut self, owner: u8, origin: IVec3, table: &LootTable) -> (usize, u32) {
+        self.scatter_loot(owner, origin, table, false)
+    }
+
+    //开箱时只标记拾取，工人拿到实物前不能从远处领料。
+    fn scatter_loot(&mut self, owner: u8, origin: IVec3, table: &LootTable, unclaimed: bool) -> (usize, u32) {
         let (items, gold) = self.draw_owned_loot(owner, origin, table);
         let count = items.len();
         let [min, max] = self.resources.vanilla.as_ref().unwrap().treasure.scatter;
@@ -173,11 +187,13 @@ impl GameWorld {
                     && !self.stockpile_lookup.contains_key(p) && !self.is_plot_blocked_by_obstacle(*p)
                     && !self.dropped_items.iter().any(|d| d.cell == *p)
             }).unwrap_or(origin);
-            let index = crate::scheduler::place_owned_resource(self, item, cell, None, Some(owner));
+            let index = if unclaimed { self.place_unclaimed_loot(item, cell) }
+                else { crate::scheduler::place_owned_resource(self, item, cell, None, Some(owner)) };
             self.dropped_items[index].quality = quality;
             self.dropped_items[index].loot_requested_by = Some(owner);
             if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
         }
+        if unclaimed && count != 0 { self.request_hauling(owner); }
         (count, gold)
     }
 

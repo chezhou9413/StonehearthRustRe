@@ -185,8 +185,10 @@ impl GameWorld {
             dialog.portrait = portrait_path(uri);
         }
         let focus = if (233..=236).contains(&dialog.event) { self.slayer_position(owner) } else { Some(self.player_camp(owner)) };
+        let previous = dialog.id;
         dialog.id = self.clan_message(owner, BulletinKind::Quest, title, &message, &dialog.portrait,
             Some(dialog.event), choices, focus.map(|p| p.to_array()));
+        self.bulletins[0].continued_from = (previous != 0).then_some(previous);
         self.towns[owner as usize].story.amberstone_progress.dialogs.push(dialog);
         true
     }

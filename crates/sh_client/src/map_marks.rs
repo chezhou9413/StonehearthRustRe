@@ -11,7 +11,7 @@ pub use gpu::MarkRenderer;
 pub(crate) use landmarks::TerrainPreviews;
 pub(crate) use mining::{MiningShells, mining_preview};
 pub(crate) use paths::draw_citizen_paths;
-pub use ruler::draw_ruler;
+pub use ruler::{draw_ruler, draw_split_ruler};
 pub use terrain::MiningCut;
 pub use zones::{FARM, PASTURE, STOCK, TRAP, zone_marks, zone_preview};
 
@@ -183,7 +183,7 @@ impl MapMarks {
         let Some((corner, u, v, _)) = FACES.into_iter().find(|face| face.3 == normal) else { return };
         //关闭全图格线时仅标出落点旁同一平面上的可见格，不跨过墙角或悬空画格。
         if !self.voxel_grid {
-            let grid = Paint::new([183, 226, 255], 0, 145, 0.035);
+            let grid = Paint::new([108, 118, 126], 0, 96, 0.025);
             for x in -2..=2 {
                 for y in -2..=2 {
                     let p = cell + x * u + y * v;
@@ -196,10 +196,10 @@ impl MapMarks {
         }
         let (u, v, n) = (u.as_vec3(), v.as_vec3(), normal.as_vec3());
         let origin = (cell + corner).as_vec3() + n * 0.012;
-        let rgb = [255, 225, 76];
-        self.visible.push(MarkFace::new(origin, u, v, 15, Paint::new(rgb, 44, 255, 0.085)));
+        let rgb = [208, 177, 107];
+        self.visible.push(MarkFace::new(origin, u, v, 15, Paint::new(rgb, 22, 180, 0.055)));
         let center = origin + (u + v) * 0.5;
-        let ink = Paint::new(rgb, 250, 0, 0.0);
+        let ink = Paint::new(rgb, 185, 0, 0.0);
         for axis in [u, v] {
             self.visible.push(MarkFace::new(center - axis * 0.05, axis * 0.1, n * 0.5, 0, ink));
             self.visible.push(MarkFace::new(center + n * 0.5 - axis * 0.21, axis * 0.42, n * 0.32, 16, ink));
@@ -239,12 +239,12 @@ impl MapMarks {
         let right = Vec3::Y.cross(front);
         let size = (end - base).with_y(0.0);
         let border = if invalid { Paint::new([255, 55, 38], 38, 235, 0.0) }
-            else { Paint::new([93, 225, 255], 32, 235, 0.0) };
+            else { Paint::new([100, 149, 159], 20, 170, 0.0) };
         self.visible.push(MarkFace::new(base, Vec3::X * size.x, Vec3::Z * size.z, 15, border));
         //箭头从正面中点向外，单格家具的箭头不伸到相邻列。
         let center = base + size * 0.5 + front * (size.dot(front.abs()) * 0.5 + 0.12);
         let width = (size.dot(right.abs()) * 0.82).min(1.4);
-        let color = if invalid { [255, 85, 50] } else { [255, 203, 56] };
+        let color = if invalid { [255, 85, 50] } else { [219, 170, 72] };
         self.visible.push(MarkFace::new(center - right * (width * 0.5), right * width, front * 0.72,
             16, Paint::new(color, 245, 0, 0.0)));
     }

@@ -2,7 +2,6 @@ use sh_assets::i18n as lang;
 use crate::{BulletinItem, BulletinKind, GameWorld};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sh_assets::i18n::{resolve_text, t};
 use sh_assets::vanilla::shop::CARAVAN_GIFT;
 
 const DONATION: &str = "town_founding_food_donation";
@@ -54,53 +53,59 @@ impl GameWorld {
         data.monsters_gm.campaigns[rules.campaign_index].encounter(scene)
     }
 
-    //替换信中的远征编号和已确认的城名。
-    fn town_text(&self, owner: u8, text: &str) -> String {
-        let player = self.players.iter().find(|p| p.player_id == owner).unwrap();
+    //城镇与商队按收信玩家的语言显示，在翻译后填入城名、远征编号与回访货单。
+    pub fn bulletin_text(&self, b: &BulletinItem, raw: &str) -> String {
+        let text = lang::resolve_text(raw);
+        let Some(owner) = b.recipient else { return text };
+        if !text.contains("[str(i18n_data.") { return text; }
+        let text = if b.kind == BulletinKind::TradeOffer && b.ref_id.is_none() {
+            self.return_trade_text(owner, b.id, text)
+        } else { text };
         let serial = self.town(owner).serial;
         let suffix = match (serial % 100, serial % 10) {
             (11..=13, _) => "th", (_, 1) => "st", (_, 2) => "nd", (_, 3) => "rd", _ => "th",
         };
-        resolve_text(text).replace("[str(i18n_data.town_serial_number)]", &serial.to_string())
+        let player = self.players.iter().find(|p| p.player_id == owner).unwrap();
+        text.replace("[str(i18n_data.town_serial_number)]", &serial.to_string())
             .replace("[str(i18n_data.english_town_ordinal_suffix)]", suffix)
             .replace("[str(i18n_data.town_name)]", &player.town_name)
     }
 
     //读取本王国的起始页，赠礼对话使用独立的单页节点。
     pub(crate) fn begin_town_letter(&mut self, owner: u8, scene: &str) {
+        self.post_town_page(owner, scene, None, None);
+    }
+
+    //用同一份排序生成选项和响应。跨场景的下一页也保留上一封来信编号。
+    fn post_town_page(&mut self, owner: u8, scene: &str, page: Option<String>, previous: Option<u32>) {
         let Some(data) = self.town_encounter(owner, scene) else {
             log::error!("{}", lang::trf("sim.campaigns_town.town_lack_battle_nodes", &[format_args!("{owner}"), format_args!("{scene}")]));
             return;
         };
-        let page = if matches!(scene, DONATION | CARAVAN_GIFT) { "simple_message" }
-            else { data["dialog_tree_info"]["start_node"].as_str().unwrap() }.to_owned();
-        self.post_town_page(owner, scene, page, None);
-    }
-
-    //用同一份排序生成选项和响应。译文只影响显示，不影响剧情去向。
-    fn post_town_page(&mut self, owner: u8, scene: &str, page: String, previous: Option<u32>) {
-        let data = self.town_encounter(owner, scene).unwrap();
         let donation = matches!(scene, DONATION | CARAVAN_GIFT);
         let info = &data[if donation { "donation_dialog_info" } else { "dialog_tree_info" }];
+        let page = page.unwrap_or_else(|| {
+            if donation { "simple_message".into() } else { info["start_node"].as_str().unwrap().to_owned() }
+        });
         let bulletin = &info["nodes"][&page]["bulletin"];
         let Some(choices) = bulletin["choices"].as_object() else {
             log::error!("{}", lang::trf("sim.campaigns_town.town_s_letter_missing_options", &[format_args!("{owner}"), format_args!("{scene}"), format_args!("{page}")]));
             return;
         };
-        let text = |field: &str| self.town_text(owner, bulletin[field].as_str().unwrap());
+        let text = |field: &str| bulletin[field].as_str().unwrap().to_owned();
         let title = text("title");
         let speaker = text("dialog_title");
         let portrait = bulletin["portrait"].as_str().map(|v| v.trim_start_matches('/').to_owned());
         let portrait_offset = bulletin["portrait_offset"].as_i64().unwrap_or(0) as i32;
         let labels = choices.keys().map(|key| {
-            if key.starts_with("i18n(") { resolve_text(key) } else { t(&key.replace(':', ".")) }
+            if key.starts_with("i18n(") { key.clone() } else { format!("i18n({key})") }
         }).collect();
         let (message, gifts, gold, expires_at) = if donation {
             let data = self.resources.vanilla.clone().unwrap();
             let gift = if scene == CARAVAN_GIFT { &data.caravans.gift }
                 else { &data.town_trials[self.player_kingdom(owner) as usize].gifts.founding };
             let index = self.loot_count([0, gift.messages.len() as u32 - 1]);
-            let message = self.town_text(owner, &gift.messages[index as usize]);
+            let message = gift.messages[index as usize].clone();
             let (items, gold) = self.draw_town_gift(&gift.table, gift.gold);
             let expires = gift.active_hours.map(|hours| self.sim_time + hours * crate::calendar::SIM_SECONDS_PER_HOUR);
             (message, items, gold, expires)
@@ -108,10 +113,9 @@ impl GameWorld {
             (text("message"), Vec::new(), 0, None)
         };
         let kind = if scene == "reembark_dialog" { BulletinKind::Reembark } else { BulletinKind::Quest };
-        self.push_bulletin(kind, title, message, None, labels);
+        self.push_bulletin_for(owner, kind, title, message, None, labels);
         let b = &mut self.bulletins[0];
         b.town_letter = Some(TownLetter { scene: scene.into(), page, portrait_offset, gifts, gold });
-        b.recipient = Some(owner);
         b.portrait_path = portrait;
         b.speaker_name = Some(speaker);
         b.continued_from = previous;
@@ -160,14 +164,14 @@ impl GameWorld {
             if gift.accept[index as usize] {
                 self.give_town_gifts(owner, &letter.gifts, letter.gold);
             }
-            if let Some(next) = next { self.begin_town_letter(owner, &next); }
+            if let Some(next) = next { self.post_town_page(owner, &next, None, Some(b.id)); }
             return;
         }
         let data = self.town_encounter(owner, scene).unwrap();
         let page = &data["dialog_tree_info"]["nodes"][&letter.page]["bulletin"];
         let choice = page["choices"].as_object().unwrap().values().nth(index as usize).unwrap();
         if let Some(next) = choice["next_node"].as_str() {
-            self.post_town_page(owner, scene, next.to_string(), Some(b.id));
+            self.post_town_page(owner, scene, Some(next.to_owned()), Some(b.id));
             return;
         }
         let edge = choice["out_edge"].clone();

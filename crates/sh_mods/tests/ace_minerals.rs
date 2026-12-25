@@ -41,6 +41,18 @@ fn ace_minerals() {
             }
         }
     }
+    //查到地层名称还不够，实际的泥土和岩层必须带有群系特产。
+    for (biome, block, item, weight) in [
+        ("stonehearth:biome:arctic", "dirt", "stone:slate_stone", 0.75),
+        ("stonehearth:biome:arctic", "rock", "clay:shale_clay_mound", 3.0),
+        ("stonehearth:biome:desert", "dirt", "bone:bone_skeleton", 0.1),
+        ("stonehearth:biome:desert", "rock", "bone:bone_material", 1.0),
+    ] {
+        let data = vanilla.ecology.biomes.iter().find(|b| b.id == biome).unwrap();
+        let id = db.resources.find(&format!("stonehearth_ace:resources:{item}")).unwrap();
+        assert!(data.mining_loot_by_kind[block].0.iter().flat_map(|g| &g.items)
+            .any(|i| matches!(&i.reward, Reward::Item(k) if *k == id) && i.weight == weight), "{biome} {block} {item}");
+    }
     let mut sizes = Vec::new();
     for entry in &catalog.entries {
         let ScenarioKind::Brush { brush, mask, translation, .. } = &entry.kind else { continue };

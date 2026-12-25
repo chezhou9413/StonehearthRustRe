@@ -52,6 +52,7 @@ impl BuildingDraft {
             }
         }
         if changed == 0 { return Err(lang::tr("client.build_editor.changeable_squares_range")); }
+        if distance > 0 { self.join_blocks(id, kind); }
         self.regroup_blocks(id, kind);
         self.reflow_preview(before, cache, assets, terrain)?;
         check_geometry(&self.voxels, &self.fixtures, terrain, &assets.resources)?;

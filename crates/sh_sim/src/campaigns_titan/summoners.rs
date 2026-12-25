@@ -95,27 +95,27 @@ impl GameWorld {
         self.towns[owner as usize].story.titan.next_gong_check = self.sim_time + HOUR * rules.gong_check;
         let Some(gong) = self.furniture.iter().find(|f| f.owner == owner && f.built && f.uri == rules.gong) else { return };
         self.towns[owner as usize].story.titan.gong_explained = true;
-        self.gong_instructions(owner, gong.pos.to_array(), false);
+        self.gong_instructions(owner, gong.pos.to_array(), None);
     }
 
     //说明不代替召唤命令，玩家可以先去布置城防。
-    fn gong_instructions(&mut self, owner: u8, pos: [f32; 3], second: bool) {
+    fn gong_instructions(&mut self, owner: u8, pos: [f32; 3], previous: Option<u32>) {
         let data = self.resources.vanilla.clone().unwrap();
         let tree = &data.orc_war.instructions;
         let first = &tree.nodes[&tree.start_node].bulletin;
-        let page = if second {
+        let page = if previous.is_some() {
             let next = first.choices.values().next().unwrap().next_node.as_ref().unwrap();
             &tree.nodes[next].bulletin
         } else { first };
-        let choices = page.choices.keys().map(|key| sh_assets::i18n::t(&key.replace(':', "."))).collect();
-        let title = sh_assets::i18n::resolve_text(&page.title);
-        let message = sh_assets::i18n::resolve_text(&page.message[0]);
-        let id = self.push_bulletin_for(owner, BulletinKind::Quest, title, message, Some(EVT_TITAN_GONG_PROMPT), choices);
+        let choices = page.choices.keys().map(|key| format!("i18n({key})")).collect();
+        let id = self.push_bulletin_for(owner, BulletinKind::Quest, page.title.clone(), page.message[0].clone(),
+            Some(EVT_TITAN_GONG_PROMPT), choices);
         let b = &mut self.bulletins[0];
+        b.continued_from = previous;
         b.focus_pos = Some(pos);
-        b.speaker_name = Some(sh_assets::i18n::resolve_text(&page.dialog_title));
+        b.speaker_name = Some(page.dialog_title.clone());
         b.portrait_path = (!page.portrait.is_empty()).then(|| page.portrait.trim_start_matches('/').to_owned());
-        self.towns[owner as usize].story.titan.gong_page = Some((id, second));
+        self.towns[owner as usize].story.titan.gong_page = Some((id, previous.is_some()));
     }
 
     //公告按实际页码衔接，风暴开始时关闭尚未读完的说明。
@@ -124,9 +124,29 @@ impl GameWorld {
         if let Some(b) = self.bulletins.iter_mut().find(|b| b.id == id) {
             b.resolved = true;
             if !second && self.campaigns.titan.owner != Some(owner) && let Some(pos) = b.focus_pos {
-                self.gong_instructions(owner, pos, true);
+                self.gong_instructions(owner, pos, Some(id));
             }
         }
         true
     }
+}
+
+//召唤战锣两页说明必须属于同一座城，其他战役来信不能抢走下一页。
+#[test]
+#[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
+fn campaign_gong() {
+    use crate::gameplay_tests::campaigns::{towns, check_letter};
+    use crate::campaigns_tribute::scout_letters::Story;
+    let mut w = towns();
+    let pos = w.player_camp(1).to_array();
+    w.gong_instructions(1, pos, None);
+    let first = w.bulletins[0].id;
+    check_letter(&w, first);
+    w.post_scout_letter(1, Story::Khan(crate::campaigns_orcs::Chapter::Intro), pos, None);
+    check_letter(&w, w.bulletins[0].id);
+    w.begin_clan_dialog(1, crate::campaigns_step::EVT_AMBERSTONE_1, "00_sighting_intro");
+    check_letter(&w, w.bulletins[0].id);
+    w.resolve_bulletin(1, first, 0);
+    assert_eq!(w.bulletins[0].continued_from, Some(first));
+    check_letter(&w, w.bulletins[0].id);
 }

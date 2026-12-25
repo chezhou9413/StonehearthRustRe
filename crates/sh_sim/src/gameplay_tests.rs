@@ -2,12 +2,15 @@ use glam::{IVec2, IVec3, Vec3};
 use sh_assets::{AssetDatabase, AssetPaths, loading::Progress, mod_manager::{CORE_ORDER, ModConfig}};
 use crate::{CitizenTask, CritterKind, EmbarkConfig, GameWorld, JobId, VoxelMaterial};
 
+pub(crate) mod campaigns;
+
 //在平地上加载核心玩法，不读取玩家模组列表或存档。
 fn settlement(count: usize) -> GameWorld {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let paths = AssetPaths::resolve(root, None).unwrap();
     let config = ModConfig { active_order: CORE_ORDER.map(str::to_owned).into(), ..Default::default() };
-    let (db, _) = AssetDatabase::load(&paths, "zh-CN", Some(&config), None, &mut Progress::new(&mut |_, _| {})).unwrap();
+    let (db, locales) = AssetDatabase::load(&paths, "zh-CN", Some(&config), None, &mut Progress::new(&mut |_, _| {})).unwrap();
+    locales.commit();
     let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources, db.crops);
     world.is_camp_placed = true;
     for i in 0..count {

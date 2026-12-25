@@ -119,7 +119,7 @@ pub struct AnimalProducts {
     pub rabbit: Product,
     pub wool: Renewal,
     pub eggs: Renewal,
-    pub large_eggs: Renewal,
+    pub large_eggs: Option<Renewal>,
     pub ostrich_family: OstrichFamily,
     pub wild_rabbit: LootTable,
     pub fox: LootTable,
@@ -268,7 +268,9 @@ impl AnimalProducts {
             rabbit: pasture(&src.rabbit, &rabbit)?,
             wool: renewal(reader, &src.sheep, &sheep)?,
             eggs: renewal(reader, &src.poyo, &poyo)?,
-            large_eggs: renewal(reader, &src.ostrich, &ostrich)?,
+            //ACE 将产蛋移到独立的牧场物种。野生个体保留组件时仍须校验产物和周期。
+            large_eggs: ostrich["components"].get("stonehearth:renewable_resource_node")
+                .map(|_| renewal(reader, &src.ostrich, &ostrich)).transpose()?,
             ostrich_family: OstrichFamily::load(reader, &src, &ostrich)?,
             wild_rabbit: small(&src.rabbit, &rabbit)?,
             fox: small(&src.fox, &fox)?,

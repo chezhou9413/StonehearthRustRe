@@ -2,14 +2,48 @@ use sh_assets::i18n as lang;
 use super::{UiState, WorkshopPage};
 use sh_sim::{CraftOrder, CraftOrderMode, JobId, ResolvedRecipe};
 
+//只推荐本城能做且能选种的容器，优先无须另备种子的低等级配方。
+pub(crate) fn planter_source(world: &sh_sim::GameWorld, owner: u8, item: sh_sim::ResourceId)
+    -> Option<(&ResolvedRecipe, String)> {
+    let defs = world.crops.planters.as_ref()?;
+    let (crop, seed, recipe) = defs.crops.iter().enumerate()
+        .filter(|(_, c)| !c.hidden && (c.item == item || c.plant == Some(item)))
+        .filter_map(|(index, crop)| {
+            let recipe = defs.pots.iter().filter(|(_, p)| p.choices.contains(&index))
+                .filter_map(|(uri, _)| world.resources.find(uri))
+                .flat_map(|id| world.workshop_producers(owner, id))
+                .min_by_key(|r| (r.min_level, r.ingredients.len()))?;
+            let seed = crop.seed.filter(|_| !world.crop_known(owner, &crop.key));
+            Some((crop, seed, recipe))
+        }).min_by_key(|(c, seed, r)| (seed.is_some(), c.level, r.min_level, r.ingredients.len()))?;
+    let job = JobId::by_alias(&world.resources, &defs.job)?;
+    let mut hint = lang::trf("ui.workshop.planter_source", &[
+        format_args!("{}", recipe.name), format_args!("{}", crate::ui_hud::planters::label(world, crop)),
+        format_args!("{}", crop.level), format_args!("{}", world.job_display_name(owner, job)),
+    ]);
+    if let Some(seed) = seed {
+        hint.push_str(&lang::trf("ui.workshop.planter_seed", &[format_args!("{}", world.resources.get(seed).display_name)]));
+    }
+    if let Some(plant) = crop.plant {
+        hint.push_str(lang::tr(if plant == item { "ui.workshop.planter_whole" } else { "ui.workshop.planter_pick" }));
+    }
+    Some((recipe, hint))
+}
+
 //找不到现成来源时，按本城种子和职业进度提示最容易种出的原料。
 pub(crate) fn locate_ingredient(world: &sh_sim::GameWorld, owner: u8, choices: &[sh_sim::ResourceId])
     -> Result<sh_sim::farming::IngredientSource, String> {
     world.ingredient_source(owner, choices).map_err(|reason| {
         let problem = crate::ui_hud::harvest_issue(reason);
-        let Some(crop) = world.crops.items.iter().filter(|c| choices.contains(&c.drop_resource))
+        let Some(crop) = world.crops.items.iter().filter(|c| choices.contains(&c.drop_resource) && world.crops.harvestable_field(c.id))
             .min_by_key(|c| (!world.crop_known(owner, &c.key), c.level_requirement, c.ordinal))
-            else { return problem.to_owned() };
+            else {
+                if let Some((_, hint)) = choices.iter().find_map(|&id| planter_source(world, owner, id)) { return hint; }
+                if let Some(&id) = choices.iter().find(|&&id| world.can_forage(id)) {
+                    return lang::trf("ui.workshop.forage_source", &[format_args!("{}", world.resources.get(id).display_name)]);
+                }
+                return problem.to_owned();
+            };
         let name = &crop.display_name;
         let (workers, level) = world.job_staff_stats(owner, JobId::Farmer);
         if !world.crop_known(owner, &crop.key) {

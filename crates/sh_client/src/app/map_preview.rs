@@ -220,7 +220,7 @@ impl RunningState {
             let side = i32::from(self.settings.building_grid_size.clamp(1, 64));
             let lo = IVec2::new(hit.cell.x.div_euclid(side), hit.cell.z.div_euclid(side)) * side;
             marks.ground(lo, lo + IVec2::splat(side - 1), hit.cell.y as f32 + 1.02,
-                15, Paint::new([255, 216, 95], 0, 232, 0.1));
+                15, Paint::new([207, 173, 107], 0, 168, 0.065));
         }
         let clip = cut.clip_height();
         if let Some(remote) = &self.remote_client {

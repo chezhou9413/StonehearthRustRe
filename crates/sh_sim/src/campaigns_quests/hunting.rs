@@ -232,8 +232,7 @@ impl GameWorld {
         }
         if let Some(pos) = sighted {
             let category = if plan.alert { BulletinKind::Alert } else { BulletinKind::Info };
-            let title = sh_assets::i18n::resolve_text(&plan.title);
-            herd.notice = Some(self.push_bulletin(category, title, String::new(), None, Vec::new()));
+            herd.notice = Some(self.push_bulletin(category, plan.title.clone(), String::new(), None, Vec::new()));
             let b = &mut self.bulletins[0];
             b.recipient = plan.owner_only.then_some(owner);
             b.focus_pos = Some(pos);
@@ -241,4 +240,20 @@ impl GameWorld {
         }
         true
     }
+}
+
+//北方联盟迁徙按任务距离进入可达平地，动物和目击通知随队伍一起清理。
+#[test]
+#[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
+fn campaign_hunt() {
+    let mut w = crate::gameplay_tests::campaigns::towns();
+    w.players[1].kingdom_idx = crate::embark::KingdomKind::NorthernAlliance as u8;
+    let data = w.resources.vanilla.clone().unwrap();
+    let plan = data.animal_products.hunting.migrations.iter().find(|m| !m.raid).unwrap();
+    let mut herd = w.spawn_herd(1, plan).unwrap();
+    assert!(!herd.animals.is_empty());
+    w.spatial.battle_wildlife.rebuild(&w.wild_critters, |c| c.id);
+    herd.lifetime_left = 0.0;
+    assert!(!w.update_herd(1, &mut herd, plan, &mut Vec::new()));
+    assert!(herd.animals.is_empty());
 }

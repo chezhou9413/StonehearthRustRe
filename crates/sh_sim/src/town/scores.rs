@@ -94,15 +94,22 @@ impl InventoryLine {
 }
 
 impl GameWorld {
+    //已入库或明确归属的实物保留记录，野外散货不能靠最近城镇的领地划分暴露未探索区域。
+    fn inventory_drop_owner(&self, item: &crate::resources::DroppedItem) -> Option<u8> {
+        let owner = self.drop_owner(item)?;
+        (item.stored_slot.is_some() || item.harvest_owner.is_some() || self.terrain_explored_for(owner, item.pos))
+            .then_some(owner)
+    }
+
     //地面货物、容器、在途物和已部署家具共用一次归属判断。
     pub(crate) fn visit_inventory(&self, mut add: impl FnMut(u8, ResourceId, ItemQuality, u32, bool)) {
         for d in &self.dropped_items {
-            if d.build_voxels == 0 && let Some(owner) = self.drop_owner(d) {
+            if d.build_voxels == 0 && let Some(owner) = self.inventory_drop_owner(d) {
                 add(owner, d.kind, d.quality, 1, false);
             }
         }
         for f in &self.furniture {
-            if f.delivery == Delivery::OnSite && let Some(id) = self.resources.find(&f.uri) {
+            if f.delivery == Delivery::OnSite && !f.unclaimed() && let Some(id) = self.resources.find(&f.uri) {
                 //到场的成品已经离开工人手中，只有安装完毕才计入已摆放数量。
                 add(f.owner, id, f.quality, 1, f.built);
             }
@@ -118,7 +125,7 @@ impl GameWorld {
             }
         };
         for f in &self.furniture {
-            if let Some(st) = &f.storage {
+            if !f.unclaimed() && let Some(st) = &f.storage {
                 for it in st.items.iter().chain(st.installation_claims.iter().map(|(_, item)| item)) {
                     carried(f.owner, it);
                 }
@@ -199,7 +206,7 @@ impl GameWorld {
         });
         //可领数量和位置共用同一次预约核算。箱柜内相邻货位合并到同一位置。
         for (index, d) in self.dropped_items.iter().enumerate() {
-            if d.build_voxels != 0 || self.drop_owner(d) != Some(owner) || d.reserved_by.is_some() { continue; }
+            if d.build_voxels != 0 || self.inventory_drop_owner(d) != Some(owner) || d.reserved_by.is_some() { continue; }
             let line = lines.entry((d.kind, d.quality)).or_default();
             let intact = self.intact_unit(d);
             let edible = d.food.portions > 0 && !d.food.expired(self.tick_count)
@@ -237,7 +244,7 @@ impl GameWorld {
             line.food_portions += portions;
             line.available += count;
         });
-        for f in self.furniture.iter().filter(|f| f.built && f.owner == owner) {
+        for f in self.furniture.iter().filter(|f| f.built && f.owner == owner && !f.unclaimed()) {
             let Some(st) = &f.storage else { continue };
             for it in &st.items {
                 if it.build_voxels != 0 || it.stacks_left == 0 { continue; }

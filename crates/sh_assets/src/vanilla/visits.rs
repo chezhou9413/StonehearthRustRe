@@ -61,6 +61,7 @@ pub struct Visits {
     pub dragon_generator: Generator,
     pub dragon_tier: u8,
     pub castle_distance: [u32; 2],
+    pub castle_radius: i32,
     pub siege_hours: f32,
     pub enemy_counts: [[u32; 2]; 3],
     pub fade_seconds: [u32; 2],
@@ -90,11 +91,14 @@ impl Visits {
             .as_u64().and_then(|v| u8::try_from(v).ok()).ok_or_else(|| invalid("city_tier"))?;
         let siege_hours = dragon("wait_for_duration")?["wait_info"]["duration"].as_str()
             .and_then(parse_duration_hours).filter(|n| n.is_finite() && *n > 0.0).ok_or_else(|| invalid("wait_for_duration"))?;
-        let castle_distance = range(&dragon("spawn_friendly_entities")?["create_camp_info"]["spawn_range"], "spawn_range")?;
+        let site = &dragon("spawn_friendly_entities")?["create_camp_info"];
+        let castle_distance = range(&site["spawn_range"], "spawn_range")?;
+        let castle_radius = site["radius"].as_u64().and_then(|v| u16::try_from(v).ok())
+            .map(i32::from).ok_or_else(|| invalid("spawn_friendly_entities.radius"))?;
         let enemies = &dragon("spawn_enemy_entities")?["create_mission_info"]["mission"]["members"];
         let group = |name: &str| range(&enemies[name]["from_population"], name);
         let enemy_counts = [group("wolf_skeleton")?, group("skeletons")?, group("skeleton_giant")?];
         let fade_seconds = range(&dragon("destroy_egg")?["destroy_entity_info"]["random_delay"], "destroy_egg.random_delay")?;
-        Ok(Self { cats, cat_generator, dragon_generator, dragon_tier, castle_distance, siege_hours, enemy_counts, fade_seconds })
+        Ok(Self { cats, cat_generator, dragon_generator, dragon_tier, castle_distance, castle_radius, siege_hours, enemy_counts, fade_seconds })
     }
 }

@@ -62,14 +62,14 @@ impl GameWorld {
         true
     }
 
-    //波约鸟和鸵鸟在资源恢复时自行下蛋，巨鸭的同名配置位于实体数据而非组件。
+    //野生和孵化成年的鸵鸟共用成年实体的产蛋规则，宠物和牧场按各自的定义结算。
     pub(super) fn step_eggs(&mut self) {
         let Some(data) = self.resources.vanilla.clone() else { return; };
         let products = &data.animal_products;
         let birds = self.wild_critters.iter().filter_map(|w| match w.kind {
-            CritterKind::Ostrich => Some((w.id, w.pos, &products.large_eggs, None, false, None)),
+            CritterKind::Ostrich => Some((w.id, w.pos, products.large_eggs.as_ref()?, None, false, None)),
             CritterKind::TownOstrich(owner) if w.growth_left == 0.0 =>
-                Some((w.id, w.pos, &products.large_eggs, None, false, Some(owner))),
+                Some((w.id, w.pos, products.large_eggs.as_ref()?, None, false, Some(owner))),
             CritterKind::ShopPet(kind, _) if kind == products.ostrich_family.pet && w.pet_of.is_some() =>
                 Some((w.id, w.pos, &products.ostrich_family.pet_eggs, None, w.pet_malnourished(&self.resources),
                     self.pet_owner(w).map(|c| c.owner))),

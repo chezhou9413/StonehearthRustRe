@@ -137,6 +137,7 @@ pub struct VulkanRenderer {
     released_chunks: Vec<usize>,
     cut_meshes: terrain_cut::CutMeshes,
     pub(crate) edited_site: Option<u32>,
+    pub(crate) show_designs: bool,
     draft_preview_mesh: Option<GpuMesh>,
     sky_clouds: crate::clouds::SkyCloudLayer,
     highlight_box: GpuMesh,
@@ -144,6 +145,11 @@ pub struct VulkanRenderer {
 }
 
 impl VulkanRenderer {
+    //未开工的方案只在设计器内显示。编辑副本已经绘制时不再显示原方案。
+    pub(crate) fn plan_visible(&self, site: &sh_sim::ConstructionSite) -> bool {
+        site.phase != ConstructionPhase::Designing || (self.show_designs && self.edited_site != Some(site.id))
+    }
+
     //提取本帧的泰坦音效挂点。
     pub fn take_titan_cue(&mut self) -> Option<(&'static str, Vec3)> {
         self.titan.take_cue()
@@ -210,6 +216,7 @@ impl VulkanRenderer {
             released_chunks: Vec::new(),
             cut_meshes: Default::default(),
             edited_site: None,
+            show_designs: false,
             draft_preview_mesh: None,
             sky_clouds: crate::clouds::SkyCloudLayer::new(),
             highlight_box,
@@ -465,14 +472,16 @@ impl VulkanRenderer {
             if !f.built { continue; }
             let lit = f.is_lamp_lit(is_dark, &world.terrain);
             let entry = assets.catalog.get(&f.uri);
+            let workshop = particles.workshop_lights(motion, f);
             //切层时灯光和已发出的粒子跟随灯具显隐，镜头外的灯仍能照亮画面。
-            let pos = if lit {
+            if lit {
                 if !self.mining_cut.entity_visible(f.cell)
                     || !self.building_cut.fixture_visible(f, entry) { continue; }
                 self.scene.visible_lamps.insert(f.id);
+            }
+            let pos = if lit || workshop.is_some() {
                 world.resources.fixture_position(&f.uri, f.pos, f.yaw)
             } else { f.pos };
-            let workshop = particles.workshop_lights(motion, f);
             if workshop.is_some() || lit || f.titan_ward.is_some() {
                 let lights = workshop.unwrap_or_else(|| particles.lights(&f.uri));
                 let rotation = Quat::from_rotation_y(f.yaw);
@@ -562,8 +571,9 @@ impl VulkanRenderer {
         };
 
         self.instance_staging.clear();
-        let dim_terrain = world.ace_enabled() && self.graphics.enable_building_filter && (draft.is_some() || template.is_some());
-        let terrain_tint = if dim_terrain { 0.72 } else { 1.0 };
+        let terrain_tint = if !self.show_designs { 1.0 }
+            else if !world.ace_enabled() { 0.84 }
+            else if self.graphics.enable_building_filter { 0.72 } else { 1.0 };
         self.instance_staging.push(InstanceRaw {
             model: Mat4::IDENTITY.to_cols_array_2d(),
             tint: [terrain_tint, terrain_tint, terrain_tint, 0.0],
@@ -1057,14 +1067,15 @@ impl VulkanRenderer {
         };
         //设计中的实体写入场景深度，门窗与家具不会透过外墙叠在一起。
         let mut designed = SelectionInstances::default();
+        let plan_tint = [0.88, 0.87, 0.84, 0.0];
         let design_tint = |uri: &str| {
             if world.resources.find(uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref())
-                .is_some_and(|spec| spec.door.is_some()) { [1.48, 1.12, 0.60, 0.0] }
-            else { [0.94, 1.0, 1.04, 0.0] }
+                .is_some_and(|spec| spec.door.is_some()) { [1.05, 0.86, 0.54, 0.0] }
+            else { plan_tint }
         };
         let mut blueprint = None;
         if let Some(template) = template {
-            let tint = if template.valid { [0.90, 0.98, 1.05, 0.0] } else { [1.5, 0.28, 0.22, 0.0] };
+            let tint = if template.valid { plan_tint } else { [1.5, 0.28, 0.22, 0.0] };
             if let Some(mesh) = template.mesh {
                 blueprint = Some((mesh, Mat4::from_translation(template.origin.as_vec3()), tint));
             }
@@ -1953,11 +1964,11 @@ impl VulkanRenderer {
         frame_u.preview_start = ov_start;
         //保留施工进度的半透明标记，已保存的设计与编辑中的草图共用实体材质。
         for site in world.unfinished_buildings() {
-            if self.edited_site == Some(site.id) && site.phase == ConstructionPhase::Designing { continue; }
+            if !self.plan_visible(site) { continue; }
             if !main_frustum.intersects_aabb(site.origin.as_vec3() - Vec3::ONE, (site.origin + site.size).as_vec3() + Vec3::ONE) { continue; }
             let target = SelectedTarget::Building(site.id);
             let designing = site.phase == ConstructionPhase::Designing;
-            let tint = if designing { [0.88, 0.97, 1.05, 0.0] }
+            let tint = if designing { plan_tint }
                 else if selection.selected == Some(target) { [0.48, 0.82, 1.0, 0.38] } else { [0.52, 0.85, 1.0, 0.25] };
             for mesh in self.scene.buildings.planned(site.id) {
                 if designing { designed.push(mesh, Mat4::IDENTITY, tint); }
@@ -2021,7 +2032,7 @@ impl VulkanRenderer {
             overlay_draws.push(InstancedDraw::new(&self.highlight_box, ov_start..ov_end));
         }
         if draft.is_some() && let Some(ref mesh) = self.draft_preview_mesh {
-            blueprint = Some((mesh, Mat4::IDENTITY, [0.94, 1.0, 1.04, 0.0]));
+            blueprint = Some((mesh, Mat4::IDENTITY, plan_tint));
         }
         //仅给当前蓝图的体素表面描线，家具、标记和其他工地沿用原来的着色。
         if let Some((mesh, model, tint)) = blueprint {

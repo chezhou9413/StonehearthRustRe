@@ -62,8 +62,9 @@ impl GameWorld {
     }
 
     //先写完整地形，再让树干、摆件和水石登记碰撞。读档和客机从实体快照恢复，不重复抽取。
-    pub(crate) fn place_landmark_entities(&mut self, owner: u8, markers: impl IntoIterator<Item = Marker>) -> bool {
+    pub(crate) fn place_landmark_entities(&mut self, caster: Option<u8>, markers: impl IntoIterator<Item = Marker>) -> bool {
         let Some(data) = self.resources.vanilla.clone() else { return false; };
+        let owner = caster.unwrap_or(0);
         let mut changed = false;
         for Marker { cell, color, angle } in markers {
             if cell.y < 1 || self.terrain.is_blocked(cell.x, cell.y, cell.z)
@@ -119,13 +120,21 @@ impl GameWorld {
                     }
                 }
                 LandmarkSpawn::Item(id) => {
-                    place_owned_resource(self, id, cell, None, Some(owner));
+                    if caster.is_some() {
+                        place_owned_resource(self, id, cell, None, caster);
+                    } else {
+                        self.place_unclaimed_loot(id, cell);
+                    }
                     changed = true;
                 }
                 LandmarkSpawn::Fixture(id) => {
                     let item = self.resources.get(id);
                     let blocks = item.meta.furniture.as_ref().is_some_and(|s| s.blocks_walk);
+                    let index = self.furniture.len();
                     self.dev_instant_place_furniture(owner, item.uri.clone(), cell, yaw, blocks);
+                    if caster.is_none() {
+                        self.furniture[index].delivery = crate::installation::Delivery::Landmark;
+                    }
                     changed = true;
                 }
             }

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::building_template::{BuildMaterial, BuildVoxelKind, CompiledBlueprint, WallView};
+use sh_assets::vanilla::items::{FurnitureSpec, WorkshopSpec};
 
 use crate::storage::{ContainerStorage, ItemQuality};
 
@@ -468,6 +469,11 @@ pub struct PlacedFurniture {
 }
 
 impl PlacedFurniture {
+    //地图自带的摆件和未开启的宝箱尚未交付给城镇。
+    pub(crate) fn unclaimed(&self) -> bool {
+        self.treasure.is_some() || self.delivery == crate::installation::Delivery::Landmark
+    }
+
     //底座和可装填炮台已经核对过占地，只重建与武器相关的状态。
     fn set_gizmo(&mut self, def: &sh_assets::defs::ResourceDef) {
         self.siege_is_turret = def.meta.turret_base;
@@ -581,15 +587,20 @@ impl PlacedFurniture {
             }
     }
 
-    //台面材料与完工效果共用桌面落点。
-    pub fn work_surface(&self, catalog: &sh_assets::defs::ResourceCatalog) -> Vec3 {
-        let offset = catalog.find(&self.uri)
-            .and_then(|id| catalog.get(id).meta.furniture.as_ref()?.workshop.as_ref()?.drop_offset)
-            .unwrap_or(Vec3::Y);
-        self.pos + glam::Quat::from_rotation_y(self.yaw) * offset
+    //操作区和台面都依赖工位所属家具的区域原点。
+    pub(crate) fn workshop_spec<'a>(&self, catalog: &'a sh_assets::defs::ResourceCatalog) -> Option<(&'a FurnitureSpec, &'a WorkshopSpec)> {
+        let spec = self.shape(catalog)?;
+        Some((spec, spec.workshop.as_ref()?))
     }
 
-    //以家具锚点旋转局部体素，操作格和碰撞格共用朝向。
+    //台面落点跟随实体挂点和摆放角度，模型自身的美术转向不参与计算。
+    pub fn work_surface(&self, catalog: &sh_assets::defs::ResourceCatalog) -> Vec3 {
+        let Some((spec, bench)) = self.workshop_spec(catalog) else { return self.pos + Vec3::Y };
+        spec.fixture_position(self.pos, self.yaw)
+            + glam::Quat::from_rotation_y(self.yaw) * bench.drop_offset.unwrap_or(Vec3::Y)
+    }
+
+    //按家具朝向旋转局部方向和相对锚点的偏移。
     pub fn rotate_offset(&self, p: IVec3) -> IVec3 {
         let turns = (self.yaw / std::f32::consts::FRAC_PI_2).round() as i32;
         match turns.rem_euclid(4) {

@@ -36,9 +36,28 @@ impl BulletinItem {
 }
 
 impl GameWorld {
+    //多人地图上的同名营地可能属于不同战役，通知和营地列表均注明对应的城镇。
+    pub fn campaign_title(&self, owner: u8, title: String) -> String {
+        if self.players.len() > 1 && let Some(p) = self.players.iter().find(|p| p.player_id == owner) {
+            format!("{} · {title}", p.town_name)
+        } else { title }
+    }
+
+    //战斗消息可由各玩家分别查看和关闭，私人任务的答复仍只属于收件城镇。
+    pub(crate) fn post_wave_alert(&mut self, owner: u8, wave: u32, owner_only: bool, title: String,
+        message: String, pos: [f32; 3]) {
+        let title = self.campaign_title(owner, title);
+        self.push_bulletin(BulletinKind::Alert, title, message, None, Vec::new());
+        let b = &mut self.bulletins[0];
+        b.recipient = owner_only.then_some(owner);
+        b.raid_wave = Some(wave);
+        b.focus_pos = Some(pos);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+    }
+
     //普通袭击按城镇累计，酋长派出的掠夺队使用本次剧情的出发次序。
     pub(crate) fn announce_raid(&mut self, owner: u8, wave: u32, progress: Option<(u8, u8)>,
-        title: String, message: String, pos: [f32; 3]) {
+        title: String, message: String, pos: [f32; 3], owner_only: bool) {
         let mut units = self.hostiles.iter().filter(|h| h.wave_id == wave && h.hp > 0.0);
         let Some(lead) = units.next() else { return };
         let mut kind = lead.kind;
@@ -48,20 +67,16 @@ impl GameWorld {
             if h.kind.is_boss() { kind = h.kind; }
         }
         let number = if let Some((n, total)) = progress {
-            lang::trf("sim.bulletin.goblin_plundered_i_don_t", &[format_args!("{n}"), format_args!("{total}")])
+            lang::message("sim.bulletin.goblin_plundered_i_don_t", &[format_args!("{n}"), format_args!("{total}")])
         } else {
             let town = self.town_mut(owner);
             town.raid_number += 1;
-            lang::trf("sim.bulletin.i_don_t_think_so", &[format_args!("{}", town.raid_number)])
+            lang::message("sim.bulletin.i_don_t_think_so", &[format_args!("{}", town.raid_number)])
         };
-        let mut detail = lang::trf("sim.bulletin.discovery_enemy", &[format_args!("{}", kind.localized_label()), format_args!("{count}")]);
+        let mut detail = lang::message("sim.bulletin.discovery_enemy", &[format_args!("i18n({})", kind.i18n_key()), format_args!("{count}")]);
         if !message.is_empty() { detail.push('\n'); detail.push_str(&message); }
-        self.push_bulletin_for(owner, BulletinKind::Alert, format!("{number} · {title}"), detail, None, Vec::new());
-        let b = &mut self.bulletins[0];
-        b.raid_wave = Some(wave);
-        b.portrait_path = Some(kind.qb_path_for_biome(self.biome).to_owned());
-        b.focus_pos = Some(pos);
-        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        self.post_wave_alert(owner, wave, owner_only, format!("{number} · {title}"), detail, pos);
+        self.bulletins[0].portrait_path = Some(kind.qb_path_for_biome(self.biome).to_owned());
     }
 
     //单独投递剧情和任务，旁观的盟友不接收也不能代为答复。
@@ -114,6 +129,7 @@ impl GameWorld {
         self.bulletins.retain(|b| {
             if b.resolved || b.expires_at.is_some_and(|time| time <= self.sim_time) { return false; }
             if let Some(id) = b.quest_id && !quests.iter().any(|q| q.id == id) { return false; }
+            if let Some(wave) = b.raid_wave && !self.hostiles.iter().any(|h| h.wave_id == wave && h.hp > 0.0) { return false; }
             if let Some(id) = b.zoom_to_citizen {
                 return self.citizens.iter().any(|c| c.id == id)
                     || self.campaigns.expeditions.iter().any(|(_, crew)| crew.iter().any(|c| c.id == id));

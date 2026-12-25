@@ -514,7 +514,8 @@ impl GameWorld {
             }
         }
         let c = &mut self.citizens[i];
-        let mut pos = c.pos.to_array();
+        let from = c.pos;
+        let mut pos = from.to_array();
         let following = !c.path.is_empty();
         let moved = step_along_voxel_path(&self.terrain, &mut pos, &mut c.yaw, &mut c.path, speed, dt);
         c.pos = Vec3::from_array(pos);
@@ -527,7 +528,7 @@ impl GameWorld {
             let pose = if !moved { c.combat_idle_anim() }
                 else if self.terrain.is_deep_water_swim(p.x, p.y, p.z) { AnimState::Swim }
                 else { AnimState::Run };
-            c.set_anim(pose, false);
+            c.move_anim(pose, from);
         }
     }
 
@@ -887,7 +888,7 @@ impl GameWorld {
                         }
                     }
                     self.citizens[i].path.clear();
-                    self.citizens[i].set_anim(stance, false);
+                    self.citizens[i].move_anim(stance, cpos);
                 }
             } else if siege && (!self.siege_exclusions(&self.citizens[i]).is_empty()
                 || party_target.is_some_and(|goal| goal.distance_squared(cpos) <= arrival_sq)) {

@@ -1,10 +1,9 @@
 use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::{VanillaData, raids::wild::{Kind, Rules, Site, Sorties}};
 
-use crate::{BulletinKind, CampKind, GameWorld};
+use crate::{CampKind, GameWorld};
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::campaigns_step::CampRaider;
 use crate::campaigns_tribute::scouts::{footprint, prop};
@@ -185,9 +184,7 @@ impl GameWorld {
                 && let Some(m) = members.find(|h| h.hp > 0.0 && (h.target_citizen.is_some() || h.hp < h.max_hp)) {
                 let pos = m.pos;
                 s.sighted = true;
-                self.push_bulletin_for(owner, BulletinKind::Alert, resolve_text(title), s.kind.label().into(), None, Vec::new());
-                self.bulletins[0].focus_pos = Some(pos);
-                self.rev_world_state = self.rev_world_state.wrapping_add(1);
+                self.post_wave_alert(owner, s.wave, site.only_notify_owner, title.clone(), s.kind.label().into(), pos);
             }
             if active && let (Some(camp), Some(sorties)) = (s.camp, &site.raids) {
                 s.sortie(self, owner, camp, sorties, modifier, waves);

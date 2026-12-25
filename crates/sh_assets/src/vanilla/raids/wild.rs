@@ -60,6 +60,7 @@ pub struct Site {
     pub stores: Vec<CampStockpile>,
     pub raids: Option<Sorties>,
     pub alert: Option<String>,
+    pub only_notify_owner: bool,
 }
 
 //夜间忍者先等待指定时刻，其他队伍随生成器出发。
@@ -182,9 +183,10 @@ impl Rules {
                     biome: biome["value"].as_str().map(|id| (id.to_owned(), biome["type"] == "deny_if_not")),
                     excluded_kingdom,
                     delay, at_clock, distance: range(&info["spawn_range"], key)?,
-                    radius: info.get("radius").map(number).transpose()?.unwrap_or(0),
+                    radius: info.get("radius").map(number).transpose()?.unwrap_or(7),
                     fire: None, stores: Vec::new(), groups: Vec::new(), raids: None,
                     alert: data["combat_bulletin"]["title"].as_str().map(str::to_owned),
+                    only_notify_owner: data["only_notify_owner"] == true,
                 };
                 if kind != Kind::Crypt {
                     let members = data.get("citizens").or_else(|| data.get("members")).and_then(Value::as_object);

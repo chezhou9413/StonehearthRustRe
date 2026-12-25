@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use glam::{IVec3, Vec3};
 use sh_assets::AssetDatabase;
 use sh_assets::building_template::BlueprintFixture;
-use sh_sim::{ConstructionPhase, GameWorld, ResourceId};
+use sh_sim::{GameWorld, ResourceId};
 
 use crate::camera::Frustum;
 use crate::model_cache::ModelCache;
@@ -275,7 +275,7 @@ impl VulkanRenderer {
             if models.ensure_resource_mesh(device, assets, kind) { resources -= 1; }
         }
         for site in world.unfinished_buildings() {
-            if self.edited_site == Some(site.id) && site.phase == ConstructionPhase::Designing { continue; }
+            if !self.plan_visible(site) { continue; }
             if !main.intersects_aabb(
                 site.origin.as_vec3() - Vec3::ONE, (site.origin + site.size).as_vec3() + Vec3::ONE,
             ) { continue; }

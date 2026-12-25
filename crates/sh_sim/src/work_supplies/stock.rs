@@ -60,7 +60,7 @@ impl GameWorld {
     pub(crate) fn unavailable_cabinets(&self) -> HashSet<u32> {
         self.furniture.iter().filter_map(|f| match f.delivery {
             crate::installation::Delivery::Relocating(id) if !f.built => Some(id),
-            _ if f.storage.is_some() && (f.should_restock || self.dismantling_fixture(f)) => Some(f.id),
+            _ if f.storage.is_some() && (f.unclaimed() || f.should_restock || self.dismantling_fixture(f)) => Some(f.id),
             _ => None,
         }).collect()
     }
@@ -191,7 +191,8 @@ impl GameWorld {
         }
         let held_food = food::food_holds(self, owner, container, meals, &mut graded);
         self.furniture.iter().enumerate()
-            .filter(move |(_, f)| f.built && f.owner == owner && container.is_none_or(|id| id == f.id))
+            .filter(move |(_, f)| f.built && f.owner == owner && !f.unclaimed()
+                && container.is_none_or(|id| id == f.id))
             .filter_map(|(fi, f)| Some((fi, f.id, f.storage.as_ref()?)))
             .flat_map(|(fi, id, st)| st.items.iter().enumerate().map(move |(si, it)| (fi, id, si, it)))
             .filter_map(move |(furniture, id, slot, it)| {

@@ -293,14 +293,16 @@ pub(super) fn draw_notifications(
         let alpha = if !b.sticky() && age > 4.0 {
             0.5 + 0.5 * ((age - 4.0) * std::f32::consts::TAU).cos()
         } else { 1.0 };
+        let title = world.bulletin_text(b, &b.title);
+        let body = world.bulletin_text(b, &b.message);
         let response = if let Some(rows) = notices.as_deref_mut() {
             let path = b.portrait_path.clone().unwrap_or_else(|| format!("{IMAGES}/{}_icon.png", icon(b)));
-            let message = preview_text(&lang::resolve_text(&b.message), 120);
-            rows.row(ctx, tex, assets, Id::new(("sh_notice", b.id)), &path, &lang::resolve_text(&b.title), &message,
+            let message = preview_text(&body, 120);
+            rows.row(ctx, tex, assets, Id::new(("sh_notice", b.id)), &path, &title, &message,
                 alert, alpha, pulse(age)).on_hover_cursor(CursorIcon::PointingHand)
         } else {
             let above = alert && state.notifications.slots[0].is_some();
-            banner(ctx, tex, assets, b, age, above, alpha)
+            banner(ctx, tex, assets, b, &title, &body, age, above, alpha)
         };
         hover_sound(&response, actions);
         if response.secondary_clicked() {
@@ -318,7 +320,7 @@ pub(super) fn draw_notifications(
 //横幅由原图边框、四十五像素徽章和描边标题组成，避开右上时钟区域。
 fn banner(
     ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, b: &BulletinItem,
-    age: f32, above: bool, alpha: f32,
+    title: &str, body: &str, age: f32, above: bool, alpha: f32,
 ) -> egui::Response {
     let screen = ctx.available_rect();
     let scale = (screen.width() / 598.0).min(screen.height() / 470.0).min(1.0);
@@ -352,14 +354,14 @@ fn banner(
                 paint_icon_contain(ui.painter(), rect, &image, Color32::WHITE);
             }
             let max_title_w = 547.0;
-            let width = ui.painter().layout_no_wrap(lang::resolve_text(&b.title), control_font(24.0), ink).size().x.max(1.0);
+            let width = ui.painter().layout_no_wrap(title.to_owned(), control_font(24.0), ink).size().x.max(1.0);
             let font_px = (24.0 * (max_title_w / width).min(1.0)).clamp(13.0, 24.0) * zoom;
             let title_clip = frame.shrink2(vec2(18.0 * zoom, 6.0 * zoom)).intersect(screen);
             paint_outlined_text(
                 &ui.painter().with_clip_rect(title_clip),
                 center + vec2(0.0, 8.0) * zoom,
                 Align2::CENTER_CENTER,
-                &lang::resolve_text(&b.title),
+                title,
                 control_font(font_px),
                 ink,
                 1.5 * zoom,
@@ -369,7 +371,7 @@ fn banner(
             let tip = if b.message.is_empty() {
                 hint.to_owned()
             } else {
-                format!("{}\n{}", preview_text(&lang::resolve_text(&b.message), 140), hint)
+                format!("{}\n{}", preview_text(body, 140), hint)
             };
             response.on_hover_text(tip)
         }).inner

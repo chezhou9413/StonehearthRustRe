@@ -92,11 +92,15 @@ fn minutes(name: &str, text: &str) -> Result<f32> {
 impl WorkshopRules {
     //复用已经合并补丁的常量，避免在核心包里再维护一套相同数值。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, constants: &Value) -> Result<Self> {
-        let settings: WorkshopSettings = registry.definition(vfs, "sh_core:workshop")?;
+        let mut settings: WorkshopSettings = registry.definition(vfs, "sh_core:workshop")?;
         if !settings.groggy_speed_multiplier.is_finite() || settings.groggy_speed_multiplier <= 0.0 {
             return Err(AssetError::Definition(lang::tr("assets.vanilla.sh_core_workshop_groggy_speed").into()));
         }
-        super::recipes::check_grants("sh_core:workshop.geomancer_unlocks", &settings.geomancer_unlocks)?;
+        if registry.summaries().iter().any(|m| m.namespace == "stonehearth_ace") {
+            settings.geomancer_unlocks = super::recipes::geomancer_grants(vfs, registry)?;
+        } else {
+            super::recipes::check_grants("sh_core:workshop.geomancer_unlocks", &settings.geomancer_unlocks)?;
+        }
         super::recipes::check_grants("sh_core:workshop.titan_ward_unlocks", &settings.titan_ward_unlocks)?;
         let crafting = &constants["crafting"];
         let delay = |key: &str| -> Result<WorkshopDelay> {

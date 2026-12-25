@@ -75,19 +75,13 @@ impl GameWorld {
         self.towns.iter().flat_map(|town| &town.caravans.offers).flat_map(|offer| &offer.held)
     }
 
-    //每小时更新等待公告，回访当天检查库存，首访和回访的答复窗口分别倒计时。
+    //回访当天检查库存，首访和回访的答复窗口分别倒计时。
     pub(super) fn step_return_trades(&mut self, owner: u8, hours: f32) {
         let mut trades = std::mem::take(&mut self.town_mut(owner).caravans.offers);
         for i in (0..trades.len()).rev() {
             let trade = &mut trades[i];
-            let before = trade.hours.ceil();
             trade.hours -= hours;
-            if trade.hours > 0.0 {
-                if trade.phase == Phase::Waiting && trade.hours.ceil() != before {
-                    trade.update_notice(self, owner);
-                }
-                continue;
-            }
+            if trade.hours > 0.0 { continue; }
             self.bulletins.retain(|b| b.id != trade.bulletin);
             if trade.phase == Phase::Waiting {
                 trade.arrive(self, owner);
@@ -126,4 +120,41 @@ impl GameWorld {
             trade.refund(self, owner);
         }
     }
+}
+
+//用真实商队报价验证断线前后的三个计时阶段，房主不代收访客的货物。
+#[test]
+#[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
+fn campaign_trader() {
+    use crate::gameplay_tests::campaigns::{towns, check_letter};
+    let mut w = towns();
+    let data = w.resources.vanilla.clone().unwrap();
+    let key = "returning_trader_encounter";
+    let scene = data.monsters_gm.campaigns[data.caravans.schedule(false).campaign_index].encounter_by_edge(key).unwrap();
+    let id = w.offer_return_trade(1, key, scene, None, None).unwrap();
+    let pause = |w: &mut GameWorld, id| {
+        let before = w.town(1).caravans.offers[0].hours;
+        w.players[1].online = false;
+        w.step_caravans(240.0);
+        w.players[1].online = true;
+        check_letter(w, id);
+        assert_eq!(w.town(1).caravans.offers[0].hours, before);
+    };
+    pause(&mut w, id);
+    w.resolve_bulletin(1, id, 0);
+    let order = &w.town(1).caravans.offers[0];
+    let (want, count, waiting, hours) = (order.want, order.count, order.bulletin, order.hours);
+    assert_eq!(w.bulletins[0].continued_from, Some(id));
+    pause(&mut w, waiting);
+    w.land_supplies(1, [2, 6], &[(want, count as usize, ItemQuality::Normal)]);
+    w.step_caravans(hours);
+    let order = &w.town(1).caravans.offers[0];
+    assert_eq!(order.phase, Phase::Ready);
+    let ready = order.bulletin;
+    pause(&mut w, ready);
+    w.resolve_bulletin(0, ready, 0);
+    assert_eq!(w.town(1).caravans.offers[0].held.len(), count as usize);
+    w.resolve_bulletin(1, ready, 1);
+    assert_eq!(w.owned_count(1, want), count);
+    assert!(w.town(1).caravans.offers.is_empty());
 }

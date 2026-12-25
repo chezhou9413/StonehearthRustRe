@@ -514,6 +514,16 @@ pub enum AnimState {
 }
 
 impl AnimState {
+    //原版炉民脚掌着地段的平均后移速度，按每秒 30 帧、每格 10 个模型单位换算。
+    pub(crate) fn stride_speed(self) -> Option<f32> {
+        match self {
+            Self::Walk | Self::CarryWalk => Some(2.14),
+            Self::PatrolWalk => Some(1.59),
+            Self::Run | Self::Panic => Some(7.46),
+            _ => None,
+        }
+    }
+
     //按目标高度选择的三种抱起动作共用交接时机。
     pub fn is_pickup(self) -> bool {
         matches!(self, Self::CarryPickup | Self::CarryPickupMid | Self::CarryPickupHigh)
@@ -1491,6 +1501,15 @@ impl Citizen {
         }
         world.decay_stage(self.carrying?, self.carrying_food)?.model.as_deref()
     }
+    //脚步跟随实际水平位移，减速、加速和抵达终点的不足一步都按走过的距离计算。
+    pub(crate) fn move_anim(&mut self, next: AnimState, from: Vec3) {
+        let speed = next.stride_speed();
+        self.set_anim(next, self.anim_state != next && speed.is_some());
+        if let Some(speed) = speed {
+            self.anim_time += (self.pos - from).with_y(0.0).length() / speed;
+        }
+    }
+
     //切换动作时平滑混合姿态，清理被打断的出手。
     pub fn set_anim(&mut self, next: AnimState, reset_time: bool) {
         if self.anim_state != next {

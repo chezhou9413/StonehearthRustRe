@@ -9,7 +9,7 @@ mod engineer;
 mod field;
 mod guide;
 mod meal;
-mod planters;
+pub(crate) mod planters;
 mod activities;
 mod extensions;
 pub(crate) mod care;
@@ -144,7 +144,8 @@ pub fn draw_original_unit_frame(
             let ready = node.can_harvest(&world.resources);
             let next = world.next_plant_growth(node);
             let whole = node.transplant_item(&world.resources, world.biome, owner);
-            let fixed = node.kind.harvest_products(&world.resources, world.biome).next();
+            let fixed = node.harvest_products(&world.resources, world.biome).next();
+            let plant = plant.filter(|p| !node.clear_permanently || p.timber.is_none());
             let extras = plant.map_or(&[][..], |p| p.extra_items.as_slice());
             let gold = plant.is_some_and(|p| p.extra_gold);
             let icon = crate::model_cache::harvest_portrait(assets, world, node)
@@ -154,7 +155,7 @@ pub fn draw_original_unit_frame(
             } else if !ready && next.is_some() {
                 lang::tr("ui.hud.growing_yet_able_collect").to_owned()
             } else if fixed.is_some() || !extras.is_empty() || gold {
-                let mut detail = node.kind.harvest_products(&world.resources, world.biome)
+                let mut detail = node.harvest_products(&world.resources, world.biome)
                     .map(|id| world.resources.get(id).display_name.as_str()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
                 let mut first = true;
                 let names = extras.iter().filter(|id| !plant.is_some_and(|p| p.guaranteed.contains(id)))
@@ -490,6 +491,7 @@ pub fn draw_original_unit_frame(
                 if d.clear_requested_by.is_some() { lang::tr("ui.hud.waiting_clearance") }
                 else if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
                 else if remote { lang::tr("ui.hud.materials_other_towns") }
+                else if d.camp_loot.is_some_and(|loot| loot.camp == 0) { lang::tr("ui.hud.unclaimed_loot") }
                 else if d.camp_loot.is_some() { lang::tr("ui.hud.camp_loot") }
                 else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
                 else if tonic.is_some() && world.drop_owner(d) == Some(owner) { lang::tr("ui.hud.reagents_used_cover_city_s") }
@@ -792,7 +794,9 @@ pub fn draw_original_unit_frame(
                     if b.reserved_by.is_some() { lang::tr("ui.hud.other_organiser") } else { lang::tr("ui.hud.waiting_close") }
                 } else if b.built && is_bed && b.owner == owner {
                     world.bed_change_problem(owner, b).unwrap_or(lang::tr("ui.hud.free_adjustable_bed_use"))
-                } else if b.built { lang::tr("ui.hud.placed") } else { match b.delivery {
+                } else { match b.delivery {
+                    sh_sim::installation::Delivery::Landmark => lang::tr("ui.hud.landmark_fixture"),
+                    _ if b.built => lang::tr("ui.hud.placed"),
                     sh_sim::installation::Delivery::AwaitingReplacement if b.owner == owner && world.installation_stock(owner, &b.uri) > 0 =>
                         lang::tr("ui.hud.same_product_waiting_workers_delivery"),
                     sh_sim::installation::Delivery::AwaitingReplacement => lang::tr("ui.hud.waiting_same_product_completed_automatically"),

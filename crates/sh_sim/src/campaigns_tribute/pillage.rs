@@ -1,6 +1,5 @@
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use sh_assets::i18n::resolve_text;
 use sh_assets::vanilla::goblin_tribute::{Army, Invasion, Rank};
 
 use super::{GameWorld, MonsterKind, Rules, SIM_SECONDS_PER_HOUR, Tribute};
@@ -164,7 +163,7 @@ impl GameWorld {
             return true;
         }
         let pos = Vec3::from_array(h.pos);
-        let visible = if self.terrain_visibility.is_empty() { self.raid_visible(owner, pos) } else { self.hostile_in_view(h) };
+        let visible = if self.terrain_visibility.is_empty() { self.raid_visible(Some(owner), pos) } else { self.hostile_in_view(h) };
         if !visible { return self.citizens.iter().any(|c| c.fighting_monster() == Some(h.id)); }
         if h.retreat_goal.is_some() && (!h.path.is_empty() || h.repath_timer > 0.0) { return true; }
         let cell = crate::world_gameplay::standing_cell(pos);
@@ -239,13 +238,13 @@ impl Warband {
             let cell = pos.floor().as_ivec3();
             lead.get_or_insert(cell);
             arrived |= (cell - self.destination).length_squared() <= 1;
-            if !self.sighted && seen.is_none() && world.raid_visible(self.owner, pos) { seen = Some(h.pos); }
+            if !self.sighted && seen.is_none() && world.raid_visible(None, pos) { seen = Some(h.pos); }
         }
         //守护猫等先于战斗结算行动，最后一名队员的掉落和遗言仍需查到所属队伍。
         let Some(cell) = lead else { return world.hostiles.iter().any(|h| h.wave_id == self.wave) };
         if let Some(pos) = seen {
             self.sighted = true;
-            world.announce_raid(self.owner, self.wave, None, resolve_text(sighting), String::new(), pos);
+            world.announce_raid(self.owner, self.wave, None, sighting.into(), String::new(), pos, false);
         }
         let Some(mut radius) = pillage else { return true };
         let invasion = &rules.aftermath.invasion;

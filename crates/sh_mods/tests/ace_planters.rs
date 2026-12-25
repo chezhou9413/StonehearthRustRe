@@ -28,6 +28,17 @@ fn ace_planters() {
     w.set_season(Season::Spring);
     let defs = db.crops.planters.as_ref().unwrap();
     assert_eq!((defs.pots.len(), defs.crops.len()), (20, 66));
+    //栽培盆交付的幼苗必须会生长，整株取出的植株也要能重新落地。
+    let land = &db.vanilla.landmarks;
+    for crop in &defs.crops {
+        if crop.category == "sapling" {
+            let stage = &land.flora[land.saplings[&crop.item] as usize];
+            assert!(stage.growth.is_some(), "{}", crop.key);
+        }
+        if let Some(id) = crop.plant {
+            assert!(land.saplings.contains_key(&id), "{}", db.resources.get(id).uri);
+        }
+    }
     let herbs = w.job_definition(0, JobId::Herbalist).unwrap();
     assert_eq!(herbs.benefits[3].healing_multiplier, Some(1.5));
     assert_eq!(herbs.benefits[5].healing_multiplier, Some(2.0));

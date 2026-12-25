@@ -27,17 +27,17 @@ pub(super) struct BenchChoice {
 pub(crate) fn bench_goals(
     world: &GameWorld, f: &PlacedFurniture, standing: Option<IVec3>,
 ) -> (Vec<IVec3>, Option<Vec3>) {
-    let workshop = world.resources.find(&f.uri)
-        .and_then(|id| world.resources.get(id).meta.furniture.as_ref())
-        .and_then(|spec| spec.workshop.as_ref());
     //没有专用操作区的模组设备也要从完整占地外缘作业，不能站进井身。
-    let Some(workshop) = workshop else { return (world.installation_stands(f), None); };
+    let Some((spec, workshop)) = f.workshop_spec(&world.resources) else {
+        return (world.installation_stands(f), None);
+    };
+    let work_cell = spec.work_cell_transform(f.yaw);
     let mut cells = Vec::with_capacity(workshop.stands.iter().map(Vec::len).sum());
     let mut center = None;
     for side in &workshop.stands {
         let start = cells.len();
         for &offset in side {
-            let p = f.cell + f.rotate_offset(offset);
+            let p = f.cell + work_cell(offset);
             try_push_stand_cell(&world.terrain, p.x, p.z, p.y, &mut cells);
         }
         let available = &cells[start..];

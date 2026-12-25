@@ -4,7 +4,7 @@ mod stage;
 pub use stage::UnattendedStage;
 pub mod work;
 
-pub(super) use grants::{check_grants, recipe_grant, recipe_grants};
+pub(super) use grants::{check_grants, geomancer_grants, recipe_grant, recipe_grants};
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
@@ -18,7 +18,13 @@ use crate::vanilla::materials::MaterialRegistry;
 use std::sync::Arc;
 use crate::vfs::ModVfs;
 
-// 配方编号句柄（2 字节 Copy）
+//本体职业使用短名，扩展职业保留命名空间。工坊和配方奖励共用同一编号。
+fn recipe_id(job: &str, key: &str) -> String {
+    let job = job.strip_prefix("stonehearth:jobs:").unwrap_or(job);
+    format!("{job}:{key}")
+}
+
+//配方编号句柄（2 字节 Copy）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecipeId(pub u16);
 
@@ -386,12 +392,7 @@ fn parse_recipe_file(
     let icon_path = portrait_path
         .clone()
         .or_else(|| resources.get(produces[0].0).icon_path.clone());
-    let job_short = job_alias.rsplit(':').next().unwrap_or(job_alias);
-    let full_id = if job_alias.starts_with("stonehearth:jobs:") {
-        format!("{job_short}:{recipe_key}")
-    } else {
-        format!("{job_alias}:{recipe_key}")
-    };
+    let full_id = recipe_id(job_alias, recipe_key);
 
     Ok(VanillaRecipeDef {
         id: RecipeId(0),

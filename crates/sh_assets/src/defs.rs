@@ -719,6 +719,14 @@ impl CropCatalog {
         self.key_to_id.get(key).copied()
     }
 
+    //固定保留成熟植株的观赏花圃不能作为农夫自动采收的来源。
+    pub fn harvestable_field(&self, crop: CropId) -> bool {
+        let i = crop.0 as usize;
+        self.layouts.is_empty() || self.layouts.iter().any(|layout| layout.allowed[i]
+            && (!layout.default_disable_harvest || layout.allow_disable_harvest))
+            || self.underfarm.as_ref().is_some_and(|u| u.allowed[i])
+    }
+
     pub fn ids(&self) -> impl Iterator<Item = CropId> {
         (0..self.items.len()).map(|i| CropId(i as u16))
     }

@@ -52,16 +52,16 @@ impl GameWorld {
         base + self.loot_count([1, seconds]) as f32 / 3600.0
     }
 
-    //从营地建立后首次午后推进，和移民报告、人口上限分开。
+    //商队生成、回访和答复窗口都按收件城镇的在线时间推进。
     pub fn step_caravans(&mut self, hours: f32) {
         for pi in 0..self.players.len() {
             let player = &self.players[pi];
-            if !player.is_camp_placed { continue; }
+            if !player.is_camp_placed || !player.online { continue; }
             let owner = player.player_id;
-            if player.online && self.resources.encounters.market.is_some() {
+            if self.resources.encounters.market.is_some() {
                 self.step_market(owner, hours);
             }
-            if self.players[pi].online && !self.resources.encounters.return_routes.is_empty() {
+            if !self.resources.encounters.return_routes.is_empty() {
                 self.step_return_route(owner, hours);
             }
             self.step_return_trades(owner, hours);

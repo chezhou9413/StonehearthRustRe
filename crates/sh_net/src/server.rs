@@ -150,6 +150,8 @@ impl HostNetworkServer {
                     PlayerCommand::SetPartyOrder { .. } | PlayerCommand::AttackCamp { .. }
                     | PlayerCommand::AssignPartyMember { .. } => orders_changed[*player_id as usize] = true,
                     PlayerCommand::ToggleTownAlert => self.town_dirty = true,
+                    //横幅展示和收起只同步这名玩家，答复仍需同步剧情和实际扣货。
+                    PlayerCommand::MarkBulletinShown { .. } | PlayerCommand::HandleBulletin { .. } => peer.pending.towns = true,
                     PlayerCommand::DeployPavise { .. } | PlayerCommand::SelectGear { .. } | PlayerCommand::SetEquipmentRole { .. } => self.roster_dirty = true,
                     PlayerCommand::SetCitizenWorkOrders { .. } | PlayerCommand::RenameCitizen { .. }
                     | PlayerCommand::SetCitizenRace { .. } | PlayerCommand::SetCitizenOutfit { .. }

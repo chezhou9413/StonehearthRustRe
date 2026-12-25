@@ -1,4 +1,4 @@
-# Stonehearth Rust 试玩版 0.1.19 安装指南
+# Stonehearth Rust 试玩版 0.0.2 安装指南
 
 适用于 Windows x64。请先在本机安装正版《石炉》（Stonehearth），试玩版会从原版目录读取美术、音频、词典和建筑蓝图。原版和试玩版各自保留独立目录。
 
@@ -8,21 +8,21 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| `StonehearthRustRe-0.1.19-win64-Setup.exe` | 安装或更新客户端和独立服务端 |
-| `StonehearthRustRe-0.1.19-x86_64-pc-windows-gnullvm.zip` | 便携版客户端和独立服务端，不含安装向导和 ModSDK |
-| `StonehearthRustRe-0.1.19-Mods-win64.zip` | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族和精心准备 |
-| `StonehearthRustRe-0.1.19-Mods-Plus-DragonRider-win64.zip` | 上述五个模组和龙骑士，含风栖群岛地图 |
+| `StonehearthRustRe-0.0.2-win64-Setup.exe` | 安装或更新客户端和独立服务端 |
+| `StonehearthRustRe-0.0.2-x86_64-pc-windows-gnullvm.zip` | 便携版客户端和独立服务端，不含安装向导和 ModSDK |
+| `StonehearthRustRe-0.0.2-Mods-win64.zip` | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族和精心准备 |
+| `StonehearthRustRe-0.0.2-Mods-Plus-DragonRider-win64.zip` | 上述五个模组和龙骑士，含风栖群岛地图 |
 
 ## 安装或更新试玩版
 
-**已安装 0.1.19 的玩家请在「关于 → 版本声明」核对联机协议。** 若仍显示 39，请重新下载本页的安装包或便携版，房主、客户端和独立服务端一起更新到协议 40。已有的 0.1.19 模组整合包可以继续使用。
+**0.0.2 是接续 0.1.19 发布的新版本。** 从 0.1.19 覆盖安装时，向导会按版本号提示「降级安装」。备份存档并核对目标版本为 0.0.2 后，选择「是」继续。联机时房主、客户端和独立服务端请一起更新。
 
-1. 关闭客户端和独立服务端。已有城镇请先把试玩版目录下的 `saves` 复制到其他位置备份。**0.1.19 可继续使用格式 13 的存档。继续玩格式 12 的城镇时，请使用对应旧版和匹配的模组。** 城镇产生地形变化后，备份或发送存档时请一起复制 `城镇名.shsave` 和同名的 `城镇名.regions` 目录。
+1. 关闭客户端和独立服务端。已有城镇请先把试玩版目录下的 `saves` 复制到其他位置备份。**本版使用格式 13 的存档。继续玩格式 12 的城镇时，请使用对应旧版和匹配的模组。** 城镇产生地形变化后，备份或发送存档时请一起复制 `城镇名.shsave` 和同名的 `城镇名.regions` 目录。
 2. 运行上表中的安装程序。在「定位原版资源」这一步，选择含有 `mods\stonehearth.smod` 的原版目录。可以在 Steam 库中右键 Stonehearth，选择「管理 → 浏览本地文件」找到它。
 3. 首次安装时，给试玩版选一个单独的文件夹。升级时核对原来的试玩版位置，选择「覆盖更新」。安装程序会保留已有的语言偏好。进入游戏后，可在「设置 → 系统 → 界面语言」切换简体中文和英文。
 4. 记下安装目录。下文的「试玩版目录」就是放有 `StonehearthRustRe.exe` 和 `sh_server.exe` 的文件夹。安装程序会保留存档、设置和玩家模组。如需更新模组，请继续下一步。
 
-使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.19/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
+使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.0.2/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
 
 安装包和便携版附带的 [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) 由 law 制作。游戏只使用包内的简体中文词典，无需单独启用。个人词典仍可放在 `locales` 目录。
 
@@ -42,7 +42,7 @@ Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜�
 
 ## 解压和启用模组
 
-**使用 ACE 或萤火虫氏族时，请一并更新到 0.1.19 整合包。** 只更新安装程序会保留旧版模组，无法获得本版的骨材掉落、草料和沼泽植物修复。
+**使用 ACE 或萤火虫氏族时，请一并更新到 0.0.2 整合包。** 安装程序保留玩家模组，需要单独解压整合包。
 
 1. 关闭游戏和独立服务端。更新模组时，先将下方列出的同名旧文件夹移到 `mods` 以外备份。
 2. 对整合包选择「全部提取」，将目标位置设为 **试玩版目录**。压缩包已包含 `mods` 文件夹。解压后核对以下路径，避免出现 `mods\mods`。

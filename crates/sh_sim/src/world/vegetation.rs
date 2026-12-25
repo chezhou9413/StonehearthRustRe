@@ -44,7 +44,12 @@ impl GameWorld {
             }
             let yaw = (world.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
             let kind = HarvestKind::flora(site.species, plant, yaw);
-            world.try_spawn_harvest_node(kind, IVec3::new(x, y + 1, z), yaw, plant.scale);
+            let cell = IVec3::new(x, y + 1, z);
+            if world.try_spawn_harvest_node(kind, cell, yaw, plant.scale)
+                && !plant.harvestable && let Some(step) = &plant.growth {
+                let id = world.harvest_nodes.last().unwrap().id;
+                world.schedule_plant_growth(id, cell, None, step);
+            }
         };
         match site.placement[terrain] {
             Placement::Single { exclusion_radius, ground_radius } => {

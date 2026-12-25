@@ -20,9 +20,34 @@ impl BuildingDraft {
     //按命中格直接识别手绘方块，避免把房屋的山墙和屋瓦交给局部挤出。
     pub fn is_block_cell(&self, p: IVec3) -> bool {
         let Some(v) = self.voxels.get(&p) else { return false };
-        BlockKind::from_voxel(v.kind, v.wall).is_some() && !self.layout.stairs.contains_key(&v.structure)
-            && !self.layout.walls.iter().any(|w| w.belongs(v.structure))
-            && !self.roofs.iter().any(|r| r.structure == v.structure)
+        BlockKind::from_voxel(v.kind, v.wall).is_some() && self.free_blocks(v.structure)
+    }
+
+    //房间、楼梯、整墙和自动屋顶各自管理结构编号。
+    fn free_blocks(&self, id: u32) -> bool {
+        !self.layout.stairs.contains_key(&id) && !self.layout.walls.iter().any(|w| w.belongs(id))
+            && !self.roofs.iter().any(|r| r.structure == id)
+    }
+
+    //新笔画或挤出面可以接通多组同类方块。只认共面相邻，保留各格材质和开孔背衬。
+    pub(super) fn join_blocks(&mut self, id: u32, kind: BlockKind) {
+        let mut neighbors = HashSet::new();
+        for (&pos, v) in &self.voxels {
+            if v.structure != id { continue; }
+            for dir in NEIGHBORS {
+                let q = pos + dir;
+                if let Some(other) = self.voxels.get(&q).or_else(|| self.layout.portal_fill.get(&q))
+                    && other.structure != id && BlockKind::from_voxel(other.kind, other.wall) == Some(kind)
+                {
+                    neighbors.insert(other.structure);
+                }
+            }
+        }
+        neighbors.retain(|&owner| self.free_blocks(owner));
+        if neighbors.is_empty() { return; }
+        for v in self.voxels.values_mut().chain(self.layout.portal_fill.values_mut()) {
+            if neighbors.contains(&v.structure) { v.structure = id; }
+        }
     }
 
     //只有单个构件的面选区可以沿法线挤出，多件仍可以一起移动。
@@ -92,10 +117,7 @@ impl BuildingDraft {
             let v = &self.voxels[face.cells.iter().next()?];
             return BlockKind::from_voxel(v.kind, v.wall);
         }
-        if self.layout.stairs.contains_key(&id)
-            || self.layout.walls.iter().any(|w| w.belongs(id)) || self.roofs.iter().any(|r| r.structure == id) {
-            return None;
-        }
+        if !self.free_blocks(id) { return None; }
         let v = self.voxels.values().find(|v| v.structure == id)?;
         BlockKind::from_voxel(v.kind, v.wall)
     }

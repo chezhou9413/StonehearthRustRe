@@ -33,6 +33,26 @@ fn ace_world() -> Result<(), Box<dyn std::error::Error>> {
         None => common::ace_with_maps(language, extra),
     };
     let db = load("zh-CN")?;
+    //按群系检查实际有权重的落点，避免其他地图登记过同名实体掩盖漏表。
+    for (biome, herb, fungus, tree) in [
+        ("stonehearth:biome:temperate", "sage", "bolete", "apple"),
+        ("stonehearth:biome:desert", "parsley", "desert_truffle", "date"),
+        ("stonehearth:biome:arctic", "rose", "winter_morel", "pear"),
+        ("stonehearth_ace:biome:highlands", "rose", "chanterelle", "plum"),
+    ] {
+        let slot = db.resources.biomes.iter().position(|b| b.id == biome).unwrap();
+        let table = &db.vanilla.vegetation[slot];
+        let node = |id: u16| &db.vanilla.landmarks.flora[table.sites[id as usize].species as usize].node;
+        let plants = || table.bands.iter().flat_map(|b| &b.plants).filter_map(|(_, id)| id.map(node));
+        let flower = plants().find(|n| n.uri == format!("stonehearth_ace:plants:{herb}")).unwrap();
+        assert_eq!(db.resources.get(flower.harvest.unwrap()).uri, format!("stonehearth_ace:resources:herb:{herb}"));
+        let mushroom = plants().find(|n| n.uri == format!("stonehearth_ace:fungi:{fungus}")).unwrap();
+        assert_eq!(db.resources.get(mushroom.transplant.unwrap()).uri, mushroom.uri);
+        assert_ne!(mushroom.transplant, mushroom.harvest);
+        assert!(table.bands.iter().flat_map(|b| &b.trees).flat_map(|(_, t)| &t.sizes)
+            .filter_map(|(_, id)| id.map(node)).any(|n| n.uri == format!("stonehearth_ace:trees:{tree}:large")
+                && n.timber.is_some() && n.harvest.is_some() && n.renewal_hours.is_some()), "{biome}");
+    }
     assert_eq!(db.resources.active_mods.len(), if extra { 6 } else { 5 });
     if extra { assert!(!db.resources.map_options.is_empty()); }
     let catalog = SessionCatalog::capture(&db.resources, &db.crops);

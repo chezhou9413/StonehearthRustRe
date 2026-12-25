@@ -22,10 +22,14 @@ impl GameWorld {
     pub(crate) fn step_harvest(&mut self, i: usize, idx: usize, elapsed: f32, dt: f32) -> bool {
         let node = &self.harvest_nodes[idx];
         let (node_id, kind, pos) = (node.id, node.kind, node.pos);
-        let shovel = node.uproot || kind.landscape(&self.resources, self.biome).is_some_and(|e| e.shovel);
+        let plant = kind.landscape(&self.resources, self.biome);
+        let trunk = plant.and_then(|p| p.timber);
+        let timber = trunk.filter(|_| node.clear_permanently);
+        let chop = kind.uses_chop_anim() || timber.is_some();
+        let shovel = node.uproot || plant.is_some_and(|e| e.shovel);
         let (anim, tool, duration, speed) = if shovel && self.citizens[i].kit_tool(self, HeldTool::Shovel).is_some() {
             (AnimState::Work, Some(HeldTool::Shovel), 100.0 / 30.0, 1.0)
-        } else if kind.uses_chop_anim() {
+        } else if chop {
             (AnimState::Chop, Some(HeldTool::Axe), 35.0 / 30.0, 1.0)
         } else if kind.uses_pickaxe() {
             let rules = self.resources.construction_rules();
@@ -47,7 +51,7 @@ impl GameWorld {
         worker.set_anim(anim, false);
         worker.held_tool = tool;
         worker.anim_time = now * speed;
-        if (kind.uses_chop_anim() && elapsed < 0.2 && now >= 0.2) || (kind.uses_pickaxe() && now >= duration) {
+        if (chop && elapsed < 0.2 && now >= 0.2) || (kind.uses_pickaxe() && now >= duration) {
             self.events.push(SimEvent::HarvestHit {
                 pos: worker.pos, yaw: worker.yaw, citizen_id: worker.id, pickaxe: kind.uses_pickaxe(),
             });
@@ -59,7 +63,9 @@ impl GameWorld {
 
         //一次动作只发放一次产物。中断时保留已扣的耐久，重新派工不重复发放。
         let uproot = node.uproot;
-        let item = if node.depleted {
+        let item = if timber.is_some() {
+            timber
+        } else if node.depleted {
             None
         } else if uproot {
             node.transplant_item(&self.resources, self.biome, worker.work_player())
@@ -67,7 +73,7 @@ impl GameWorld {
             kind.drop_resource(&self.resources, self.biome)
                 .or_else(|| kind.landscape(&self.resources, self.biome)?.guaranteed.first().copied())
         };
-        let cost = if node.depleted {
+        let cost = if node.depleted && timber.is_none() {
             //采空后只拔除植株，不能再次结算果实或伴生掉落。
             node.durability
         } else if uproot {
@@ -81,14 +87,17 @@ impl GameWorld {
             self.supply_transplant(node_id, index);
             cost
         } else {
-            self.collect_harvest(i, idx)
+            self.collect_harvest(i, idx, timber)
         };
         let repeat = self.town(self.citizens[i].work_player()).preferences.enable_auto_harvest;
         let node = &mut self.harvest_nodes[idx];
-        node.durability -= cost;
-        if node.durability > 0.0 {
-            self.citizens[i].task = CitizenTask::Harvest { node_id, swing_timer: now - duration };
-            return false;
+        //果实每轮只采一次，树干保留独立的砍伐进度。
+        if trunk.is_none() || node.clear_permanently {
+            node.durability -= cost;
+            if node.durability > 0.0 {
+                self.citizens[i].task = CitizenTask::Harvest { node_id, swing_timer: now - duration };
+                return false;
+            }
         }
 
         let harvested = !uproot && !node.depleted;
@@ -112,7 +121,7 @@ impl GameWorld {
             if let Some((min, max)) = node.collision_bounds() {
                 self.terrain.remove_collision_box(min, max);
             }
-            if kind.is_tree() {
+            if kind.is_tree() || timber.is_some() {
                 self.journal_note(i, JournalEvent::Chop, "");
             } else if matches!(kind, HarvestKind::EvilRoot | HarvestKind::Bramble(_)) {
                 self.reward_titan_harvest(i, kind);
@@ -138,7 +147,7 @@ impl GameWorld {
                 self.record_stat(i, key, 1);
             }
         }
-        if !kind.uses_chop_anim() && !kind.uses_pickaxe() {
+        if !chop && !kind.uses_pickaxe() {
             crate::world_gameplay::traits::plant_contact(self, i);
             if let Some(item) = item {
                 let name = self.resources.get(item).display_name.clone();
@@ -174,23 +183,23 @@ impl GameWorld {
     }
 
     //伴生种子单独抽取，活力旗只降低产出木材时的耐久消耗。
-    fn collect_harvest(&mut self, i: usize, idx: usize) -> f32 {
+    fn collect_harvest(&mut self, i: usize, idx: usize, timber: Option<crate::ResourceId>) -> f32 {
         let node = &self.harvest_nodes[idx];
         let owner = node.harvest_owner.expect_text("sim.harvest.collecting_tasks_require_order_town");
         let kind = node.kind;
         let stand = self.citizens[i].cell_pos();
-        let renewable = node.renewal_period.is_some();
+        let renewable = timber.is_none() && node.renewal_period.is_some();
         let quality = node.quality;
         //普通植株和地标共用完整的掉落组，概率产物和固定产物分别落地。
         let resources = self.resources.clone();
         let mut first = None;
-        if let Some(table) = kind.landscape(&resources, self.biome).and_then(|e| e.loot.as_ref()) {
+        if timber.is_none() && let Some(table) = kind.landscape(&resources, self.biome).and_then(|e| e.loot.as_ref()) {
             let (mut items, _) = self.draw_owned_loot(owner, node.cell, table);
             for (_, grade) in &mut items { *grade = (*grade).max(quality); }
             first = items.first().copied();
             self.drop_gathered_items(owner, stand, items);
         }
-        let Some(item) = kind.drop_resource(&self.resources, self.biome) else {
+        let Some(item) = timber.or_else(|| kind.drop_resource(&self.resources, self.biome)) else {
             if renewable && let Some(item) = first { self.extra_renewable_product(i, item); }
             return 1.0;
         };
@@ -203,7 +212,7 @@ impl GameWorld {
         let index = place_owned_resource(self, item, p, None, Some(owner));
         self.dropped_items[index].quality = quality;
         if renewable { self.extra_renewable_product(i, (item, quality)); }
-        if kind.is_tree() && self.town(owner).has_banner(TownBannerBuff::Vitality)
+        if (kind.is_tree() || timber.is_some()) && self.town(owner).has_banner(TownBannerBuff::Vitality)
             && self.resources.get(item).meta.material_mask.intersects(MaterialMask(MaterialMask::WOOD)) {
             1.0 / 1.3333
         } else {

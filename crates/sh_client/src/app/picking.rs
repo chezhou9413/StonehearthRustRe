@@ -320,7 +320,7 @@ pub(super) fn pick_world_target(
 
     //未安装的配件按实际显示的碰撞区选中蓝图，纯家具组合也能改图或开工。
     for building in world.unfinished_buildings() {
-        if renderer.edited_site == Some(building.id) && building.phase == sh_sim::ConstructionPhase::Designing { continue; }
+        if !renderer.plan_visible(building) { continue; }
         for f in building.fixtures.iter().filter(|f| !f.placed && renderer.mining_cut.entity_visible(f.cell)) {
             let entry = assets.catalog.get(&f.uri);
             if !renderer.building_cut.planned_fixture_visible(building.id, f.cell, entry) { continue; }

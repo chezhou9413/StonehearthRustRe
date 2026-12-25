@@ -75,6 +75,7 @@ pub struct Rules {
     pub repeat_delay: [f32; 2],
     pub titan_delay: [f32; 2],
     pub titan: Dialog,
+    pub titan_sites: [([u32; 2], u32); 4],
     pub already_killed: Dialog,
     pub already_delay: f32,
     pub instructions: Dialog,
@@ -209,6 +210,12 @@ impl Rules {
         if opening.choices.len() != 1 || second.is_none_or(|id| instructions.nodes[id].bulletin.choices.len() != 1) {
             return Err(invalid("display_titan_summoner_instructions"));
         }
+        //四种传送营地分别使用各自战役节点的距离和半径。
+        let site = |key: &str| -> Result<_> {
+            let info = &scene(titan, key)?["create_camp_info"];
+            let radius = info["radius"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(|| invalid(key))?;
+            Ok((range(&info["spawn_range"], key)?, u32::from(radius)))
+        };
         let hard = reader.registry.load_merged_json(reader.vfs, "stonehearth/data/game_mode/hard/hard.json")?;
         Ok(Self {
             check_hours: d.check_hours,
@@ -222,6 +229,7 @@ impl Rules {
             victory_check: hours(&scene(arc, "wait_for_warchief_defeated")?["wait_for_requirements_met_info"]["recheck_delay"], "wait_for_warchief_defeated")?,
             repeat_delay: duration(&repeat["delay"], 1.0)?,
             titan_delay: wait("delay_titan_dialog")?, titan: page("titan_dialog")?,
+            titan_sites: [site("spawn_camp")?, site("spawn_camp_wolves")?, site("spawn_camp_mix")?, site("spawn_camp_zilla")?],
             already_killed: page("titan_already_killed_dialog")?,
             already_delay: hours(&scene(arc, "wait_group_titan_already_killed")?["wait_info"]["duration"], "wait_group_titan_already_killed")?,
             instructions,

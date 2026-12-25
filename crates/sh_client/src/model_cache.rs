@@ -1076,8 +1076,8 @@ impl ModelCache {
         if entry.is_portal || lamp || storage.is_some() || spec.is_some_and(|s| s.static_pivot) {
             let data = if let Some(display) = storage.and_then(|s| s.display.as_ref()) {
                 //货架和货位保留原模型比例，装饰包边可以超出碰撞格。
-                centered_geometry(assets, &entry.qb_path).map(|(mesh, center)| {
-                    match fixture::storage_slots(assets, display, center) {
+                fixture::static_mesh(assets, entry, spec.is_some_and(|s| s.static_pivot)).map(|(mesh, local)| {
+                    match fixture::storage_slots(assets, display, local) {
                         Ok(slots) => { self.storage_slots.insert(uri.to_owned(), slots); }
                         Err(e) => log::warn!("无法读取容器 {uri} 的货位，{e}"),
                     }

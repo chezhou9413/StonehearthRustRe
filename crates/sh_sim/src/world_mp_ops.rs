@@ -443,7 +443,7 @@ impl GameWorld {
                     if z.owner == target { z.owner = 0; }
                 }
                 for s in &mut self.growing_saplings {
-                    if s.owner == target { s.owner = 0; }
+                    if s.owner == Some(target) { s.owner = Some(0); }
                 }
                 for z in &mut self.pasture_zones {
                     if z.owner == target { z.owner = 0; }
@@ -564,7 +564,8 @@ impl GameWorld {
                 self.loot_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
             PlayerCommand::LootItem { id } => {
-                if let Some(i) = self.dropped_items.index_of(id) && self.dropped_items[i].can_loot_directly() {
+                if let Some(i) = self.dropped_items.index_of(id) && self.dropped_items[i].can_loot_directly()
+                    && self.terrain_explored_for(sender, self.dropped_items[i].pos) {
                     self.mark_loot(sender, i);
                     self.request_hauling(sender);
                 }

@@ -105,7 +105,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
             _ => lang::tr("ui.hud.read_letter"),
         };
         let title = if tier == 0 { lang::tr("ui.hud.establishment_towns").into() } else { lang::trf("ui.hud.level_towns_development_progress", &[format_args!("{tier}")]) };
-        (title, lang::resolve_text(&b.title), Color32::WHITE, action, None)
+        (title, world.bulletin_text(b, &b.title), Color32::WHITE, action, None)
     } else if let Some(progress) = world.farewell_progress(owner) {
         //远征送别排在原任务与来信之后，直接按当前帧在场队员定位。
         let mut names = Vec::with_capacity(progress.crew.len());

@@ -947,6 +947,11 @@ fn parse_furniture_spec(
     let (collision_min, collision_max) = grid_box((min, max));
     let footprint = (max - min).ceil().as_ivec3();
     let workshop = WorkshopSpec::read(root_doc, (collision_min, collision_max));
+    //只读取作者显式指定的美术偏角，不根据家具类别猜测朝向。
+    let model_yaw = root_doc.pointer("/components/mob/model_yaw_degrees")
+        .or_else(|| ghost_doc?.pointer("/components/mob/model_yaw_degrees"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     let region_origin = extract_vec3(root_doc.pointer("/components/mob/region_origin"))
         .or_else(|| ghost_doc.and_then(|g| extract_vec3(g.pointer("/components/mob/region_origin"))))
         .unwrap_or_else(|| ((min + max) * 0.5).with_y(0.0));
@@ -958,9 +963,7 @@ fn parse_furniture_spec(
         model_origin,
         static_pivot: model_origin != Vec3::ZERO && !is_portal
             && root_doc.pointer("/components/render_info/animation_table").is_none(),
-        //模型正面相对摆放方向的偏角，不影响碰撞格和蓝图挂点。
-        model_yaw: root_doc.pointer("/components/mob/model_yaw_degrees")
-            .and_then(Value::as_f64).unwrap_or(0.0).to_radians() as f32,
+        model_yaw: model_yaw.to_radians() as f32,
         placeable_on_ground,
         placeable_on_walls,
         placeable_on_windows: placeable_on_walls && ef["placeable_on_windows"] == true,

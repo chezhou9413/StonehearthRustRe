@@ -1,5 +1,4 @@
 use crate::{BulletinItem, BulletinKind, GameWorld};
-use sh_assets::i18n::t;
 
 const MONTH: f32 = 30.0 * 24.0;
 
@@ -33,15 +32,15 @@ impl GameWorld {
         let due = self.town(owner).town_progression.reembark_hour?;
         //已送达的邀请不受时钟回拨影响，保持可打开与可确认状态。
         if self.reembark_notice(owner).is_some() { return Some(0.0); }
-        let now = self.calendar.total_day() as f32 * 24.0 + self.calendar.hour;
-        Some((due - now).max(0.0))
+        Some((due - self.story_hour(owner)).max(0.0))
     }
 
     //本国先驱只介绍一次。暂时关闭选择窗口不会移除远征邀请。
     pub(crate) fn step_reembark_invitations(&mut self) {
-        for index in 0..self.towns.len() {
-            let owner = index as u8;
-            if self.reembark_wait(owner) == Some(0.0) {
+        for i in 0..self.players.len() {
+            let player = &self.players[i];
+            let owner = player.player_id;
+            if player.is_camp_placed && player.online && self.reembark_wait(owner) == Some(0.0) {
                 self.post_reembark(owner);
             }
         }
@@ -56,11 +55,10 @@ impl GameWorld {
             self.begin_town_letter(owner, "reembark_dialog");
             return;
         }
-        self.push_bulletin(BulletinKind::Reembark,
-            t("stonehearth.ui.game.bulletin.reembarkation.title"),
-            t("stonehearth.ui.game.bulletin.reembarkation.prompt"), None,
-            vec![t("stonehearth.ui.game.bulletin.reembarkation.reject")]);
-        self.bulletins[0].recipient = Some(owner);
+        self.push_bulletin_for(owner, BulletinKind::Reembark,
+            "i18n(stonehearth.ui.game.bulletin.reembarkation.title)".into(),
+            "i18n(stonehearth.ui.game.bulletin.reembarkation.prompt)".into(), None,
+            vec!["i18n(stonehearth.ui.game.bulletin.reembarkation.reject)".into()]);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 

@@ -91,7 +91,8 @@ impl HarvestIndex {
             node.regrow_timer -= dt;
             if node.regrow_timer > 0.0 { return true; }
             node.depleted = false;
-            node.durability = 1.0;
+            //再生只恢复果实，保留尚未砍完的树干耐久。
+            if node.durability <= 0.0 { node.durability = 1.0; }
             node.regrow_timer = 0.0;
             if let Some(owner) = node.harvest_owner {
                 requests[owner as usize].harvest += 1;

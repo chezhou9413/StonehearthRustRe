@@ -154,6 +154,7 @@ pub fn apply_blocks_stroke(
             }
         }
     }
+    draft.join_blocks(structure, draft.block_kind);
     draft.mesh_dirty = true;
 }
 

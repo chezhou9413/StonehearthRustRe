@@ -310,6 +310,7 @@ fn finish(state: &mut RunningState, source: Submission, result: Result<u32, Stri
     };
     if same_target {
         state.selected = Some(SelectedTarget::Building(id));
+        if !started { state.ui_state.show_build_panel = true; }
         state.tool = ToolMode::Select;
     }
     if started {

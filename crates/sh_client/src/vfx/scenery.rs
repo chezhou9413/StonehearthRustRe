@@ -233,18 +233,19 @@ impl ParticleSystem {
             }
             if let Some(pair) = effects.workshops.get(&f.uri) {
                 let work = motion.bench(f.id);
+                let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
                 scenery.sync(
                     Slot::Workshop(f.id),
-                    f.pos,
+                    pos,
                     f.yaw,
                     &f.uri,
                     SlotState::Workshop(work.map(|b| b.batch)),
                     |out| {
                         //本帧稍后统一推进一次，挂接起点须退回上一显示时刻。
                         if let Some(b) = work {
-                            pair[1].attach_workbench(out, f.pos, f.yaw, b.age - dt, &self.defs);
+                            pair[1].attach_workbench(out, pos, f.yaw, b.age - dt, &self.defs);
                         } else {
-                            pair[0].attach(out, f.pos, f.yaw, true);
+                            pair[0].attach(out, pos, f.yaw, true);
                         }
                     },
                 );

@@ -54,6 +54,7 @@ impl GameWorld {
     pub(super) fn slayer_ready_letter(&mut self, owner: u8) {
         let t = &mut self.towns[owner as usize].story.titan.letters;
         let name = if t.ready_once { "52_slayer_ready_again_dialog" } else { "52_slayer_ready_dialog" };
+        t.charging_at = None;
         t.ready_once = true;
         self.dismiss_clan_dialog(owner, CHARGING);
         self.begin_clan_dialog(owner, READY, name);

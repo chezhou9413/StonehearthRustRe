@@ -185,6 +185,13 @@ impl UiState {
                 actions.submenu_select = true;
                 actions.clicked_ui = true;
             }
+            IngredientSource::Planter { id, pos } => {
+                self.activate_tool(tool, ToolMode::Select);
+                actions.focus_pos = Some(pos);
+                actions.select_target = Some(SelectedTarget::Furniture(id));
+                actions.submenu_select = true;
+                actions.clicked_ui = true;
+            }
             IngredientSource::Field { zone_id, pos } => {
                 self.activate_tool(tool, ToolMode::Select);
                 actions.focus_pos = Some(pos);

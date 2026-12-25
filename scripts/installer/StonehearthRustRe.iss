@@ -41,6 +41,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[InstallDelete]
+Type: files; Name: "{app}\assets\core\data\defs\fixture_front.json"
+
 [Files]
 Source: "{#SourceRoot}\assets\core\bin\sh_core.dll"; DestDir: "{app}\assets\core\bin"; Flags: ignoreversion
 ; 分发开发手册、接口、补丁工具与山谷铸造坊、穗灯谷和枪手示例。

@@ -195,7 +195,7 @@ pub(super) fn draw(
     let body = paragraph(ctx, &segments, age, char_delay);
     let gift_header_h = if items.is_empty() { 0.0 } else { 26.0 };
     let tribute_height = tribute.as_ref().map_or(0.0, |p| {
-        34.0 + 36.0 * p.items.len() as f32 + if p.due && !p.payable() { 24.0 } else { 0.0 }
+        (if p.round.is_some() { 50.0 } else { 34.0 }) + 36.0 * p.items.len() as f32 + if p.due && !p.payable() { 24.0 } else { 0.0 }
     });
     let needed_content_h = (body.size().y + gift_header_h + 36.0 * items.len() as f32 + tribute_height + 12.0).max(40.0);
 

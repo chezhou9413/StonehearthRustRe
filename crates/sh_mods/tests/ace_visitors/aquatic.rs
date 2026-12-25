@@ -53,6 +53,11 @@ pub(super) fn verify(db: &AssetDatabase) -> Result<(), Box<dyn std::error::Error
     //临时水池旁的动物提供野性值，重复框选不生成额外的任务。
     let mut meadow = GameWorld::menu_world(&EmbarkConfig::new(59, 2), db.resources.clone(), db.crops.clone());
     meadow.set_season(sh_sim::Season::Spring);
+    let sage = db.resources.find("stonehearth_ace:resources:herb:sage").unwrap();
+    assert!(meadow.can_forage(sage));
+    meadow.set_season(sh_sim::Season::Winter);
+    assert!(!meadow.can_forage(sage));
+    meadow.set_season(sh_sim::Season::Spring);
     let (a, b) = (IVec2::splat(2), IVec2::splat(29));
     assert_eq!(meadow.forage_rect(0, a, b, 7), 0);
     let mut animal = w.wild_critters[0].clone();

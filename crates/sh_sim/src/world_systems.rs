@@ -599,7 +599,8 @@ impl GameWorld {
             let item = &self.dropped_items[i];
             if item.stored_slot.is_some() || item.loot_requested_by.is_some() || item.clear_requested_by.is_some()
                 || !(min_x..=max_x).contains(&item.cell.x) || !(min_z..=max_z).contains(&item.cell.z)
-                || self.drop_owner(item).is_some_and(|id| id != owner) { continue; }
+                || self.drop_owner(item).is_some_and(|id| id != owner)
+                || !self.terrain_explored_for(owner, item.pos) { continue; }
             self.mark_loot(owner, i);
             count += 1;
         }

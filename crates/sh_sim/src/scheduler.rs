@@ -147,14 +147,17 @@ pub fn step_citizens_and_jobs(
         //在计时和寻路之前暂停，互动结束后从原来的动作帧和工作进度继续。
         if world.walk_response(&world.citizens[i]).is_some() { continue; }
         let previous_time = world.citizens[i].anim_time;
-        //拉弓和防御由战斗时钟推进，避免重复走过起手帧。
-        if !world.citizens[i].anim_state.is_bow_action() && !world.citizens[i].anim_state.is_defense() {
+        //拉弓和防御用战斗时钟，地面步态按位移推进。
+        let anim = world.citizens[i].anim_state;
+        if !anim.is_bow_action() && !anim.is_defense() && anim.stride_speed().is_none() {
             let c = &mut world.citizens[i];
             let handling = c.anim_state.is_pickup() || matches!(c.anim_state, AnimState::CarryPutdown
                 | AnimState::CarryPutdownMid | AnimState::CarryPutdownHigh | AnimState::PickupFromTable | AnimState::PutdownOnTable);
             c.anim_time += if handling { dt * c.gear.bonuses.handling } else { dt };
         }
-        world.citizens[i].prev_anim_time += dt;
+        if world.citizens[i].prev_anim_state.stride_speed().is_none() {
+            world.citizens[i].prev_anim_time += dt;
+        }
         world.citizens[i].anim_blend = (world.citizens[i].anim_blend + dt / 0.14).min(1.0);
 
         //缠绕期间由触手控制姿势，放开后再恢复常规任务。
@@ -270,6 +273,7 @@ pub fn step_citizens_and_jobs(
                 _ => None,
             };
             if let Some(limit) = lead_speed { speed = speed.min(limit); }
+            let from = world.citizens[i].pos;
             let mut rem_step = speed * water_mult * banner_mult * pace * thorn_mult * dt;
             let mut aborted = false;
             let mut climb_dir = 0i32;
@@ -405,7 +409,7 @@ pub fn step_citizens_and_jobs(
                     //普通寻路使用跑步动作，位移仍按居民的实际速度结算。
                     AnimState::Run
                 };
-                world.citizens[i].set_anim(walk_anim, false);
+                world.citizens[i].move_anim(walk_anim, from);
             }
             continue;
         }

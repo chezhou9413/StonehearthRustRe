@@ -4,6 +4,22 @@ use sh_assets::vanilla::{VanillaData, raids::wild::Kind};
 
 use crate::{CampKind, CampaignState, EnemyCamp, GameWorld, VoxelWorld};
 
+impl CampKind {
+    //普通袭击用十五格见方的集结地，战役据点沿用各自定义的范围。
+    pub(crate) fn site_radius(self, data: &VanillaData) -> u32 {
+        match self {
+            Self::UndeadCrypt => data.crypt.radius,
+            Self::GoblinWolfOutpost => data.tribute.aftermath.outpost.radius,
+            Self::GoblinRaidCamp => data.tribute.camp_radius,
+            Self::Khan(tier) => data.orc_war.camps[&tier].radius,
+            Self::Wild(kind) => data.raid_parties.wild.sites[&kind].radius,
+            //已落地的裂隙不保存守军变种，按最大的传送营地留空。
+            Self::TitanRift => data.orc_war.titan_sites.iter().map(|s| s.1).max().unwrap(),
+            _ => 7,
+        }
+    }
+}
+
 impl EnemyCamp {
     //采用实体布局的营地在放置时固定高度，挖掘后仍能按原位置移除碰撞。
     pub fn has_layout(&self) -> bool {
@@ -14,12 +30,9 @@ impl EnemyCamp {
     //索敌先按整座营地的范围筛选，再检查各个构件。
     pub(crate) fn layout_radius(&self, data: &VanillaData) -> f32 {
         (match self.kind {
-            CampKind::UndeadCrypt => data.crypt.radius,
-            CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.radius,
-            CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].radius,
             CampKind::Ruin(color) => self.ruin_piece(data, color).bounds.iter()
                 .map(|&(lo, hi)| lo.abs().max(hi.abs()).max_element() as u32).max().unwrap_or(1),
-            _ => unreachable!("{}", lang::tr("sim.campaigns.only_physical_camps_have_layout")),
+            kind => kind.site_radius(data),
         }) as f32
     }
 
@@ -38,14 +51,8 @@ impl EnemyCamp {
         self.has_layout() && self.piece_boxes(data, part).next().is_some()
     }
 
-    //绑定各构件所在地面的高度并登记占地，选址阶段已核对这些格子。
-    pub(crate) fn install_layout(&mut self, terrain: &mut VoxelWorld, data: &VanillaData) {
-        let origin = Vec3::from_array(self.center).floor().as_ivec3();
-        for prop in &mut self.props {
-            let [x, _, z] = prop.offset;
-            let y = terrain.surface_y(origin.x + x as i32, origin.z + z as i32).expect_text("sim.campaigns.camp_components_need_ground");
-            prop.offset[1] = (y + 1) as f32 - self.center[1];
-        }
+    //模型、碰撞和拆除共用选址时核对过的布局原点。
+    pub(crate) fn install_layout(&self, terrain: &mut VoxelWorld, data: &VanillaData) {
         self.sync_layout(terrain, data, None, true);
     }
 

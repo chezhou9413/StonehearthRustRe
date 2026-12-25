@@ -1867,6 +1867,10 @@ fn tick_and_render(
     } else if state.screen == ScreenState::InGame {
         placement_hint::preview(state)
     } else { (None, None) };
+    let split_spans = if state.tool == ToolMode::BuildSplitWall && state.pointer_in_world() {
+        state.cursor_ray().and_then(|(o, d)| state.draft_cell(o, d))
+            .and_then(|hit| state.ui_state.active_draft.split_spans(hit))
+    } else { None };
     let host_port = state.host_server.as_ref().map(|h| h.port());
     let show_owner = state.tool == ToolMode::Select && state.pointer_in_world();
     let remote_status = state
@@ -1903,6 +1907,9 @@ fn tick_and_render(
                 picker.draw(ctx, state.camera.view_proj(), hover_cell.map(|p| p + IVec3::Y));
             }
             state.draft_arrows.draw(ctx, assets, state.camera.view_proj(), &handles, hovered_handle);
+            if let Some(spans) = split_spans {
+                crate::map_marks::draw_split_ruler(ctx, &state.camera, spans);
+            }
             if let Some(hint) = state.ui_state.custom_build.wall_hint {
                 let draft = &state.ui_state.active_draft;
                 if state.tool == ToolMode::Select && state.ui_state.editing_draft(state.tool, state.selected)
@@ -2627,7 +2634,14 @@ fn tick_and_render(
     state.renderer.mining_cut.update(&mut state.world.terrain, cuts,state.ui_state.vision.mode);
     state.renderer.sync_dirty_chunks(&mut state.world);
     let editing = state.ui_state.editing_draft(state.tool, state.selected) && state.screen == ScreenState::InGame;
+    state.renderer.show_designs = state.screen == ScreenState::InGame && state.ui_state.designing(state.tool);
     state.renderer.edited_site = state.ui_state.site_edit.as_ref().filter(|_| editing).map(|edit| edit.id);
+    if !state.renderer.show_designs && let Some(SelectedTarget::Building(id)) = state.selected
+        && state.world.building(id).is_some_and(|site| site.phase == sh_sim::ConstructionPhase::Designing)
+    {
+        state.selected = None;
+    }
+    if state.tool != ToolMode::PlaceTemplate { state.template_preview = None; }
     state.renderer.sync_dirty_buildings(&mut state.world,state.ui_state.vision.building,state.camera.eye_position());
     if editing {
         let showing = state.ui_state.draft_preview.as_mut().unwrap_or(&mut state.ui_state.active_draft);

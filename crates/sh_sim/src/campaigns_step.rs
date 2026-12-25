@@ -48,10 +48,12 @@ impl GameWorld {
     pub fn spawn_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, dist: f32) -> Option<u32> {
         if matches!(kind, CampKind::Ruin(_)) { return None; }
         if kind == CampKind::UndeadCrypt { return self.place_crypt(owner, custom_name); }
+        let range = [dist as u32, (dist * 1.24).ceil() as u32];
         if kind == CampKind::GoblinWolfOutpost {
-            return self.place_scout_camp(owner, custom_name, Some([dist as u32, (dist * 1.24).ceil() as u32]));
+            return self.place_scout_camp(owner, custom_name, Some(range));
         }
-        let center = self.raid_origin(owner, dist)?;
+        let radius = kind.site_radius(self.resources.vanilla.as_deref()?);
+        let center = self.campaign_camp_site(owner, range, radius, &[])?;
         let id = self.place_enemy_camp(owner, kind, custom_name, center, kind.initial_garrison());
         self.scout_camp(id);
         Some(id)
@@ -151,6 +153,9 @@ impl GameWorld {
                 online[p.player_id as usize] = true;
                 if let Some(at) = town.story.suspended_at.take() {
                     town.resume_story(self.sim_time, self.calendar.hour, self.sim_time - at);
+                    if p.player_id == 0 {
+                        self.town_progression.reembark_hour = town.town_progression.reembark_hour;
+                    }
                 }
             } else {
                 town.story.suspended_at.get_or_insert(self.sim_time);

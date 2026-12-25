@@ -4,16 +4,15 @@ use super::HOUR;
 
 impl GameWorld {
     //腐化军团和裂隙沿城外地面部署，避开其他据点。
-    pub(super) fn titan_ground(&mut self, owner: u8, min: f32, max: f32) -> Option<[f32; 3]> {
+    pub(super) fn titan_ground(&mut self, owner: u8, distance: [u32; 2], radius: u32) -> Option<[f32; 3]> {
         self.sync_appeal_index();
-        let cell = self.outside_town(owner, [min as i32, max as i32], 4, |world, cell, _| {
+        self.find_camp_site(owner, distance, radius, &[], |world, cell| {
             let p = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             let center = glam::IVec2::new(cell.x, cell.z);
             world.enemy_camps.iter().all(|c| p.distance_squared(Vec3::from_array(c.center)) >= 30.0 * 30.0)
                 && world.spatial.furniture.in_rect(center - 3, center + 3).iter()
                     .all(|&i| world.furniture[i].pos.distance_squared(p) >= 3.0 * 3.0)
-        })?;
-        Some((cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array())
+        })
     }
 
     //首次施法同时触发常规生成器和三至四座初始营地，此后每十二至二十四小时再施法。
@@ -65,14 +64,15 @@ impl GameWorld {
     //四种守卫配置分别使用居民、狼、巨蜥和混编队。初始营地不单独抽出双巨蜥。
     fn create_titan_portal(&mut self, owner: u8, initial: bool, first: bool) {
         use MonsterKind::{CorruptHearthling as Human, CorruptWolf as Wolf, CorruptZilla as Zilla};
-        let group: &[MonsterKind] = match self.next_rand_u32() % if initial { 3 } else { 4 } {
+        let variant = self.next_rand_u32() as usize % if initial { 3 } else { 4 };
+        let group: &[MonsterKind] = match variant {
             0 => &[Human, Human, Human, Human, Wolf],
             1 => &[Human, Human, Wolf, Wolf, Wolf],
             2 => &[Human, Human, Wolf, Wolf, Zilla],
             _ => &[Zilla, Zilla],
         };
-        let area = if group.len() == 2 { (200.0, 600.0) } else { (100.0, 500.0) };
-        let Some(center) = self.titan_ground(owner, area.0, area.1) else { return };
+        let (distance, radius) = self.resources.vanilla.as_ref().unwrap().orc_war.titan_sites[variant];
+        let Some(center) = self.titan_ground(owner, distance, radius) else { return };
         let name = CampKind::TitanRift.label();
         let existing = self.enemy_camps.iter().any(|c| c.kind == CampKind::TitanRift);
         let id = self.place_enemy_camp(owner, CampKind::TitanRift, name, center, group.iter().map(|&k| (k, None)).collect());

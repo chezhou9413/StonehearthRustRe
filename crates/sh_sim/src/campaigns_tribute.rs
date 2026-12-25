@@ -57,7 +57,7 @@ pub(crate) struct Tribute {
     items: Vec<(ResourceId, u32)>,
 }
 
-//初次来信只展示需求，接受后再展示实际库存和收取时间。
+//收件人查看的实物清单与交付条件。
 pub struct TributeProgress {
     pub items: Vec<(ResourceId, u32, u32)>,
     pub preparing_hours: Option<f32>,
@@ -132,6 +132,12 @@ impl GameWorld {
         if self.is_blue_tribute(owner) { self.towns[owner as usize].story.tribute.paid } else { 0 }
     }
 
+    //从城镇面板重开本城的当前来信，包含已收起的备货页。
+    pub fn tribute_bulletin(&self, owner: u8) -> Option<&crate::BulletinItem> {
+        let id = self.town(owner).story.tribute.bulletin?;
+        self.bulletins.iter().find(|b| b.id == id && b.recipient == Some(owner) && b.visible_for(owner))
+    }
+
     //任务窗口和房主扣货使用相同的实物台账，排除已预约货物与开封余量。
     pub fn tribute_progress(&self, owner: u8, bulletin: u32) -> Option<TributeProgress> {
         let t = &self.towns[owner as usize].story.tribute;
@@ -171,7 +177,7 @@ impl GameWorld {
             Stage::Due => lang::tr("sim.campaigns_tribute.chief_returned_awaits_delivery"),
             Stage::Paid => lang::tr("sim.campaigns_tribute.chief_taken_tribute_awaits_confirmation"),
             Stage::Repeat => lang::tr("sim.campaigns_tribute.we_ve_delivered_tribute_waiting"),
-            Stage::Failed => lang::tr("sim.campaigns_tribute.commitments_withdrawn_pending_confirmation_respo"),
+            Stage::Refused | Stage::Failed => lang::tr("sim.campaigns_tribute.commitments_withdrawn_pending_confirmation_respo"),
             Stage::Recall | Stage::Talk { gift: true, .. } => lang::tr("sim.campaigns_tribute.ogo_about_recall_chief"),
             Stage::Leaving | Stage::Talk { gift: false, .. } => lang::tr("sim.campaigns_tribute.goblin_ready_evacuate"),
             _ => lang::tr("sim.campaigns_tribute.sheik_goblin_s_raiding_camp"),
@@ -255,13 +261,13 @@ impl GameWorld {
             Stage::NewCamp => {
                 let kind = CampKind::GoblinRaidCamp;
                 let stores = rules.stockpiles.iter().map(|s| s.offset).collect::<Vec<_>>();
-                let Some(center) = self.find_camp_site(owner, rules.camp_range, rules.camp_radius, &stores,
-                    |world, cell| crate::traveler::departure::flat_ground(world, cell)) else {
+                let Some(center) = self.campaign_camp_site(owner, rules.camp_range, rules.camp_radius, &stores) else {
                     if let Some([base, extra]) = rules.camp_retry {
                         let delay = base + self.next_rand_f32() * extra;
                         self.wait_tribute(owner, Stage::NewCamp, delay);
                     } else {
-                        self.stop_tribute(owner);
+                        self.towns[owner as usize].story.tribute.stage = Stage::Ended;
+                        self.rev_world_state = self.rev_world_state.wrapping_add(1);
                     }
                     return;
                 };

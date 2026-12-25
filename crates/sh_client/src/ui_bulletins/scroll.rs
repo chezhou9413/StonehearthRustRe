@@ -262,7 +262,8 @@ pub(super) fn draw(
                                         });
                                         state.active_bulletin_id = None;
                                         state.story_reveal = None;
-                                        state.pending_visit_dialog = None;
+                                        state.pending_visit_dialog = (b.kind == BulletinKind::TradeOffer && b.ref_id.is_none())
+                                            .then_some((None, b.id));
                                         actions.clicked_ui = true;
                                         actions.extra_sfx.push(SfxKind::BulletinPageUp);
                                         break;
