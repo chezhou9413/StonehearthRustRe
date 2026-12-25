@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "sh_mod_api"
-version = "0.0.21"
+version = "0.1.21"
 
 [[package]]
 name = "syn"
