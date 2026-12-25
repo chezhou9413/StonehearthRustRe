@@ -41,6 +41,18 @@ impl GameWorld {
         self.post_scout_letter(owner, Story::Khan(chapter), focus, None);
     }
 
+    //首面锣没有单独的授艺来信，按任务提示中的本国配方授予需要学习的图纸。
+    pub(crate) fn sync_scout_gong_recipe(&mut self, owner: u8) {
+        if self.town(owner).story.orc_war != Stage::WaitingForGong(Tier::Green) { return; }
+        let data = self.resources.vanilla.as_ref().unwrap();
+        let challenge = &data.orc_war.challenges[&Tier::Green];
+        let Some(id) = challenge.recipes[self.player_kingdom(owner) as usize] else { return };
+        let recipe = data.recipes.get(id);
+        if recipe.manual_unlock && !self.town(owner).unlocked_recipes.contains(&recipe.full_id) {
+            self.unlock_recipes_for(owner, [recipe.full_id.clone()]);
+        }
+    }
+
     //各级锣只解锁自己的配方。已有的摆放物会在下一次条件检查中生效。
     fn unlock_khan_challenge(&mut self, owner: u8, tier: Tier, rules: &Rules) {
         if let Some((recipe, title)) = &rules.challenges[&tier].unlock && self.unlock_recipe_for(owner, recipe) {
@@ -65,6 +77,7 @@ impl GameWorld {
             (Stage::Invitation, Exit::WaitForFirstGreenToken) => {
                 self.open_khan_quest(owner);
                 self.unlock_khan_challenge(owner, Tier::Green, rules);
+                self.sync_scout_gong_recipe(owner);
             }
             (Stage::Challenge(Tier::Green), Exit::GenerateGreenTierRaids)
             | (Stage::Challenge(Tier::Red), Exit::GenerateRedTierRaids)

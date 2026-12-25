@@ -458,7 +458,7 @@ impl GameWorld {
         let cy = self.terrain.surface_y(cx, cz).unwrap_or(13) + 1;
         let r = self.next_rand_u32();
         let gender = if r % 2 == 0 { CitizenGender::Female } else { CitizenGender::Male };
-        let name = if name.is_empty() { self.roll_kingdom_citizen_name(kingdom, gender) } else { name.to_owned() };
+        let name = if name.is_empty() { self.roll_kingdom_citizen_name(kingdom, gender) } else { lang::resolve_text(name) };
         let (traits, extra_traits) = self.immigrant_traits(gender);
         let work_speed = 1.0;
         let move_speed = self.resources.careers.hearthling_move_speed;
@@ -468,7 +468,7 @@ impl GameWorld {
         let mut c = Citizen {
             id,
             owner,
-            name: name.to_string(),
+            name: name.clone(),
             role: job.label().to_string(),
             race: CitizenRace::Rabbit,
             outfit_style: Self::default_kingdom_outfit(kingdom),

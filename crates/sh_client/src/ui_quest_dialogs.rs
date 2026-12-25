@@ -292,6 +292,9 @@ pub fn draw_active_quest_dialog(
                             ui.label(lang::trf("ui.quest_dialogs.blacksmith_levels_yes", &[format_args!("{}", recipe.level_requirement),
                                 format_args!("{}", recipe.recipe_name),
                                 format_args!("{parts}")]));
+                            if let Some(bench) = recipe.workshop_uri.as_deref().and_then(|uri| world.resources.find(uri)) {
+                                ui.label(format!("{} · {}", lang::tr("ui.compendium.workbench"), world.resources.get(bench).display_name));
+                            }
                             ui.label(lang::tr("ui.quest_dialogs.we_get_hats_doghead_archers"));
                         }
                         gong.map(|c| c.item)

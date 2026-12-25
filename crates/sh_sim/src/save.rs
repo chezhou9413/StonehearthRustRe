@@ -407,6 +407,10 @@ pub fn load_world_from_slot(
     //只在读档时移除非持久的受击状态，联机快照仍传递正在生效的怒气。
     let hothead = world.resources.vanilla.as_ref().expect_text("sim.save.file_requires_definition_combat").constants.battle.hothead;
     for c in &mut world.citizens {
+        //只解析仍为词条的兔人姓名，保留玩家起的名字。
+        if c.race == crate::CitizenRace::Rabbit && c.name.starts_with("i18n(") {
+            c.name = lang::label(&c.name).to_owned();
+        }
         c.move_speed = if c.golem.is_some() { world.resources.careers.golem_move_speed } else { world.resources.careers.hearthling_move_speed };
         c.refresh_trait_effects(&world.resources);
         c.buffs.active.retain(|b| match b.kind {
@@ -416,7 +420,9 @@ pub fn load_world_from_slot(
         });
     }
     for i in 0..world.players.len() {
-        world.sync_town_shrine(world.players[i].player_id);
+        let owner = world.players[i].player_id;
+        world.sync_town_shrine(owner);
+        world.sync_scout_gong_recipe(owner);
     }
     world.wild_critters = blob.wild_critters;
     world.wildlife = blob.wildlife;
