@@ -1,15 +1,35 @@
 pub mod common;
 
-use sh_assets::mod_manager::{CORE_ORDER, ModConfig};
+use sh_assets::{AssetDatabase, mod_manager::{CORE_ORDER, ModConfig}, vanilla::StockpileFilterGroup};
 use sh_mods::ModRuntime;
 use sh_net::SessionCatalog;
 use sh_sim::{AnimState, EmbarkConfig, GameWorld, calendar::FIXED_TICK_DT};
+
+//按目录顺序比较实际收货标签，忽略显示语言。
+fn tags(groups: &[StockpileFilterGroup]) -> Vec<&str> {
+    groups.iter().flat_map(|g| &g.categories).map(|c| c.filter_tag.as_str()).collect()
+}
+
+//单独启用和搭配 ACE 时，集市原料、出发车和食盆都应保留各自的用途。
+fn check_storage(db: &AssetDatabase) {
+    let item = |uri: &str| db.resources.get(db.resources.find(uri).expect(uri));
+    let pot = item("swamp_goblins:decoration:potted_cattail");
+    assert!(pot.meta.furniture.is_some() && pot.meta.storage.is_none());
+    let wagon = item("swamp_goblins:containers:embark_wagon").meta.storage.as_ref().expect("出发车缺少仓储");
+    let materials = &db.vanilla.materials;
+    assert_eq!(tags(&materials.storage_lists[wagon.filter_list as usize].groups), tags(&materials.stockpile_groups));
+    let bowl = item("swamp_goblins:containers:pet_food_bowl").meta.storage.as_ref().expect("宠物食盆缺少仓储");
+    assert!(bowl.is_pet_bowl && bowl.limit_all);
+    assert_eq!(tags(&materials.storage_lists[bowl.filter_list as usize].groups),
+        ["stockpile_raw_food", "stockpile_prepared_food", "stockpile_cooking_ingredient"]);
+}
 
 //不启用 ACE 时，用开发目录的两份扩展验证分餐动作与实物扣减。
 fn frog_meal(config: ModConfig) -> Result<(), Box<dyn std::error::Error>> {
     let db = common::assets(config.clone(), "zh-CN")?;
     assert_eq!(db.mod_config.active_order, config.active_order);
     assert!(db.mod_issues.is_empty(), "{:#?}", db.mod_issues);
+    check_storage(&db);
     let food = db.resources.find("swamp_goblins:food:frog_jerky").ok_or("蛙肉干未加载")?;
     let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 1), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
@@ -53,10 +73,16 @@ fn swamp_goblins_world() -> Result<(), Box<dyn std::error::Error>> {
     let db = common::assets(config.clone(), "zh-CN")?;
     assert_eq!(db.mod_config.active_order, config.active_order);
     assert!(db.mod_issues.is_empty(), "{:#?}", db.mod_issues);
+    check_storage(&db);
     let food = db.resources.find("swamp_goblins:food:frog_jerky").ok_or("蛙肉干未加载")?;
     let spec = db.resources.get(food).meta.food.as_ref().ok_or("蛙肉干缺少分餐定义")?;
     assert_eq!(spec.serving_effect.as_deref(), Some("carry_pickup"));
     assert_eq!(spec.stacks_per_serving, 3);
+    for uri in ["stonehearth_ace:food:fish_meat", "stonehearth_ace:food:kibble"] {
+        let id = db.resources.find(uri).ok_or(uri)?;
+        let food = db.resources.get(id).meta.food.as_ref().ok_or(uri)?;
+        assert!(food.serving_effect.is_none() && food.pet_satisfaction > 0.0 && food.satisfaction == 0.0, "{uri}");
+    }
     let golem = db.resources.find("swamp_goblins:monsters:golems:firefly_golem").ok_or("萤火虫魔像未加载")?;
     assert!(db.resources.get(golem).meta.golem.is_some());
     let mut cfg = EmbarkConfig::new(1702, 5);

@@ -1,0 +1,5 @@
+{
+  "components": {
+    "stonehearth:storage": { "filter_list": "file(stockpile_food_filters.json)" }
+  }
+}

@@ -13,13 +13,14 @@ pub struct Avoidance {
     pub avoid_neutral: bool,
 }
 
-//野外移动、狩猎和死亡掉落共用实体属性，捕兽者另用收获表。
+//捕兽可额外收获物资，击杀掉落由捕兽和直接狩猎共用。
 #[derive(Debug, Clone, Serialize)]
 pub struct HuntSpecies {
     pub max_health: f32,
     pub speed: f32,
     pub menace: f32,
     pub avoidance: Option<Avoidance>,
+    pub trap_harvest: Option<LootTable>,
     pub loot: LootTable,
 }
 
@@ -55,6 +56,8 @@ impl HuntSpecies {
             speed: attribute("speed", false)?,
             menace: attribute("menace", true)?,
             avoidance,
+            trap_harvest: data.get("stonehearth:harvest_beast_loot_table")
+                .map(|table| reader.read(uri, table)).transpose()?,
             loot: reader.read(uri, &components["stonehearth:loot_drops"])?,
         })
     }

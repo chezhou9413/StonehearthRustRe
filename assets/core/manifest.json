@@ -15,6 +15,7 @@
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
   },
   "mixintos": {
+    "/swamp_goblins/entities/containers/pet_food_bowl/pet_food_bowl.json": "file(data/defs/pet_food_bowl.json)",
     "stonehearth:blacksmith:forge": "file(data/defs/workbench_facing.json)",
     "stonehearth:geomancer:workbench": "file(data/defs/workbench_facing.json)",
     "stonehearth:geomancer:golem_workbench": "file(data/defs/workbench_facing.json)",

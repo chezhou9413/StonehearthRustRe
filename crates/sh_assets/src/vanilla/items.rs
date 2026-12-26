@@ -33,7 +33,7 @@ pub struct FoodSpec {
     pub serving_name: Option<String>,
     //餐盘、切片等单份模型，整件食用时沿用物品本身。
     pub serving_qb: Option<String>,
-    //食物容器有分餐动作，整件食用的物品没有。
+    //只有居民分餐使用动作，宠物直接取食或整件吃掉的物品不需要。
     pub serving_effect: Option<String>,
     pub servings: u16,
     pub stacks_per_serving: u16,
@@ -812,8 +812,8 @@ pub(super) fn extract_icon(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, ba
 //容器按单份食物的标签和热量结算，肉干等可直接食用的物品一次吃完整件。
 fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_stacks: u16) -> Option<FoodSpec> {
     let serving;
-    let pet_container = root_doc.pointer("/entity_data/stonehearth_ace:pet_food_container");
-    let container = root_doc.pointer("/entity_data/stonehearth:food_container").or(pet_container);
+    let meal_container = root_doc.pointer("/entity_data/stonehearth:food_container");
+    let container = meal_container.or_else(|| root_doc.pointer("/entity_data/stonehearth_ace:pet_food_container"));
     let (doc, stacks_per, serving_qb) = if let Some(fc) = container {
         let uri = fc.get("food")?.as_str()?;
         let path = registry.resolve_uri(uri, "").ok()?;
@@ -833,7 +833,7 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
         .and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).filter(|n| *n > 0));
     let quality_tier = fd.get("quality").and_then(Value::as_u64).unwrap_or(1) as u8;
     let mut diet = MaterialMask::EMPTY;
-    let mut pet_only = pet_container.is_some();
+    let mut pet_only = meal_container.is_none() && container.is_some();
     for tag in extract_material_tags(doc.pointer("/entity_data/stonehearth:catalog/material_tags")) {
         match tag.as_str() {
             "meat" => diet.0 |= MaterialMask::MEAT,
@@ -850,7 +850,7 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
         diet,
         serving_name,
         serving_qb,
-        serving_effect: container.map(|fc| fc["effect"].as_str().unwrap_or_default().to_owned()),
+        serving_effect: meal_container.map(|fc| fc["effect"].as_str().unwrap_or_default().to_owned()),
         servings,
         stacks_per_serving: stacks_per,
         //宠物粮按实物份数扣减，但不向居民选餐和城镇余粮提供热量。
@@ -867,6 +867,10 @@ fn parse_storage_spec(vfs: &ModVfs, registry: &ModRegistry, materials: &mut Mate
     -> crate::error::Result<Option<StorageSpec>> {
     use super::materials::storage::DEFAULT;
     let Some(st) = root_doc.pointer("/components/stonehearth:storage") else { return Ok(None) };
+    //花盆的内部产物槽由种植系统管理，不参与箱柜补货，也不需要加载隐藏分类表。
+    if st["is_hidden"] == true && st["public"] == false && st["ignore_restock"] == true {
+        return Ok(None);
+    }
     let typ = st.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let cap = st.get("capacity").and_then(|v| v.as_u64()).unwrap_or(16) as usize;
     let public = st.get("public").and_then(Value::as_bool).unwrap_or(true);
@@ -879,11 +883,13 @@ fn parse_storage_spec(vfs: &ModVfs, registry: &ModRegistry, materials: &mut Mate
         _ => None,
     };
     let single_filter = st["is_single_filter"] == true;
-    let mut path = st["filter_list"].as_str().unwrap_or(DEFAULT);
     let ace = registry.summaries().iter().any(|m| m.namespace == "stonehearth_ace");
-    if typ == "output_crate" && path == DEFAULT && ace {
-        path = "stonehearth_ace:ui:output_box:filters";
-    }
+    //出发车沿用堆场分类，独立启用萤火虫氏族时没有 ACE 的饮料扩展表。
+    let path = match st["filter_list"].as_str().unwrap_or(DEFAULT) {
+        "stonehearth_ace:ui:stockpile:filters:zone" if !ace => DEFAULT,
+        DEFAULT if typ == "output_crate" && ace => "stonehearth_ace:ui:output_box:filters",
+        path => path,
+    };
     let filter_list = materials.storage_list(vfs, registry, path)?;
     let list = &materials.storage_lists[filter_list as usize];
     let default_filters = st["default_filter"].as_array().map(|tags| {

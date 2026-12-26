@@ -81,25 +81,15 @@ impl GameWorld {
         }
     }
 
-    //额外收获重新抽取整张表，保留每组的次数范围、空项和不同的物品权重。
+    //未驯服的猎物先结算捕兽收获，再结算一次击杀掉落。职业加成只重复前者。
     pub(crate) fn collect_wild_products(&mut self, kind: CritterKind, cell: IVec3, town: u8, rolls: u8) {
         let data = self.resources.vanilla.clone().expect_text("sim.wildlife.wild_harvests_require_species_definitions");
-        let products = &data.animal_products;
-        let table = match kind.base_kind() {
-            CritterKind::Rabbit => &products.wild_rabbit,
-            CritterKind::Fox => &products.fox,
-            CritterKind::Raccoon => &products.raccoon,
-            CritterKind::Squirrel => &products.squirrel,
-            CritterKind::Beetle => &products.beetle,
-            CritterKind::Doodles => &products.doodles,
-            CritterKind::BitsyAnt => &products.bitsy_ant,
-            _ => {
-                let Some(species) = kind.hunt_species(products) else { return };
-                &species.loot
+        let species = kind.hunt_species(&data.animal_products).expect_text("sim.world_gameplay.hunting_species_need_fall");
+        if let Some(harvest) = &species.trap_harvest {
+            for _ in 0..rolls {
+                self.drop_animal_loot(Some(town), cell, harvest);
             }
-        };
-        for _ in 0..rolls {
-            self.drop_animal_loot(Some(town), cell, table);
         }
+        self.drop_animal_loot(Some(town), cell, &species.loot);
     }
 }

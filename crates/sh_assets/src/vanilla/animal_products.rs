@@ -121,13 +121,6 @@ pub struct AnimalProducts {
     pub eggs: Renewal,
     pub large_eggs: Option<Renewal>,
     pub ostrich_family: OstrichFamily,
-    pub wild_rabbit: LootTable,
-    pub fox: LootTable,
-    pub raccoon: LootTable,
-    pub squirrel: LootTable,
-    pub beetle: LootTable,
-    pub bitsy_ant: LootTable,
-    pub doodles: LootTable,
     pub hunted_rabbit: HuntSpecies,
     pub hunted_fox: HuntSpecies,
     pub hunted_raccoon: HuntSpecies,
@@ -215,7 +208,6 @@ impl AnimalProducts {
         let src: Sources = reader.registry.definition(reader.vfs, "sh_core:animal_products")?;
         let load = |uri: &str| reader.registry.load_merged_json(reader.vfs, uri);
         let pasture = |uri: &str, doc: &Value| product(reader, uri, &doc["components"]["stonehearth:resource_node"]);
-        let small = |uri: &str, doc: &Value| reader.read(uri, &doc["entity_data"]["stonehearth:harvest_beast_loot_table"]);
         let hunt = |uri: &str, doc: &Value| HuntSpecies::read(reader, uri, doc);
         let sheep = load(&src.sheep)?;
         let poyo = load(&src.poyo)?;
@@ -272,13 +264,6 @@ impl AnimalProducts {
             large_eggs: ostrich["components"].get("stonehearth:renewable_resource_node")
                 .map(|_| renewal(reader, &src.ostrich, &ostrich)).transpose()?,
             ostrich_family: OstrichFamily::load(reader, &src, &ostrich)?,
-            wild_rabbit: small(&src.rabbit, &rabbit)?,
-            fox: small(&src.fox, &fox)?,
-            raccoon: small(&src.raccoon, &raccoon)?,
-            squirrel: small(&src.squirrel, &squirrel)?,
-            beetle: small(&src.beetle, &beetle)?,
-            bitsy_ant: small(&src.bitsy_ant, &bitsy_ant)?,
-            doodles: small(&src.doodles, &doodles)?,
             hunted_rabbit: hunt(&src.rabbit, &rabbit)?,
             hunted_fox: hunt(&src.fox, &fox)?,
             hunted_raccoon: hunt(&src.raccoon, &raccoon)?,
