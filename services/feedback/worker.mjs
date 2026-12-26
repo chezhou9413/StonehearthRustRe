@@ -9,7 +9,8 @@ const utf8 = new TextEncoder();
 async function github(path, auth, payload) {
   const response = await fetch("https://api.github.com" + path, {
     method: payload ? "POST" : "GET",
-    redirect: "error",
+    //当前兼容日期支持手动处理跳转，下面的状态检查会拒绝所有 3xx 响应。
+    redirect: "manual",
     headers: {
       "User-Agent": "StonehearthRustRe-Feedback",
       "Authorization": "Bearer " + auth,
