@@ -85,6 +85,20 @@ struct Receipt {
     number: u64,
 }
 
+//连接阶段还没发送报告，等待回执超时则可能已经创建了问题。
+fn request_error(error: ureq::Error) -> String {
+    use std::io::ErrorKind;
+    match error {
+        ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve)
+        | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed
+        | ureq::Error::InvalidProxyUrl | ureq::Error::ConnectProxyFailed(_) => tr("ui.feedback.unreachable").into(),
+        ureq::Error::Io(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable
+            | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown) => tr("ui.feedback.unreachable").into(),
+        ureq::Error::Timeout(_) => tr("ui.feedback.no_receipt").into(),
+        _ => error.to_string(),
+    }
+}
+
 impl Report {
     //复制报告只包含可公开的摘要。
     pub fn summary(&self) -> String {
@@ -114,14 +128,15 @@ impl Report {
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls)
             .root_certs(RootCerts::PlatformVerifier).build();
         let agent = ureq::Agent::config_builder().https_only(true).tls_config(tls)
+            .timeout_resolve(Some(Duration::from_secs(5))).timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(25))).max_redirects(0)
             .http_status_as_error(false).build().new_agent();
         let data = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         let mut response = agent.post(ENDPOINT).header("Content-Type", "application/json")
-            .send(data.as_slice()).map_err(|e| e.to_string())?;
+            .send(data.as_slice()).map_err(request_error)?;
         match response.status().as_u16() {
             201 => {
-                let body = response.body_mut().with_config().limit(1024).read_to_string().map_err(|e| e.to_string())?;
+                let body = response.body_mut().with_config().limit(1024).read_to_string().map_err(request_error)?;
                 let receipt: Receipt = serde_json::from_str(&body).map_err(|e| e.to_string())?;
                 if receipt.number == 0 { return Err(tr("ui.feedback.invalid").into()); }
                 Ok(receipt.number)

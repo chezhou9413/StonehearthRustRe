@@ -52,6 +52,7 @@ enum PeerInbound {
 pub struct HostNetworkServer {
     port: u16,
     listener_stop: Sender<()>,
+    listener_thread: Option<thread::JoinHandle<()>>,
     rx_in: Receiver<PeerInbound>,
     peers: HashMap<PlayerId, PeerSlot>,
     server_tick: u32,
@@ -77,7 +78,7 @@ impl HostNetworkServer {
         let (tx_in, rx_in) = mpsc::channel::<PeerInbound>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
-        thread::spawn(move || {
+        let listener_thread = thread::spawn(move || {
             let mut connection = 0;
             loop {
                 if stop_rx.try_recv().is_ok() {
@@ -103,6 +104,7 @@ impl HostNetworkServer {
         Ok(Self {
             port,
             listener_stop: stop_tx,
+            listener_thread: Some(listener_thread),
             rx_in,
             peers: HashMap::new(),
             server_tick: 0,
@@ -164,7 +166,7 @@ impl HostNetworkServer {
                     | PlayerCommand::CreateMiningRect { .. } | PlayerCommand::SubtractMiningVolume { .. }
                     | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::CreateStockpileRect { .. }
                     | PlayerCommand::CreateFarmRect { .. } | PlayerCommand::SetZoneConfig { .. }
-                    | PlayerCommand::LinkStorage { .. }
+                    | PlayerCommand::LinkStorage { .. } | PlayerCommand::SetStorageCategories { .. }
                     | PlayerCommand::CancelPlacement { .. }
                     | PlayerCommand::PlaceStandaloneFurniture { .. } => peer.inputs.after_map = true,
                     _ => {
@@ -440,7 +442,11 @@ impl HostNetworkServer {
     //停止接入并释放连接和地图基准。
     pub fn shutdown(&mut self) {
         self.running = false;
-        let _ = self.listener_stop.send(());
+        //确认旧监听已经释放端口，避免同端口重新开房时偶发绑定失败。
+        if let Some(listener) = self.listener_thread.take() {
+            let _ = self.listener_stop.send(());
+            if listener.join().is_err() { log::error!("联机监听线程异常退出"); }
+        }
         self.peers.clear();
         self.domains.clear();
     }

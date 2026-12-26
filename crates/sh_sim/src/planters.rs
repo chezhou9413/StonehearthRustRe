@@ -47,7 +47,7 @@ impl Planter {
     fn new(w: &mut GameWorld, owner: u8, defs: &Planters, pot: &Pot) -> Self {
         let [harvest, tend] = pot.planter_type.map_or([pot.harvest, pot.tending], |i| w.town(owner).preferences.planters[i]);
         Self {
-            selected: pot.initial, plant: pot.initial.map(|crop| Plant::new(w, owner, defs, crop, 0.0)),
+            selected: pot.initial, plant: pot.initial.map(|crop| Plant::new(w, owner, defs, crop, 1.0)),
             harvest, tend, whole: false, stored: Vec::new(),
         }
     }
@@ -146,16 +146,25 @@ impl GameWorld {
                     if p.stage + 1 < d.stages.len() {
                         p.stage += 1;
                     } else if state.stored.len() < usize::from(pot.capacity) {
-                        let item = if let Some(table) = &d.bonus_loot {
-                            self.draw_owned_loot(owner, cell, table).0.first().map(|v| v.0)
-                        } else { Some(d.item) };
-                        if let Some(item) = item { state.stored.push((item, p.product_quality(self))); }
+                        //成熟植株先积存普通产物，额外掉落只占用剩余空间。
+                        let quality = p.product_quality(self);
+                        state.stored.push((d.item, quality));
+                        let room = usize::from(pot.capacity) - state.stored.len();
+                        if room > 0 && let Some(table) = &d.bonus_loot {
+                            let loot = self.draw_owned_loot(owner, cell, table).0;
+                            state.stored.extend(loot.into_iter().take(room));
+                        }
                     }
                     p.schedule(self, owner, d);
                 }
             }
             self.furniture[idx].planter = Some(state);
         }
+    }
+
+    //树种和菌种凭实物栽种，其他品种须由本城学会，隐藏品种解锁后才显示。
+    pub fn can_select_planter_crop(&self, owner: u8, crop: &PottedCrop) -> bool {
+        (!crop.hidden && crop.seed.is_some()) || self.crop_known(owner, &crop.key)
     }
 
     //联机指令须匹配所属城镇、当前容器和允许栽培的品种。
@@ -167,7 +176,8 @@ impl GameWorld {
         let f = &self.furniture[i];
         let Some(pot) = defs.pots.get(&f.uri) else { return false };
         if let PlanterOrder::Select(choice) = order
-            && !choice.map_or(pot.clear, |n| pot.choices.contains(&n)) { return false; }
+            && !choice.map_or(pot.clear, |n| pot.choices.contains(&n)
+                && self.can_select_planter_crop(owner, &defs.crops[n])) { return false; }
         if matches!(order, PlanterOrder::Whole(_)) {
             let selected = f.planter.as_ref().map_or(pot.initial, |s| s.selected);
             if !selected.is_some_and(|n| defs.crops[n].plant.is_some()) { return false; }

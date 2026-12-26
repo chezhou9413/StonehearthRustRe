@@ -30,7 +30,7 @@ pub(super) fn choose<'a>(
 
     for &item in choices {
         for recipe in world.workshop_producers(owner, item) {
-            if is_ancestor(recipe, ancestors) {
+            if recipe.ignore_recycling || is_ancestor(recipe, ancestors) {
                 continue;
             }
             let net = recipe.net_output(item);

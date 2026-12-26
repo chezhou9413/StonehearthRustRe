@@ -172,7 +172,7 @@ impl GameWorld {
                 } if current == id) { return; }
         }
         //进攻和驻防不抢占战地治疗，新防区在选位时生效。强制行军和撤令仍会中断任务。
-        if matches!(c.task, CitizenTask::ClericCare { .. })
+        if matches!(c.task, CitizenTask::ClericCare { .. } | CitizenTask::HealPatient { magic: true, .. })
             && !matches!(order, PartyOrder::Move(_) | PartyOrder::None) { return; }
         let redirect_meal = matches!(order, PartyOrder::Defend(_) | PartyOrder::Patrol(_))
             && matches!(c.task, CitizenTask::SeekFood { .. } | CitizenTask::Eat { .. });
@@ -182,7 +182,8 @@ impl GameWorld {
             //新指令接管执行中的任务，归还工作或取餐预约，撤令时仍能继续吃饭。
             self.begin_fighter_task(i, None);
         } else if matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
-            | CitizenTask::PatrolDuty { .. } | CitizenTask::ConsumeNeed(_) | CitizenTask::ClericCare { .. }) {
+            | CitizenTask::PatrolDuty { .. } | CitizenTask::ConsumeNeed(_) | CitizenTask::ClericCare { .. }
+            | CitizenTask::HealPatient { magic: true, .. }) {
             crate::scheduler::interrupt_citizen_task(self, i, false);
         }
     }

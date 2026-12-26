@@ -544,12 +544,12 @@ impl PlacedFurniture {
                 st.fuel = Some(Box::new(crate::storage::fuel::FuelBin::new(def.id)));
                 self.storage = Some(st);
             } else if let Some(spec) = def.meta.storage.as_ref() {
-                self.storage = Some(ContainerStorage::new_with_flags(
-                    spec.capacity,
-                    spec.is_input_bin,
-                    spec.is_output_box,
-                    spec.single_filter,
-                ));
+                let mut st = ContainerStorage::new_with_flags(spec.capacity, spec.is_input_bin, spec.is_output_box, spec.single_filter);
+                st.filter_list = spec.filter_list;
+                st.limit_all = spec.limit_all;
+                st.is_pet_bowl = spec.is_pet_bowl;
+                if spec.default_filters.is_some() { st.categories.clone_from(&spec.default_filters); }
+                self.storage = Some(st);
             }
             if def.meta.siege_gizmo.is_some() || def.meta.turret_base { self.set_gizmo(def); }
         }

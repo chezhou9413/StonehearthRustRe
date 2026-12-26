@@ -23,7 +23,7 @@ rayon.workspace = true
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
-ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
 wgpu.workspace = true
 winit.workspace = true
 zip.workspace = true

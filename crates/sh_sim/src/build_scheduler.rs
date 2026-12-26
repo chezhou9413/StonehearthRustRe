@@ -881,10 +881,11 @@ fn pick_buildable_voxel(
         if *stock != Access::Ready { continue; }
         let distance = (v.world_cell - start).length_squared();
         //隔墙目标虽然直线距离短，仍可能要下梯再绕行。带料时优先选脚下确实能砌的格子。
-        let near = pickups.is_none() && hammer::in_range(start, v.world_cell, site.plan.reach)
+        let near = (pickups.is_none() || site.free_build) && hammer::in_range(start, v.world_cell, site.plan.reach)
+            && site.plan.retreat.avoids_closure(v.world_cell, start)
             && stations::contact(world, index, BuildWorkKind::BuildVoxel { site_id: site.id, idx }, start).is_some();
-        //先铺平低层，再按就地可砌、构件工序和距离分散工人。悬挑件仍可从上侧接入。
-        candidates.push((v.world_cell.y, !near, front, !site.plan.is_core(idx), distance, idx));
+        //带料者先完成手边可砌的工作，再按楼层、工序和距离分派。
+        candidates.push((!near, v.world_cell.y, front, distance, !site.plan.is_core(idx), idx));
     }
     let first = candidates.len().min(24);
     if candidates.len() > first { candidates.select_nth_unstable(first); }

@@ -207,7 +207,7 @@ impl GameWorld {
         }
         let owner = order.owner;
         let received = order.supplies.len() + order.reserve_supplies.len();
-        let needed: u32 = rec.ingredients.iter().map(|ing| ing.amount).sum();
+        let needed: u32 = rec.ingredients.iter().filter(|ing| !ing.currency).map(|ing| ing.amount).sum();
         let paused = self.workshops[rec.job.index()].paused(owner) || !self.town(owner).work_enabled.job;
         if order.assigned_to.is_none() && !paused && !self.town(owner).town_alert
             && let Some(IngredientWait::Searching { deadline, .. }) = order.ingredient_wait

@@ -17,6 +17,10 @@ pub(super) fn choose(world: &GameWorld, i: usize) -> Option<(usize, usize, IVec3
     }
 
     let start = c.cell_pos();
+    //临时工作台刚占住脚下格时，从实际能迈出的邻格判断连通性。
+    let exits = (world.topology.region_of(start) == 0)
+        .then(|| crate::scheduler::adjacent_preferred_cells(&world.terrain, start));
+    let departures = exits.as_deref().unwrap_or(std::slice::from_ref(&start));
     let mut best: Option<(usize, usize, IVec3)> = None;
     let mut nearest = f32::INFINITY;
     let output_bias = world.resources.workshop_rules().settings.output_box_distance_factor.powi(2);
@@ -27,18 +31,19 @@ pub(super) fn choose(world: &GameWorld, i: usize) -> Option<(usize, usize, IVec3
             return;
         }
         let goals = destination_stands(world, slot, cell);
-        if world.topology.any_connected(start, &goals) {
+        if departures.iter().any(|&p| world.topology.any_connected(p, &goals)) {
             best = Some((bag_idx, slot, cell));
             nearest = distance;
         }
     };
 
     let closed = world.unavailable_cabinets();
+    let filters = world.job_definition(c.owner, c.job).map_or(&[][..], |j| j.output_filters.as_slice());
     for (idx, f) in world.furniture.iter().enumerate() {
         if !f.built || f.owner != c.owner || closed.contains(&f.id) { continue; }
         let Some(st) = &f.storage else { continue; };
         if st.free_slots() == 0 || !world.public_cabinet(f) { continue; }
-        if let Some(&(bag_idx, _)) = kinds.iter().find(|&&(_, kind)| st.accepts(kind, &world.resources)) {
+        if let Some(&(bag_idx, _)) = kinds.iter().find(|&&(_, kind)| st.accepts_product(kind, &world.resources, filters)) {
             let factor = if st.is_output_box { output_bias } else { 1.0 };
             consider(bag_idx, encode_container_slot(idx), f.cell, factor);
         }

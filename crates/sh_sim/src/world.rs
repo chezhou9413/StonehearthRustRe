@@ -117,8 +117,6 @@ pub struct GameWorld {
     pub towns: Vec<TownState>,
     pub(crate) journal_deck: crate::town::journal::JournalDeck,
     pub mp_settings: MultiplayerSettings,
-    //由单人客户端提供，联机时沿用世界定义。
-    pub single_player_limit: Option<usize>,
     pub players: Vec<ConnectedPlayer>,
     //漫步和回应只在当前会话生效，读档时居民直接接着原任务工作。
     pub walkers: crate::walk::Walkers,
@@ -324,7 +322,6 @@ impl GameWorld {
             remote_crews: HashMap::new(),
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
-            single_player_limit: None,
             players: vec![host_player],
             walkers: Default::default(),
             fireballs: Vec::new(),
@@ -413,6 +410,11 @@ impl GameWorld {
         let ecology = &self.resources.vanilla.as_ref().expect_text("sim.world.production_forecasts_requires_eco_catalogue").ecology;
         let config = ecology.biome(self.biome).season_config(season);
         config.forecast.choose_variant(roll, day - config.start_day)
+    }
+
+    //时钟和存档摘要共用群系季节日期。
+    pub fn formatted_date(&self) -> String {
+        self.calendar.formatted_date(self.season, self.season_starts())
     }
 
     //开局预报和每日换季使用同一份群系日历。

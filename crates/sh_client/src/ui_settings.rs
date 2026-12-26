@@ -173,7 +173,7 @@ pub fn draw_settings_window(
                                 let default = assets.vanilla.constants.default_max_citizens;
                                 let mut limit = draft.population_limit.unwrap_or(default);
                                 ui.horizontal(|ui| {
-                                    if ui.add(egui::Slider::new(&mut limit, crate::settings::SOLO_POPULATION).logarithmic(true).text(lang::tr("ui.settings.population_limit"))).changed() {
+                                    if ui.add(egui::Slider::new(&mut limit, crate::settings::TOWN_POPULATION).logarithmic(true).text(lang::tr("ui.settings.population_limit"))).changed() {
                                         draft.population_limit = Some(limit);
                                     }
                                     if ui.button(lang::tr("ui.settings.population_default")).clicked() {

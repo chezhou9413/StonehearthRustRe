@@ -258,7 +258,7 @@ impl GameWorld {
                         && take_physical_portion(self, owner, None, source, kind, cell).is_some()
                     {
                         let spec = self.resources.get(kind).meta.food.as_ref().unwrap();
-                        pet.energy = (pet.energy + spec.satisfaction).min(rules.pet_energy_limit);
+                        pet.energy = (pet.energy + spec.pet_satisfaction).min(rules.pet_energy_limit);
                         pet.action = PetAction::Eating(rules.pet_meal_seconds / crate::calendar::SIM_SECONDS_PER_HOUR);
                         self.wild_critters[wi].anim_time = 0.0;
                     } else {

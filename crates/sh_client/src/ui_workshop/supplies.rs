@@ -232,6 +232,7 @@ impl RecipeView<'_> {
         } else {
             ui.label(lang::trf("ui.workshop.s_enough_batch", &[format_args!("{n}")]));
         }
+        if ing.currency { return; }
         if let Some(first) = suppliers.first() {
             ui.separator();
             let yield_text = yield_summary(first);

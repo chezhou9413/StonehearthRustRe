@@ -22,7 +22,7 @@ impl crate::vanilla::VanillaData {
                 check(&town.kingdom, kingdom, key)?;
             }
             for trial in town.trials.iter().flatten() {
-                for key in &trial.recipes {
+                for key in trial.rewards.recipes.iter().chain(&trial.rewards.on_choice) {
                     check(&trial.scene, kingdom, key)?;
                 }
             }
@@ -91,11 +91,26 @@ pub(in crate::vanilla) fn check_grants(source: &str, ids: &[String]) -> Result<(
     Ok(())
 }
 
+//城镇祝福按职业列出“分类:配方”，扩展职业保留自己的命名空间。
+pub(in crate::vanilla) fn town_recipes(reader: &super::super::treasure::TableReader<'_>, source: &str) -> Result<Vec<String>> {
+    let jobs: BTreeMap<String, Vec<String>> = reader.registry.definition(reader.vfs, source)?;
+    let mut ids = Vec::new();
+    for (job, entries) in jobs {
+        for entry in entries {
+            let (_, key) = pair(&entry).ok_or_else(|| AssetError::Definition(lang::trf(
+                "assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{entry}")],
+            )))?;
+            ids.push(super::recipe_id(&job, key));
+        }
+    }
+    check_grants(source, &ids)?;
+    Ok(ids)
+}
+
 //剧情提供职业别名和“分类:配方”，载入时转换成与工坊目录相同的编号。
 pub(in crate::vanilla) fn recipe_grants(info: &Value, source: &str) -> Result<Vec<String>> {
-    let job = info["job"].as_str().and_then(|s| s.split_once(":jobs:"))
-        .filter(|(ns, job)| !ns.is_empty() && !ns.contains(':') && !job.is_empty() && !job.contains(':'))
-        .map(|(_, job)| job)
+    let job = info["job"].as_str().filter(|s| s.split_once(":jobs:").is_some_and(|(ns, job)|
+        !ns.is_empty() && !ns.contains(':') && !job.is_empty() && !job.contains(':')))
         .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.unlocked_job_invalid", &[format_args!("{source}")])))?;
     let raw = &info["recipe_key"];
     let rows = raw.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(raw));
@@ -103,7 +118,7 @@ pub(in crate::vanilla) fn recipe_grants(info: &Value, source: &str) -> Result<Ve
     for row in rows {
         let (_, key) = row.as_str().and_then(pair)
             .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{row}")])))?;
-        ids.push(format!("{job}:{key}"));
+        ids.push(super::recipe_id(job, key));
     }
     check_grants(source, &ids)?;
     Ok(ids)

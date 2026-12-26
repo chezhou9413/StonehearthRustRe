@@ -7,14 +7,9 @@ use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::{AssetDatabase, vanilla::StockpileFilterCategory};
 use sh_sim::{PlayerCommand, StockpileFilter};
 
-//按半开区间生成有效分类位掩码，限制在 63 位以内避免移位溢出。
-fn bit_range(first: usize, end: usize) -> u64 {
-    let start = first.min(63);
-    let stop = end.min(63);
-    if stop <= start {
-        return 0;
-    }
-    (1u64 << stop) - (1u64 << start)
+//堆场和炉具的选择按各自的目录顺序编码。
+fn mask(selected: &[bool]) -> u128 {
+    selected.iter().enumerate().fold(0, |bits, (i, &on)| bits | (u128::from(on) << i))
 }
 
 //选中框由九块 4 像素贴图拼成，边条和底色按原图大小平铺。
@@ -57,48 +52,54 @@ fn category(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rec
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
 }
 
-//输入箱只保留一个目录序号。堆场和普通箱共用分类位图。
+//箱柜的分类数由实际目录决定，显示时只使用本目录的相对序号。
 pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                    store: Store<'_>, actions: &mut UiActions) {
     let single = store.container().is_some_and(|st| st.single_filter);
-    let selected = store.container().and_then(|st| st.input_filter);
-    let original = match store {
-        Store::Zone(zone) => zone.filter.mask,
-        Store::Box(_, st) if st.all_allowed => u64::MAX,
-        Store::Box(_, st) => st.filter_mask,
-    };
-    let mut mask = original;
-    let mut input = selected;
     let fuel = store.container().and_then(|st| st.fuel.as_ref().map(|bin| (st, bin.station)));
-    let groups = if let Some((_, station)) = fuel {
-        &assets.resources.fuel_filters[&station].groups[..]
+    let (groups, start) = if let Some((_, station)) = fuel {
+        (&assets.resources.fuel_filters[&station].groups[..], 0)
     } else if let Some(v) = &assets.resources.vanilla {
-        if single { v.materials.input_box_groups.as_slice() } else { v.materials.stockpile_groups.as_slice() }
-    } else { &[] };
-    let count = if groups.is_empty() { StockpileFilter::LABELS.len() }
-        else { groups.iter().map(|g| g.categories.len()).sum() };
-    let visible = bit_range(0, count);
+        if let Some(st) = store.container() {
+            let list = &v.materials.storage_lists[st.filter_list as usize];
+            (list.groups.as_slice(), list.indices.start)
+        } else { (v.materials.stockpile_groups.as_slice(), 0) }
+    } else { (&[][..], 0) };
+    if groups.is_empty() && store.container().is_some() {
+        ui.label(lang::tr("ui.hud.filter_directory_without_loading_input"));
+        return;
+    }
+    let count = if groups.is_empty() { StockpileFilter::LABELS.len() } else { groups.iter().map(|g| g.categories.len()).sum() };
+    let mut selected: Vec<_> = (0..count).map(|i| match store {
+        Store::Zone(zone) => zone.filter.mask & (1u128 << i) != 0,
+        Store::Box(_, st) if fuel.is_some() => st.filter_mask & (1u64 << i) != 0,
+        Store::Box(_, st) => st.categories.as_ref().is_none_or(|ids| ids.binary_search(&(start + i as u16)).is_ok()),
+    }).collect();
+    let mut changed = false;
     if single {
         ui.horizontal_wrapped(|ui| {
-            let name = input.and_then(|idx| groups.iter().flat_map(|g| &g.categories).nth(idx as usize));
+            let name = selected.iter().position(|&on| on).and_then(|idx| groups.iter().flat_map(|g| &g.categories).nth(idx));
             if let Some(cat) = name {
                 if skin_button_variant(ui, tex, assets, lang::tr("ui.hud.clear_selection"), vec2(126.0, 33.0), SkinButtonStyle::Metal).clicked() {
-                    input = None;
+                    selected.fill(false);
+                    changed = true;
                 }
                 ui.label(lang::trf("ui.hud.target_replenishment", &[format_args!("{}", cat.display_name)]));
             } else { ui.label(lang::tr("ui.hud.choose_catch_up_item_cancel")); }
         });
     } else {
         ui.horizontal_wrapped(|ui| {
-            let mut all = mask & visible == visible;
-            let mut none = mask & visible == 0;
-            if checkbox(ui, tex, assets, lang::tr("ui.hud.all"), &mut all).clicked() { mask = u64::MAX; }
-            if checkbox(ui, tex, assets, lang::tr("ui.hud.none"), &mut none).clicked() { mask = 0; }
+            let mut all = selected.iter().all(|&on| on);
+            let mut none = !selected.iter().any(|&on| on);
+            if checkbox(ui, tex, assets, lang::tr("ui.hud.all"), &mut all).clicked() { selected.fill(true); changed = true; }
+            if checkbox(ui, tex, assets, lang::tr("ui.hud.none"), &mut none).clicked() { selected.fill(false); changed = true; }
             if let Some((_, station)) = fuel
                 && skin_button_variant(ui, tex, assets, lang::tr("ui.hud.fuel_default"), vec2(112.0, 33.0), SkinButtonStyle::Metal).clicked() {
-                mask = assets.resources.fuel_filters[&station].default_mask;
+                let bits = assets.resources.fuel_filters[&station].default_mask;
+                for (i, on) in selected.iter_mut().enumerate() { *on = bits & (1u64 << i) != 0; }
+                changed = true;
             }
-            let text = lang::trf("ui.hud.selected_category", &[format_args!("{}", (mask & visible).count_ones()), format_args!("{}", visible.count_ones())]);
+            let text = lang::trf("ui.hud.selected_category", &[format_args!("{}", selected.iter().filter(|&&on| on).count()), format_args!("{count}")]);
             ui.label(text).on_hover_text(if store.container().is_some_and(|st| st.is_output_box) {
                 lang::tr("ui.hud.tradesmen_store_finished_products_hearthlings")
             } else { lang::tr("ui.hud.check_categories_allowed_storage_click") });
@@ -108,15 +109,10 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
     egui::ScrollArea::vertical().id_salt(("storage_filters", store.key())).auto_shrink([false, false])
         .show(ui, |ui| {
             if groups.is_empty() {
-                if single { ui.label(lang::tr("ui.hud.filter_directory_without_loading_input")); return; }
                 //未加载物品目录时使用模拟层的粗分类。
                 egui::Grid::new("storage_categories").num_columns(2).show(ui, |ui| {
                     for (i, label) in StockpileFilter::LABELS.iter().enumerate() {
-                        let bit = 1u64 << i;
-                        let mut on = mask & bit != 0;
-                        if checkbox(ui, tex, assets, lang::tr(label), &mut on).changed() {
-                            mask = (mask ^ bit) & visible;
-                        }
+                        changed |= checkbox(ui, tex, assets, lang::tr(label), &mut selected[i]).changed();
                         if i % 2 == 1 { ui.end_row(); }
                     }
                 });
@@ -128,7 +124,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
             for (row, group) in groups.iter().enumerate() {
                 let first = offset;
                 offset += group.categories.len();
-                let len = if single { offset } else { offset.min(63) }.saturating_sub(first);
+                let len = group.categories.len();
                 if len == 0 { continue; }
                 let height = len.div_ceil(columns) as f32 * 54.0 + 39.0;
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -145,8 +141,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                     skin::fitted_caption(ui, title, Align2::LEFT_CENTER, &group.display_name, 16.0, 12.0, Color32::WHITE);
                     ui.interact(header, ui.id().with(("input_group", row)), Sense::hover()).on_hover_text(&group.display_name);
                 } else {
-                    let bits = bit_range(first, offset);
-                    let picked = (mask & bits).count_ones() as usize;
+                    let picked = selected[first..offset].iter().filter(|&&on| on).count();
                     let (status, color) = if picked == 0 { (lang::tr("ui.hud.selected"), Color32::LIGHT_GRAY) }
                         else if picked == len { (lang::tr("ui.hud.select_all"), Color32::LIGHT_GREEN) }
                         else { (lang::tr("ui.hud.partial"), Color32::from_rgb(245, 198, 110)) };
@@ -161,21 +156,29 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                         .on_hover_text(lang::trf("ui.hud.click", &[format_args!("{}", group.display_name),
                             format_args!("{}", if picked == len { lang::tr("ui.hud.clear_group") } else { lang::tr("ui.hud.select_group") })]));
                     if toggle.hovered() { ui.painter().rect_filled(toggle.rect, 1.0, Color32::from_white_alpha(26)); }
-                    if toggle.clicked() { mask = (if picked == len { mask & !bits } else { mask | bits }) & visible; }
+                    if toggle.clicked() {
+                        selected[first..offset].fill(picked != len);
+                        changed = true;
+                    }
                     skin::region(ui, only, |ui| {
                         if skin_button_variant(ui, tex, assets, lang::tr("ui.hud.group_only"), only.size(), SkinButtonStyle::Blue)
-                            .on_hover_text(lang::tr("ui.hud.only_group_items_allowed_stored")).clicked() { mask = bits; }
+                            .on_hover_text(lang::tr("ui.hud.only_group_items_allowed_stored")).clicked() {
+                            selected.fill(false);
+                            selected[first..offset].fill(true);
+                            changed = true;
+                        }
                     });
                 }
-                for (i, cat) in group.categories.iter().take(len).enumerate() {
+                for (i, cat) in group.categories.iter().enumerate() {
                     let index = first + i;
                     let pos = r.min + vec2(4.0 + (i % columns) as f32 * 54.0, 34.0 + (i / columns) as f32 * 54.0);
                     let rect = Rect::from_min_size(pos, Vec2::splat(54.0));
                     if !ui.is_rect_visible(rect) { continue; }
-                    let on = if single { input == Some(index as u16) } else { mask & (1u64 << index) != 0 };
+                    let on = selected[index];
                     if category(ui, tex, assets, rect, cat, on, single, index) {
-                        if single { input = (!on).then_some(index as u16); }
-                        else { mask = (mask ^ (1u64 << index)) & visible; }
+                        if single { selected.fill(false); }
+                        selected[index] = !on;
+                        changed = true;
                     }
                 }
             }
@@ -194,17 +197,23 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                     }
                 });
                 ui.add_space(5.0);
-                ui.label(lang::tr(if mask == 0 { "ui.hud.fuel_off" } else { "ui.hud.fuel_tip" }));
+                ui.label(lang::tr(if selected.iter().any(|&on| on) { "ui.hud.fuel_tip" } else { "ui.hud.fuel_off" }));
             }
         });
-    if mask == original && input == selected { return; }
+    if !changed { return; }
     actions.clicked_ui = true;
+    let all = !single && selected.iter().all(|&on| on);
     match store {
-        Store::Zone(zone) => actions.update_stockpile_filter = Some((zone.id, StockpileFilter { mask })),
-        Store::Box(f, _) => actions.player_commands.push(PlayerCommand::SetZoneConfig {
-            zone_kind: 5, zone_id: f.id, mask: if single { 0 } else { mask },
-            sub_opt: if single { input.map_or(0, |n| n + 1) } else { u16::from(mask == u64::MAX) },
-            crop_key: None, delete: false,
+        Store::Zone(zone) => actions.update_stockpile_filter = Some((zone.id, StockpileFilter {
+            mask: if all { u128::MAX } else { mask(&selected) },
+        })),
+        Store::Box(f, _) if fuel.is_some() => actions.player_commands.push(PlayerCommand::SetZoneConfig {
+            zone_kind: 5, zone_id: f.id, mask: mask(&selected), sub_opt: 0, crop_key: None, delete: false,
+        }),
+        Store::Box(f, _) => actions.player_commands.push(PlayerCommand::SetStorageCategories {
+            furniture_id: f.id,
+            categories: (!all).then(|| selected.into_iter().enumerate()
+                .filter_map(|(i, on)| on.then_some(start + i as u16)).collect()),
         }),
     }
 }

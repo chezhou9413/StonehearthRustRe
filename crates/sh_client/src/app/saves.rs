@@ -39,6 +39,7 @@ pub(super) fn poll(state: &mut RunningState) -> Option<QuitTarget> {
     let leaving = std::mem::take(&mut state.ui_state.quit_saving);
     match job.finish() {
         Ok(()) => {
+            log::info!("存档写入完成，自动存档={automatic}，存档后退出={leaving}");
             if leaving { return state.ui_state.quit_request.take(); }
             state.save_slots = list_save_slots(&state.project_root);
             if !automatic || state.ui_state.selected_save_slot.as_ref() == Some(&slot) {

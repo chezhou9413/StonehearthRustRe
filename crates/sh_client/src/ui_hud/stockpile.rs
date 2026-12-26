@@ -121,8 +121,11 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
     if linkable.is_none() { state.storage_links = None; }
     let fuel = store.container().and_then(|st| st.fuel.as_deref());
     let single = store.container().is_some_and(|s| s.single_filter);
-    let selected = store.container().and_then(|s| s.input_filter)
-        .and_then(|i| assets.resources.vanilla.as_ref()?.materials.input_box_filter(i));
+    let fixed = matches!(store, Store::Box(f, _) if fuel.is_none() && world.fixed_storage_filter(f));
+    let selected = store.container().and_then(|s| {
+        let index = *s.categories.as_ref()?.first()?;
+        assets.resources.vanilla.as_ref()?.materials.storage_lists.get(s.filter_list as usize)?.category(index)
+    });
     let mut title = match store {
         Store::Zone(zone) => zone.name.clone(),
         Store::Box(f, _) => assets.catalog.get(&f.uri).map_or_else(|| f.uri.clone(), |entry| entry.display_name.clone()),
@@ -150,8 +153,12 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                 ui.horizontal(|ui| {
                     if let Some(bin) = fuel {
                         let rule = &world.resources.fuels[&bin.station];
-                        ui.label(lang::trf("ui.hud.fuel_in_bin", &[format_args!("{}", bin.units(rule)),
-                            format_args!("{}", rule.per_use)]));
+                        let info = lang::trf("ui.hud.fuel_in_bin", &[format_args!("{}", bin.units(rule)),
+                            format_args!("{}", rule.per_use)]);
+                        if bin.ready(rule) { ui.label(info); }
+                        else { ui.colored_label(Color32::LIGHT_RED, format!("{} · {info}", lang::tr("ui.hud.fuel_shortage"))); }
+                    } else if fixed {
+                        selected_input(ui, tex, assets, selected);
                     } else if own {
                         if let Store::Zone(zone) = store {
                             //按当前仓库编号隔离移除按钮，避免切换仓库时误删另一处堆场。
@@ -195,7 +202,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                 ui.push_id(store.key(), |ui| {
                     if let Some((f, st)) = linkable && let Some(edit) = &mut state.storage_links {
                         if edit.draw(ui, tex, assets, world, f, st, actions) { state.storage_links = None; }
-                    } else if !own || fuel.is_none() && state.stockpile_contents {
+                    } else if fixed || !own || fuel.is_none() && state.stockpile_contents {
                         contents::draw(ui, tex, assets, world, store, player, actions);
                     } else {
                         filters::draw(ui, tex, assets, store, actions);

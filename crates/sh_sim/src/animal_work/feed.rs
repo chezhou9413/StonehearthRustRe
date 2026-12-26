@@ -1,6 +1,5 @@
 use super::{Action, AnimalWork, FeedPile, PastureZone};
 use super::feed_areas::FeedAreas;
-use crate::pathfinder::find_path_to_any;
 use crate::scheduler::interrupt_citizen_task;
 use crate::work_supplies::{Source, take_unit};
 use crate::{AnimState, CitizenTask, GameWorld, ResourceId, SimEvent};
@@ -47,20 +46,22 @@ pub(crate) fn reroute_feed(world: &mut GameWorld, i: usize, budget: &mut usize) 
 
 //牧场内部被地形隔开时，把饲料送到最饿且可达的牲畜身边。
 fn feed_route(world: &GameWorld, p: &PastureZone, start: IVec3, budget: &mut usize) -> Option<Vec<IVec3>> {
-    let areas = (!p.feed_piles.is_empty()).then(|| FeedAreas::new(p, &world.terrain));
+    let areas = FeedAreas::new(p, &world.terrain);
     let target = world.livestock.iter().filter(|a| p.waiting_for_feed(a, &world.resources))
         .filter(|a| {
             let cell = Vec3::from_array(a.pos).floor().as_ivec3();
-            world.topology.are_connected(start, cell) && !areas.as_ref().is_some_and(|map| map.supplied(cell))
+            world.topology.are_connected(start, cell) && areas.area(cell) != 0 && !areas.supplied(cell)
         })
         .min_by(|a, b| a.calories.total_cmp(&b.calories).then(a.id.cmp(&b.id)))?;
     let cell = Vec3::from_array(target.pos).floor().as_ivec3();
-    let mut goals = crate::scheduler::adjacent_or_self_cells(&world.terrain, cell);
-    goals.retain(|&g| p.contains(g) && world.topology.are_connected(start, g));
-    if goals.is_empty() { return None; }
-    if goals.contains(&start) { return Some(Vec::new()); }
+    //牲畜会在牧人取货时移动。只要能在同一片围栏内取食，整片区域都可以交接。
+    let area = areas.area(cell);
+    if p.contains(start) && areas.area(start) == area { return Some(Vec::new()); }
+    let goals: Vec<_> = (p.min_xz[1]..=p.max_xz[1]).flat_map(|z| (p.min_xz[0]..=p.max_xz[0])
+        .map(move |x| IVec3::new(x, cell.y, z))).filter(|&g| areas.area(g) == area).collect();
     *budget -= 1;
-    find_path_to_any(&world.terrain, start, &goals)
+    //货源可能在屋内或楼层间，返程沿连通分块寻路。
+    world.site_path(start, &goals)
 }
 
 //先面向货源播放拾取动作，确认牧场需求、预约货源和返程路线都有效后再领料。
@@ -83,15 +84,21 @@ pub(super) fn collect_feed(world: &mut GameWorld, i: usize, source: Source, feed
         interrupt_citizen_task(world, i, false);
         return;
     };
+    if !world.reserved_feed(i, source, feed) {
+        interrupt_citizen_task(world, i, false);
+        return;
+    }
     if !picking {
         crate::work_supplies::face(&mut world.citizens[i], pos);
         world.citizens[i].set_anim(AnimState::CarryPickup, true);
         return;
     }
-    if world.reserved_feed(i, source, feed)
-        && let Some(path) = feed_route(world, p, start, budget)
-        && let Some(item) = take_unit(world, source, feed, who)
-    {
+    let Some(path) = feed_route(world, p, start, budget) else {
+        world.cooldowns.mark_failed(super::dispatch::feed_route_key(p.id), world.tick_count);
+        interrupt_citizen_task(world, i, false);
+        return;
+    };
+    if let Some(item) = take_unit(world, source, feed, who) {
         crate::hauling::hold(&mut world.citizens[i], item);
         let c = &mut world.citizens[i];
         c.path = path.into();

@@ -288,8 +288,8 @@ pub(super) fn egress(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
     if outside.is_empty() { return None; }
     let mut regions = FastMap::default();
     let mut first = None;
-    for c in &world.citizens {
-        let p = c.cell_pos();
+    for (i, c) in world.citizens.iter().enumerate() {
+        let p = world.departure_cell(i).unwrap_or_else(|| c.cell_pos());
         let region = world.topology.region_of(p);
         if region == 0 || outside.contains(&region) { continue; }
         if !site.leaving_site(&world.terrain, c) && !super::needs_exit(&world.terrain, site, p) { continue; }
@@ -310,7 +310,12 @@ pub(super) fn egress(world: &mut GameWorld, index: usize, who: u32, feet: IVec3)
     if regions.is_empty() { return None; }
     if !outside.contains(&home) {
         if !regions.contains_key(&home) { return None; }
-        let (col, start) = Access::new(world, site, feet).escape(home, &outside, &exits)?;
+        let access = Access::new(world, site, feet);
+        let Some((col, start)) = access.escape(home, &outside, &exits) else {
+            let (board, goals) = access.escape_board(home, &outside)?;
+            let kind = reserve(&mut world.buildings[index], who, board);
+            return Some((kind, board.next.as_vec3() + Vec3::splat(0.5), goals));
+        };
         let target_y = if col.landing == Some(start) { col.next.y - col.height + 1 } else { col.next.y + col.height - 1 };
         let normal = IVec2::new(col.normal.x, col.normal.z);
         let kind = reserve_ladder(&mut world.buildings[index], who, col.next, normal, col.landing, target_y);

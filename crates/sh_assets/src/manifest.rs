@@ -258,7 +258,8 @@ impl ModRegistry {
             (&def.uri, m.net_worth_gold, m.has_gold_value, m.counts_toward_net_worth, m.appeal, &m.raw_category,
                 m.variable_quality, m.shop_buyable, m.shop_sellable,
                 m.player_market_stall, m.stockpile_mask, &m.input_filters, m.storage.as_ref().map(|s|
-                    (s.public, s.sale_storage, s.capacity, s.is_input_bin, s.is_output_box, s.single_filter)))
+                    (s.public, s.sale_storage, s.capacity, s.is_input_bin, s.is_output_box, s.single_filter,
+                        s.filter_list, s.limit_all, &s.default_filters, s.fixed_filter, s.is_pet_bowl)))
         }).collect();
         let fixtures: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.furniture.as_ref()?;
@@ -279,7 +280,7 @@ impl ModRegistry {
             let e = def.meta.equipment.as_ref()?;
             Some((&def.uri, &e.slot, (&e.roles, &e.equipment_types), e.ilevel, e.required_job_level, (e.no_drop, e.destroy_on_drop),
                 (e.bonuses, e.recovery, e.blocks_offhand, e.blocks_helmet, e.seasonal_values, &e.melee, &e.defenses, &e.rebuke), &e.equip_effect,
-                e.military_score, e.healing, e.projectile, e.base_damage, e.base_armor, e.range))
+                e.military_score, e.healing, e.projectile, e.base_damage, e.base_armor, e.range, &e.attachments.helmet))
         }).collect();
         let medicines: Vec<_> = resources.items.iter().filter_map(|def| {
             Some((&def.uri, def.meta.consumable_heal.as_ref()?))
@@ -287,7 +288,7 @@ impl ModRegistry {
         let servings: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.food.as_ref()?;
             Some((&def.uri, def.meta.material_mask.0, f.diet.0, f.servings, f.stacks_per_serving, f.quality_tier, &f.serving_qb,
-                f.satisfaction, f.chair_satisfaction, f.effect_loops, &f.serving_effect))
+                f.satisfaction, f.chair_satisfaction, f.pet_satisfaction, f.effect_loops, &f.serving_effect))
         }).collect();
         let decay: Vec<_> = resources.items.iter().filter_map(|def| Some((&def.uri, def.meta.decay.as_deref()?))).collect();
         let biomes: Vec<_> = vanilla.ecology.biomes.iter().map(|b| (
@@ -326,7 +327,7 @@ impl ModRegistry {
         let promotions = vanilla.jobs.by_kingdom.each_ref().map(|jobs| {
             let mut rows: Vec<_> = jobs.iter().map(|(alias, job)| (alias, job.display_order,
                 &job.parent_job, job.parent_level_requirement, &job.talisman_uri, job.talisman_resource,
-                job.max_level, job.no_levels, job.recipe_list_path.is_some(), job.task_groups.0, job.benefits.as_ref(),
+                job.max_level, job.no_levels, job.recipe_list_path.is_some(), &job.output_filters, job.task_groups.0, job.benefits.as_ref(),
                 (&job.roles, &job.equipment_roles, job.default_stance, &job.military_gear, job.military_abilities, &job.melee, job.panic),
                 job.xp_rewards.iter().collect::<std::collections::BTreeMap<_, _>>())).collect();
             rows.sort_unstable_by(|a, b| a.0.cmp(b.0));

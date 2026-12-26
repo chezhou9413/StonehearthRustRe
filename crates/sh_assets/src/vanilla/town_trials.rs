@@ -1,6 +1,8 @@
 use crate::i18n as lang;
 mod celebration;
+mod rewards;
 pub use celebration::{Celebration, Celebrations, GuestAction};
+pub use rewards::TrialRewards;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -64,7 +66,7 @@ pub struct TownTrial {
     pub minimum_quality: Option<u8>,
     pub old_facility_uri: String,
     pub new_facility_uri: String,
-    pub recipes: Vec<String>,
+    pub rewards: TrialRewards,
     #[serde(skip)]
     pub proclamation: Proclamation,
 }
@@ -121,9 +123,8 @@ impl GmCampaignDef {
 
 //按战役的王国条件关联现有王国目录。
 pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: &TableReader<'_>,
-    jobs: &JobCatalog, constants: &super::constants::VanillaConstants) -> Result<(Vec<TownTrials>, Celebrations)> {
-    let bonuses: BTreeMap<String, Vec<String>> = reader.registry.definition(reader.vfs, "sh_core:recipe_unlocks")?;
-    for (bonus, ids) in &bonuses { super::recipes::check_grants(bonus, ids)?; }
+    jobs: &JobCatalog, constants: &super::constants::VanillaConstants, crops: &crate::defs::CropCatalog) -> Result<(Vec<TownTrials>, Celebrations)> {
+    let bonuses = rewards::load(reader, crops)?;
     let mut guests = celebration::Guests::new(&constants.default_gender, &constants.construction.completion.emote_names);
     let trials = ecology.kingdoms.iter().map(|kingdom| {
         let uri = &kingdom.kingdom_uri;
@@ -133,9 +134,10 @@ pub(super) fn load(gm: &MonstersAndGmCatalog, ecology: &EcologyCatalog, reader: 
         }).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_urban_development_battles", &[format_args!("{uri}")])))?;
         let grant = campaign.encounter("unlock_shrine_recipes")
             .ok_or_else(|| missing(campaign, "unlock_shrine_recipes"))?;
+        let monument_recipes = super::recipes::recipe_grants(&grant["unlock_recipe_info"], uri)?;
         let mut data = TownTrials {
             campaign_index, kingdom: uri.clone(), invitation: invitation(campaign)?,
-            monument_recipes: super::recipes::recipe_grants(&grant["unlock_recipe_info"], uri)?,
+            monument_recipes,
             gifts: TownGifts::load(campaign, reader)?,
             choices: Default::default(), trials: Default::default(), celebrations: Default::default(),
         };
@@ -267,7 +269,7 @@ fn upgrade_target<'a>(campaign: &'a GmCampaignDef, node: &Value, tier: u64) -> R
 
 //炉火直接连向升级，纪念碑还会并行触发后续来信。
 fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value, resources: &ResourceCatalog,
-    jobs: &JobCatalog, kingdom: u8, bonuses: &BTreeMap<String, Vec<String>>) -> Result<TownTrial> {
+    jobs: &JobCatalog, kingdom: u8, bonuses: &BTreeMap<String, TrialRewards>) -> Result<TownTrial> {
     let node = campaign.encounter(scene).ok_or_else(|| missing(campaign, scene))?;
     let error = |msg: &str| AssetError::Definition(format!("{} {scene}，{msg}", campaign.key));
     let quest: TrialQuest = serde_json::from_value(node["delivery_quest_info"].clone())
@@ -277,11 +279,11 @@ fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value,
     let old_facility_uri = facility("old_facility_uri")?;
     let new_facility_uri = facility("new_facility_uri")?;
     //三级奖励跟随实际授予的王国祝福，切换试炼顺序不会串到别的路线。
-    let recipes = if tier == 3 {
+    let rewards = if tier == 3 {
         let bonus = upgrade["town_bonus"].as_str().ok_or_else(|| error(lang::tr("assets.vanilla.lack_town_blessing_bonus")))?;
         bonuses.get(bonus).ok_or_else(|| error(&lang::trf("assets.vanilla.sh_core_recipe_unlocks_missing", &[format_args!("{bonus}")])))?.clone()
     } else {
-        Vec::new()
+        TrialRewards::default()
     };
     let proclamation = serde_json::from_value(upgrade["dialog"].clone()).map_err(|e| error(&e.to_string()))?;
     let mut placed = false;
@@ -307,5 +309,5 @@ fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value,
     if quest.requirements.is_empty() || (tier == 3 && !placed) {
         return Err(error(lang::tr("assets.vanilla.monuments_lacking_test_requirements_blessing")));
     }
-    Ok(TownTrial { scene: scene.to_owned(), quest, minimum_quality, old_facility_uri, new_facility_uri, recipes, proclamation })
+    Ok(TownTrial { scene: scene.to_owned(), quest, minimum_quality, old_facility_uri, new_facility_uri, rewards, proclamation })
 }

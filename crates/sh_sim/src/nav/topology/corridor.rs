@@ -23,7 +23,14 @@ impl TopologyRegions {
                 let mut route = FastSet::default();
                 let mut node = at;
                 loop {
-                    route.insert(world.chunks()[node.0].coord);
+                    let chunk = world.chunks()[node.0].coord;
+                    route.insert(chunk);
+                    //分块最短路可能沿河道穿过，给实际步价搜索保留两岸和相邻桥面的入口。
+                    let center = chunk * crate::CHUNK_SIZE as i32 + IVec3::splat(crate::CHUNK_SIZE as i32 / 2);
+                    if !world.is_dry_ground(center.x, center.z) {
+                        route.extend([IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y]
+                            .map(|side| chunk + side));
+                    }
                     if node == first { return Some(route); }
                     node = parents[&node];
                 }

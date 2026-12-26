@@ -123,10 +123,20 @@ pub fn draw_status_bar(
         .order(Order::Background)
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(Vec2::new(125.0, 22.0), Sense::hover());
-            let label = lang::trf("ui.status.month_day", &[format_args!("{}", world.calendar.month), format_args!("{}", world.calendar.day)]);
+            let date = lang::trf("ui.status.month_day", &[format_args!("{}", world.calendar.month), format_args!("{}", world.calendar.day)]);
+            let mut text = rect;
+            let label = if world.ace_enabled() && let Some(icon) = tex.get_or_load_icon(ctx, assets,
+                &format!("stonehearth_ace/ui/images/seasons/{}.png", world.season.key())) {
+                let mark = Rect::from_min_size(rect.min + egui::vec2(9.0, 0.0), Vec2::splat(22.0));
+                ui.painter().image(icon.id(), mark, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+                text.min.x = mark.right();
+                date
+            } else {
+                format!("{} {date}", world.season.label())
+            };
             paint_outlined_text(
                 ui.painter(),
-                rect.center_top(),
+                text.center_top(),
                 Align2::CENTER_TOP,
                 &label,
                 control_font(14.0),
@@ -134,7 +144,7 @@ pub fn draw_status_bar(
                 2.0,
             );
             response.on_hover_ui(|ui| {
-                ui.label(world.calendar.formatted_date(world.season));
+                ui.label(world.formatted_date());
                 ui.label(world.calendar.phase_label());
                 let fc: Vec<String> = forecast_days.into_iter().zip(world.weather_forecast)
                     .enumerate().map(|(i, (day, weather))| {
@@ -277,7 +287,7 @@ pub fn draw_calendar_controls(
         &mut open,
         |ui, tex| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.label(world.calendar.formatted_date(world.season));
+                ui.label(world.formatted_date());
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     for (label, hour) in [(lang::tr("ui.status.dawn"), 6.2), (lang::tr("ui.status.noon"), 13.0), (lang::tr("ui.status.dusk"), 20.1), (lang::tr("ui.status.night"), 23.2)] {

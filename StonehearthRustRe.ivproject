@@ -2,7 +2,7 @@
   "format": 1,
   "name": "StonehearthRustRe",
   "title": "石炉重制版",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "engine": "1.0.0-rc.1",
   "client": "sh_client",
   "server": "sh_server",

@@ -83,7 +83,7 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     };
     if reserved_by != Some(who) { return false; }
     let active = matches!(phase, ConstructionPhase::Clearing | ConstructionPhase::Building | ConstructionPhase::PlacingFixtures)
-        || ladder && phase.evacuating();
+        || phase.evacuating();
     let blocked = !built && !removed && active
         && (!can_build(&world.terrain, &world.buildings[index], stand, cell, ladder) || support_blocked(world, site_id, cell));
     let site = &mut world.buildings[index];

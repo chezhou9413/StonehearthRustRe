@@ -486,11 +486,19 @@ impl GameWorld {
 
     //房主的金币和玩家列表保持同步。
     pub(crate) fn set_player_gold(&mut self, pid: PlayerId, val: u32) {
+        let previous = self.player_gold(pid);
         if pid == 0 {
             self.gold = val;
         }
         if let Some(p) = self.players.iter_mut().find(|p| p.player_id == pid) {
             p.gold = val;
+        }
+        if let Some(kind) = self.resources.vanilla.as_ref().and_then(|data| data.recipes.currency) {
+            if val > previous {
+                self.workshop_stock_added(pid, kind);
+            } else if val < previous {
+                self.workshop_item_used(pid, kind);
+            }
         }
     }
 
@@ -984,6 +992,8 @@ impl GameWorld {
                 }
             }
             PlayerCommand::LinkStorage { anchor, members } => self.link_storage(sender, anchor, members),
+            PlayerCommand::SetStorageCategories { furniture_id, categories } =>
+                self.set_storage_categories(sender, furniture_id, categories),
             PlayerCommand::SetZoneConfig {
                 zone_kind,
                 zone_id,
@@ -1075,7 +1085,13 @@ impl GameWorld {
                         self.rev_world_state = self.rev_world_state.wrapping_add(1);
                     }
                 }
-                5 => self.set_storage_filter(sender, zone_id, mask, sub_opt),
+                5 => {
+                    if let Ok(bits) = u64::try_from(mask)
+                        && let Some(index) = self.furniture.iter().position(|f| f.id == zone_id && f.owner == sender
+                            && f.built && f.storage.as_ref().is_some_and(|s| s.fuel.is_some())) {
+                        self.set_fuel_filter(index, bits);
+                    }
+                }
                 _ => {}
             },
             PlayerCommand::CraftQueuePlaceAt {

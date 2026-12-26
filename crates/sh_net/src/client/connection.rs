@@ -50,6 +50,8 @@ fn dial(host: &str, port: u16) -> Result<(String, TcpStream), String> {
         }
     }
     match error {
+        Some(e) if e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            Err(lang::trf("net.client.connection_refused", &[format_args!("{server}")])),
         Some(e) => Err(lang::trf("net.client.connect_failed", &[format_args!("{server}"), format_args!("{e}")])),
         None => Err(lang::trf("net.client.ip_address_available", &[format_args!("{host}")])),
     }

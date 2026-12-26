@@ -327,6 +327,7 @@ pub struct Underfarm {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CatalogKeys {
     building_materials: Vec<(String, ResourceId, u32, Vec<ResourceId>)>,
+    storage_filters: Vec<Vec<String>>,
     mechanical: crate::mechanical::Catalog,
     encounters: crate::encounters::Catalog,
     fuels: crate::fuel::Catalog,
@@ -356,6 +357,14 @@ pub struct CatalogKeys {
     camp_tiers: Vec<(String, u32, String)>,
 }
 
+//堆场按位存储，箱柜按目录编号存储。每张表单独核对材质顺序，不比较翻译和图标。
+fn storage_filters(resources: &ResourceCatalog) -> impl Iterator<Item = impl Iterator<Item = &String>> {
+    resources.vanilla.iter().flat_map(|v| {
+        let tables = &v.materials;
+        std::iter::once(&tables.stockpile_groups).chain(tables.storage_lists.iter().map(|s| &s.groups))
+    }).map(|groups| groups.iter().flat_map(|g| &g.categories).map(|c| &c.filter_tag))
+}
+
 //只固定营地宝箱的身份，已有档位的掉落内容仍可通过模组调整。
 fn camp_tiers(resources: &ResourceCatalog) -> impl Iterator<Item = (&str, u32, &str)> {
     resources.vanilla.iter().flat_map(|data| &data.treasure.camps).flat_map(|(key, camp)| {
@@ -377,6 +386,7 @@ impl CatalogKeys {
         Self {
             building_materials: resources.vanilla.iter().flat_map(|v| &v.construction.rules)
                 .map(|r| (r.tag.clone(), r.id, r.stacks, r.candidates.clone())).collect(),
+            storage_filters: storage_filters(resources).map(|list| list.cloned().collect()).collect(),
             skills: resources.abilities.skills.iter().map(|s| (s.id.clone(), s.job.clone())).collect(),
             statuses: resources.abilities.statuses.iter().map(|s| s.id.clone()).collect(),
             components: resources.components.clone(),
@@ -438,6 +448,10 @@ impl CatalogKeys {
             return Err(lang::tr("assets.defs.map_options_generators_have_changed").into());
         }
         if self.fuels != resources.fuels { return Err(lang::tr("assets.defs.inconsistencies_definition_post_fuel_restore").into()); }
+        let mut lists = storage_filters(resources);
+        if self.storage_filters.iter().any(|tags| lists.next().is_none_or(|list| list.ne(tags))) || lists.next().is_some() {
+            return Err(lang::tr("assets.defs.storage_filter_order").into());
+        }
         check_order(lang::tr("assets.defs.skills"), &self.skills, resources.abilities.skills.iter().map(|s| (&s.id, &s.job)))?;
         if self.needs != resources.needs {
             return Err(lang::tr("assets.defs.change_population_needs_consumables_order").into());
@@ -717,6 +731,17 @@ impl CropCatalog {
 
     pub fn find(&self, key: &str) -> Option<CropId> {
         self.key_to_id.get(key).copied()
+    }
+
+    //花盆目录按定义键排序，有些品种不在农田目录里。
+    pub fn planter_crop(&self, key: &str) -> Option<&planters::PottedCrop> {
+        let crops = &self.planters.as_ref()?.crops;
+        crops.binary_search_by(|c| c.key.as_str().cmp(key)).ok().map(|i| &crops[i])
+    }
+
+    //王国开局、远征传承与种子包共用同一份栽培知识。
+    pub fn contains_crop(&self, key: &str) -> bool {
+        self.key_to_id.contains_key(key) || self.planter_crop(key).is_some()
     }
 
     //固定保留成熟植株的观赏花圃不能作为农夫自动采收的来源。

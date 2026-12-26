@@ -209,7 +209,7 @@ impl FurnitureSpec {
         self.exact_regions(degrees).map(super::items::grid_box)
     }
 
-    //支撑面取旋转后整体包围盒的底面或背面，上界不占格。
+    //返回旋转后覆盖所有方盒的范围，上界不占格。
     pub fn fixture_bounds(&self, degrees: i32) -> (IVec3, IVec3) {
         self.rotated_regions(degrees).reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))).unwrap()
     }
@@ -223,7 +223,7 @@ impl FurnitureSpec {
     }
 
     //壁灯可以只靠底座固定，灯罩仍占用完整碰撞区域。其他配件需要完整底面或背板。
-    pub fn fixture_support(&self, degrees: i32, normal: IVec3) -> impl Iterator<Item = IVec3> {
+    pub fn fixture_support(&self, degrees: i32, normal: IVec3) -> impl Iterator<Item = IVec3> + '_ {
         let (mut lo, mut hi) = self.fixture_bounds(degrees);
         if normal.y == 0 && self.wall_mount_at_base { hi.y = lo.y + 1; }
         for axis in 0..3 {
@@ -235,7 +235,12 @@ impl FurnitureSpec {
                 hi[axis] += 1;
             }
         }
+        //多段家具只在底座或背板接触的位置要求支撑，悬出的部件和空角不占支撑格。
+        let segmented = matches!(&self.regions, FixtureRegions::Boxes(boxes) if boxes.len() > 1);
         (lo.y..hi.y).flat_map(move |y| (lo.z..hi.z).flat_map(move |z|
-            (lo.x..hi.x).map(move |x| IVec3::new(x, y, z))))
+            (lo.x..hi.x).map(move |x| IVec3::new(x, y, z)))).filter(move |&p| {
+                let contact = p + normal;
+                !segmented || self.rotated_regions(degrees).any(|(a, b)| contact.cmpge(a).all() && contact.cmplt(b).all())
+            })
     }
 }

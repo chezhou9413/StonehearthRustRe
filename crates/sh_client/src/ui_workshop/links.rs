@@ -6,22 +6,21 @@ use sh_sim::{CraftOrder, CraftOrderMode, JobId, ResolvedRecipe};
 pub(crate) fn planter_source(world: &sh_sim::GameWorld, owner: u8, item: sh_sim::ResourceId)
     -> Option<(&ResolvedRecipe, String)> {
     let defs = world.crops.planters.as_ref()?;
-    let (crop, seed, recipe) = defs.crops.iter().enumerate()
-        .filter(|(_, c)| !c.hidden && (c.item == item || c.plant == Some(item)))
+    let (crop, recipe) = defs.crops.iter().enumerate()
+        .filter(|(_, c)| (c.item == item || c.plant == Some(item)) && world.can_select_planter_crop(owner, c))
         .filter_map(|(index, crop)| {
             let recipe = defs.pots.iter().filter(|(_, p)| p.choices.contains(&index))
                 .filter_map(|(uri, _)| world.resources.find(uri))
                 .flat_map(|id| world.workshop_producers(owner, id))
                 .min_by_key(|r| (r.min_level, r.ingredients.len()))?;
-            let seed = crop.seed.filter(|_| !world.crop_known(owner, &crop.key));
-            Some((crop, seed, recipe))
-        }).min_by_key(|(c, seed, r)| (seed.is_some(), c.level, r.min_level, r.ingredients.len()))?;
+            Some((crop, recipe))
+        }).min_by_key(|(c, r)| (c.seed.is_some(), c.level, r.min_level, r.ingredients.len()))?;
     let job = JobId::by_alias(&world.resources, &defs.job)?;
     let mut hint = lang::trf("ui.workshop.planter_source", &[
         format_args!("{}", recipe.name), format_args!("{}", crate::ui_hud::planters::label(world, crop)),
         format_args!("{}", crop.level), format_args!("{}", world.job_display_name(owner, job)),
     ]);
-    if let Some(seed) = seed {
+    if let Some(seed) = crop.seed {
         hint.push_str(&lang::trf("ui.workshop.planter_seed", &[format_args!("{}", world.resources.get(seed).display_name)]));
     }
     if let Some(plant) = crop.plant {

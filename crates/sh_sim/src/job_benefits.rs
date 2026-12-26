@@ -154,6 +154,11 @@ impl GameWorld {
         if c.golem.is_some() || c.gear.slot(slot).is_some()
             || slot == crate::GearSlot::LeftArm && c.gear.offhand_locked()
             || slot == crate::GearSlot::Helmet && c.gear.helmet_locked() { return None; }
+        //护甲附带的头盔替代职业初始头饰，单独领取的头盔仍优先。
+        if slot == crate::GearSlot::Helmet
+            && let Some(hat) = c.attachments(self, crate::GearSlot::Torso).and_then(|a| a.helmet.as_deref()) {
+            return Some(hat);
+        }
         let choices = &self.job_work(c).default_equipment[slot as usize];
         if choices.len() <= 1 { return choices.first(); }
         //同槽多选时由地图种子和居民编号确定，存读档和联机无需另存随机状态。

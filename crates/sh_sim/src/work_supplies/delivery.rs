@@ -7,7 +7,6 @@ use crate::hauling::{decode_container_idx, destination_stands, is_container_slot
     reaches_destination, release_dest_lock, reserved_destination, within_haul_reach};
 use crate::nav::FailureCooldowns;
 use super::placement;
-use crate::pathfinder::find_path_to_any;
 use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task, place_owned_resource};
 use crate::{AnimState, CitizenTask, GameWorld, SimEvent};
 use glam::{IVec3, Vec3};
@@ -66,7 +65,7 @@ impl CraftDelivery {
         let Self::Storage(slot) = self else { return; };
         let c = &world.citizens[i];
         if c.craft_pack.first().is_none_or(|item| {
-            reserved_destination(world, slot, c.id, c.owner, item.resource_id()).is_none()
+            reserved_destination(world, slot, c.id, c.owner, item.resource_id(), Some(c.job)).is_none()
         }) {
             self.reroute(world, i);
         }
@@ -87,7 +86,7 @@ impl CraftDelivery {
         );
         let cell = match self {
             Self::Search(wait) => return search(world, i, wait, dt, budget),
-            Self::Storage(slot) => reserved_destination(world, slot, who, owner, kind),
+            Self::Storage(slot) => reserved_destination(world, slot, who, owner, kind, Some(c.job)),
             Self::Ground(p) if !within_haul_reach(stand, p) => None,
             Self::Ground(p) if putting_down => placement::ground_free(world, i, p).then_some(p),
             //抵达前预约的是行走终点，动作开始后才锁定实际落点。
@@ -186,25 +185,23 @@ fn search(world: &mut GameWorld, i: usize, wait: f32, dt: f32, budget: &mut usiz
         return;
     }
     if *budget == 0 { return; }
-    *budget -= 1;
-    let (dest, path, selected) = if let Some((selected, slot, target)) = storage::choose(world, i) {
+    let warehouse = storage::choose(world, i).and_then(|(selected, slot, target)| {
+        *budget -= 1;
         let goals = destination_stands(world, slot, target);
-        let Some(path) = find_path_to_any(&world.terrain, start, &goals) else {
-            //连通区更新前可能仍选中刚封住的货位。暂时跳过该位置，下一轮再找其他仓位。
-            world.cooldowns.mark_failed(FailureCooldowns::pack_cell(10, target), world.tick_count);
-            world.citizens[i].task = CitizenTask::CraftDelivery(CraftDelivery::Search(next));
-            return;
-        };
-        (CraftDelivery::Storage(slot), path, selected)
-    } else if next < delay {
+        if let Some(path) = world.site_path(start, &goals) {
+            return Some((CraftDelivery::Storage(slot), path, selected));
+        }
+        world.cooldowns.mark_failed(FailureCooldowns::pack_cell(10, target), world.tick_count);
+        None
+    });
+    //连续遇到走不到的空位也计入等待时间，不能让工匠永久停在工作台前。
+    let Some((dest, path, selected)) = warehouse.or_else(|| {
+        if next < delay || *budget == 0 { return None; }
+        *budget -= 1;
+        placement::ground_route(world, i).map(|(cell, path)| (CraftDelivery::Ground(cell), path, 0))
+    }) else {
         world.citizens[i].task = CitizenTask::CraftDelivery(CraftDelivery::Search(next));
         return;
-    } else {
-        let Some((target, path)) = placement::ground_route(world, i) else {
-            world.citizens[i].task = CitizenTask::CraftDelivery(CraftDelivery::Search(next));
-            return;
-        };
-        (CraftDelivery::Ground(target), path, 0)
     };
     if let CraftDelivery::Storage(slot) = dest {
         if is_container_slot(slot) {

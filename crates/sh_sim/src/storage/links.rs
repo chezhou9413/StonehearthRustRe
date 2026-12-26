@@ -3,14 +3,38 @@ use std::collections::HashSet;
 use super::ContainerStorage;
 use crate::{GameWorld, building::PlacedFurniture};
 
+impl ContainerStorage {
+    //存档、联机快照和玩家操作共用目录边界及单选限制。
+    fn valid_categories(&self, world: &GameWorld, categories: Option<&[u16]>) -> bool {
+        let Some(list) = world.resources.vanilla.as_ref().and_then(|v| v.materials.storage_lists.get(self.filter_list as usize))
+            else { return false };
+        let Some(ids) = categories else { return !self.single_filter };
+        ids.len() <= list.indices.len() && (!self.single_filter || ids.len() <= 1)
+            && ids.iter().all(|id| list.indices.contains(id)) && ids.windows(2).all(|pair| pair[0] < pair[1])
+    }
+}
+
+impl PlacedFurniture {
+    //容器的分类表由实体定义指定，不允许快照把专用箱换成普通箱。
+    pub(crate) fn valid_storage(&self, world: &GameWorld) -> bool {
+        let Some(st) = &self.storage else { return true };
+        if st.fuel.is_some() { return true; }
+        let Some(spec) = world.resources.find(&self.uri).and_then(|id| world.resources.get(id).meta.storage.as_ref())
+            else { return false };
+        st.filter_list == spec.filter_list && st.limit_all == spec.limit_all && st.single_filter == spec.single_filter
+            && st.is_pet_bowl == spec.is_pet_bowl && st.is_output_box == spec.is_output_box && st.is_input_bin == spec.is_input_bin
+            && st.valid_categories(world, st.categories.as_deref())
+    }
+}
+
 impl GameWorld {
     //只允许本城普通公共箱柜加入链接，专用仓位保留自身的进出货规则。
     pub fn linkable_cabinet(&self, owner: u8, f: &PlacedFurniture) -> bool {
         f.built && f.owner == owner && !f.should_restock && !f.is_bed
-            && f.storage.as_ref().is_some_and(|s| !s.is_input_bin && !s.is_output_box && !s.single_filter && s.fuel.is_none())
+            && f.storage.as_ref().is_some_and(|s| s.filter_list == 0 && !s.is_input_bin && !s.is_output_box && !s.single_filter && s.fuel.is_none())
             && self.resources.find(&f.uri).is_some_and(|id| {
                 let meta = &self.resources.get(id).meta;
-                !meta.player_market_stall && meta.storage.as_ref().is_some_and(|s| s.public)
+                !meta.player_market_stall && meta.storage.as_ref().is_some_and(|s| s.public && !s.fixed_filter)
             }) && !self.dismantling_fixture(f)
     }
 
@@ -37,7 +61,7 @@ impl GameWorld {
     pub(crate) fn link_storage(&mut self, owner: u8, anchor: u32, members: Vec<u32>) {
         let Some(index) = self.furniture.iter().position(|f| f.id == anchor && self.linkable_cabinet(owner, f)) else { return };
         let source = self.furniture[index].storage.as_ref().unwrap();
-        let (old, mask, all) = (source.link_group, source.filter_mask, source.all_allowed);
+        let old = source.link_group;
         if members.is_empty() {
             let Some(group) = old else { return };
             self.furniture[index].storage.as_mut().unwrap().link_group = None;
@@ -48,49 +72,44 @@ impl GameWorld {
             let valid = self.furniture.iter().filter(|f| chosen.contains(&f.id) && self.linkable_cabinet(owner, f)
                 && f.storage.as_ref().unwrap().link_group.is_none_or(|g| Some(g) == old)).count();
             if valid != chosen.len() { return; }
+            let categories = source.categories.clone();
             let group = (chosen.len() > 1).then(|| old.unwrap_or_else(|| self.alloc_entity_id()));
             for f in self.furniture.iter_mut().filter(|f| f.owner == owner) {
                 let Some(st) = &mut f.storage else { continue };
                 if chosen.contains(&f.id) { st.link_group = group; }
                 else if old.is_some() && st.link_group == old { st.link_group = None; }
             }
-            self.apply_storage_mask(owner, anchor, group, mask, all);
+            self.apply_storage_categories(owner, anchor, group, &categories);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //过滤器全部生效后再让在途工人重查目的地，避免改送到即将拒收的同组箱柜。
-    fn apply_storage_mask(&mut self, owner: u8, anchor: u32, group: Option<u32>, mask: u64, all: bool) {
+    fn apply_storage_categories(&mut self, owner: u8, anchor: u32, group: Option<u32>, categories: &Option<Vec<u16>>) {
         let mut changed = Vec::new();
         for f in self.furniture.iter_mut().filter(|f| f.owner == owner) {
             let Some(st) = &mut f.storage else { continue };
             if f.id != anchor && (group.is_none() || st.link_group != group) { continue; }
-            if (st.filter_mask, st.all_allowed) == (mask, all) { continue; }
-            st.filter_mask = mask;
-            st.all_allowed = all;
+            if &st.categories == categories { continue; }
+            st.categories.clone_from(categories);
             changed.push(f.id);
         }
         for id in changed { crate::hauling::filter_changed(self, id); }
     }
 
-    //燃料仓独立选择燃料，输入箱单选原料，普通箱的分类随链接同步。
-    pub(crate) fn set_storage_filter(&mut self, owner: u8, id: u32, mask: u64, option: u16) {
-        let Some(index) = self.furniture.iter().position(|f| f.id == id && f.owner == owner && f.built) else { return };
-        let Some(st) = self.furniture[index].storage.as_mut() else { return };
-        if st.fuel.is_some() {
-            if option > 1 || (option == 1) != (mask == u64::MAX) { return; }
-            self.set_fuel_filter(index, mask);
-            return;
-        } else if st.single_filter {
-            let selected = option.checked_sub(1);
-            if mask != 0 || selected.is_some_and(|i| self.resources.vanilla.as_ref()
-                .is_none_or(|v| v.materials.input_box_filter(i).is_none())) { return; }
-            st.input_filter = selected;
-            crate::hauling::filter_changed(self, id);
-        } else {
-            let group = st.link_group;
-            self.apply_storage_mask(owner, id, group, mask, option != 0);
-        }
+    //专用固定容器只展示库存和预设物资。
+    pub fn fixed_storage_filter(&self, f: &PlacedFurniture) -> bool {
+        self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.storage.as_ref())
+            .is_some_and(|s| s.fixed_filter)
+    }
+
+    //房主按当前箱柜的目录核对编号，单选箱允许清空，但不能全选。
+    pub(crate) fn set_storage_categories(&mut self, owner: u8, id: u32, categories: Option<Vec<u16>>) {
+        let Some(f) = self.furniture.iter().find(|f| f.id == id && f.owner == owner && f.built) else { return };
+        let Some(st) = &f.storage else { return };
+        if st.fuel.is_some() || self.fixed_storage_filter(f) || categories == st.categories
+            || !st.valid_categories(self, categories.as_deref()) { return; }
+        self.apply_storage_categories(owner, id, st.link_group, &categories);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 }

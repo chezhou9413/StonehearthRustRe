@@ -17,6 +17,8 @@ impl GameWorld {
             | CitizenTask::Sleep { for_injury: false, .. }) { return None; }
         let region = self.topology.region_of(self.departure_cell(i)?);
         let contact = contacts.get(&region)?;
+        //普通目击只作预警，未下令的士兵在同城居民接敌或全城警戒后才出动接应。
+        if !contact.engaged && !self.town(c.owner).town_alert { return None; }
         let j = self.hostiles.index_of(contact.id)?;
         let h = &self.hostiles[j];
         if h.hp <= 0.0 || self.hostile_at_truce(h) { return None; }

@@ -5,7 +5,7 @@ use crate::ui_assets::UiTextures;
 use crate::ui_game_skin::{SkinButtonStyle, WindowPosition, fitted_area, hover_sound, skin_button_variant, skin_tab, window_content};
 use crate::ui_hud::{item, skin};
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2, pos2, vec2};
-use sh_assets::{AssetDatabase, i18n::{t, t_or}};
+use sh_assets::{AssetDatabase, i18n::{t, t_or}, vanilla::MaterialMask};
 use sh_sim::{GameWorld, PlayerCommand, TraderVisit, storage::ItemQuality};
 
 const GOLD: Color32 = Color32::from_rgb(0xec, 0xcd, 0x39);
@@ -175,8 +175,14 @@ impl ShopUi {
         }
 
         let mut categories: Vec<(&str, Vec<Offer<'_>>)> = Vec::new();
+        let split_food = world.ace_enabled();
         for &it in &filtered {
-            let cat = world.resources.find(it.key).map_or("other", |id| world.resources.get(id).meta.raw_category.as_str());
+            let cat = world.resources.find(it.key).map_or("other", |id| {
+                let meta = &world.resources.get(id).meta;
+                if split_food && meta.raw_category == "food" && meta.material_mask.intersects(MaterialMask(MaterialMask::PREPARED_FOOD)) {
+                    "food_prepared"
+                } else { meta.raw_category.as_str() }
+            });
             if let Some((_, list)) = categories.iter_mut().find(|(name, _)| *name == cat) {
                 list.push(it);
             } else {

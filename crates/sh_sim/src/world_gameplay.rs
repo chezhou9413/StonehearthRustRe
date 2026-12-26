@@ -651,8 +651,9 @@ impl GameWorld {
             if self.on_expedition(&self.citizens[i])
                 || matches!(self.citizens[i].task, CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. }
                     | CitizenTask::DepartTown { .. } | CitizenTask::Teleport { .. }) { continue; }
-            //原地施法和走近病人统一由护理任务推进，避免同一帧覆盖施法动作。
-            if matches!(self.citizens[i].task, CitizenTask::ClericCare { .. }) { continue; }
+            //战地施法和床边魔法都由护理任务推进，自动索敌不能在生效帧前抢走动作。
+            if matches!(self.citizens[i].task, CitizenTask::ClericCare { .. }
+                | CitizenTask::HealPatient { magic: true, .. }) { continue; }
 
             let c = &self.citizens[i];
             let (combat_job, job_stance) = self.combat_role(c);
@@ -1074,11 +1075,11 @@ impl GameWorld {
                 if engage { return None; }
                 m.cancel_aim();
             }
+            let sight = self.spatial.battle_sight[mi];
             if engage {
                 let aggro = self.enemy_memory.get(&m.id).map(|memory| &memory.aggro).filter(|a| !a.is_empty());
                 let grid = pos.floor();
                 let region = self.topology.region_of(start);
-                let sight = self.spatial.battle_sight[mi];
                 let locked = m.target_citizen.and_then(|id| self.citizens.index_of(id));
                 let mut best = f32::INFINITY;
                 let mut defending = false;
@@ -1088,16 +1089,18 @@ impl GameWorld {
                     let d2 = at.distance_squared(pos);
                     let is_locked = m.target_citizen == Some(id);
                     let distance = grid.distance_squared(candidate.grid);
-                    if !is_locked && distance > sight * sight { return; }
+                    let extra = aggro.and_then(|table| table.get(&id)).copied().unwrap_or_default();
+                    //同队目击的袭击者可以绕路接应，实际出手仍须满足射程与视线。
+                    let alerted = extra > 0.0 && distance <= 4.0 * sight * sight;
+                    if !is_locked && !alerted && distance > sight * sight { return; }
                     //堆场小队只响应附近拦截，避免一出营就被远处的居民引走。
-                    if order.is_some() && (intercept.is_some_and(|limit| d2 > limit)
+                    if order.is_some() && (!alerted && intercept.is_some_and(|limit| d2 > limit)
                         || m.kind.is_thief() && d2 > reach * reach) { return; }
                     //追兵只会被附近居民和增援截住。
                     if objective.is_some() && d2 > if is_locked { 18.0 * 18.0 } else { 12.0 * 12.0 } {
                         return;
                     }
                     //每个敌人独立累计威胁。四格内按同一距离评分，当前目标享有换人阈值。
-                    let extra = aggro.and_then(|table| table.get(&id)).copied().unwrap_or_default();
                     let mut threat = base + extra;
                     if let Some((center, radius)) = zone {
                         let Some(cost) = Self::defense_penalty(center, radius, at, reach,
@@ -1105,7 +1108,7 @@ impl GameWorld {
                         threat -= cost;
                     }
                     let threat = threat / distance.sqrt().max(4.0);
-                    if threat <= data.constants.battle.min_menace { return; }
+                    if threat <= 0.0 || !alerted && threat <= data.constants.battle.min_menace { return; }
                     let multiplier = if is_locked { npc_threshold } else { 1.0 };
                     let score = -threat * multiplier;
                     //定向袭击优先找本城居民，邻城增援也能近身拦截或嘲讽。
@@ -1115,7 +1118,7 @@ impl GameWorld {
                     let connected = region != 0 && region == candidate.region;
                     if !connected && (if ranged.is_some() { distance } else { d2 }) > reach * reach { return; }
                     //已经锁定的居民可以绕墙追击。新目标或隔断地形上的远程目标必须有直视通路。
-                    if (!is_locked || !connected) && !combat_sight(&self.terrain, pos, at) { return; }
+                    if (!connected || !is_locked && !alerted) && !combat_sight(&self.terrain, pos, at) { return; }
                     best = score;
                     defending = local;
                     target = i;
@@ -1126,9 +1129,14 @@ impl GameWorld {
                     if let Some(c) = &residents[i] { consider(Some(i), c, range); }
                 };
                 if let Some(i) = locked { resident(i); }
+                if let Some(known) = aggro {
+                    for id in known.keys() {
+                        if let Some(i) = self.citizens.index_of(*id) && Some(i) != locked { resident(i); }
+                    }
+                }
                 self.spatial.citizens.query_radius(grid, sight, nearby);
                 for &i in nearby.iter() {
-                    if Some(i) != locked { resident(i); }
+                    if Some(i) != locked && !aggro.is_some_and(|known| known.contains_key(&self.citizens[i].id)) { resident(i); }
                 }
                 if !guardians.is_empty() && !m.kind.is_tentacle() && !m.defending() {
                     let reach_for = |radius| if ranged.is_some() { range } else { range - 0.5 + radius };
@@ -1235,7 +1243,15 @@ impl GameWorld {
                     camp_centers.iter().map(|&(_, p)| p)
                         .min_by(|a, b| a.distance_squared(pos).total_cmp(&b.distance_squared(pos)))
                 };
-                if let Some(raid_dest) = raid_dest && pos.distance_squared(raid_dest) > 16.0 {
+                if m.raiding && let Some(center) = raid_dest && pos.distance_squared(center) <= sight * sight {
+                    //进入城镇后继续接近本城可达的居民，实际选敌和出手仍要通过视线检查。
+                    let region = self.topology.region_of(start);
+                    goal_opt = residents.iter().flatten().filter(|c| m.target_town.is_none_or(|town| town == c.owner)
+                        && c.region != 0 && c.region == region && center.distance_squared(c.pos) <= sight * sight)
+                        .min_by_key(|c| (pos.distance_squared(c.pos).to_bits(), c.id))
+                        .map(|c| standing_cell(c.pos));
+                }
+                if goal_opt.is_none() && let Some(raid_dest) = raid_dest && pos.distance_squared(raid_dest) > 16.0 {
                     //主旗本身有碰撞，袭击者前往旗下可达的相邻格。
                     let banner = standing_cell(raid_dest);
                     goal_opt = crate::scheduler::adjacent_preferred_cells(&self.terrain, banner).into_iter()

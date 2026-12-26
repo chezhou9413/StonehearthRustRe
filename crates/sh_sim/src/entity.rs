@@ -517,9 +517,10 @@ impl AnimState {
     //原版炉民脚掌着地段的平均后移速度，按每秒 30 帧、每格 10 个模型单位换算。
     pub(crate) fn stride_speed(self) -> Option<f32> {
         match self {
-            Self::Walk | Self::CarryWalk => Some(2.14),
+            Self::Walk => Some(2.14),
             Self::PatrolWalk => Some(1.59),
-            Self::Run | Self::Panic => Some(7.46),
+            //搬运遵循工作跑速，若按闲逛步幅换算会在正常速度下数倍快放。
+            Self::Run | Self::Panic | Self::CarryWalk => Some(7.46),
             _ => None,
         }
     }

@@ -36,17 +36,16 @@ pub(crate) fn weapons_drawn(c: &Citizen, anim: AnimState, carrying: bool) -> boo
 pub(super) fn models_for<'a>(world: &'a GameWorld, c: &Citizen, slot: GearSlot) -> Option<&'a EquipmentModels> {
     if matches!(slot, GearSlot::Helmet | GearSlot::Mask)
         && let Some(hat) = c.attachments(world, GearSlot::BeeHat) && world.harvesting_hive(c) {
-        return if slot == GearSlot::Helmet { hat.helmet.as_deref() } else { hat.mask.as_deref() };
+        return if slot == GearSlot::Helmet { hat.helmet.as_ref().map(|piece| &piece.models) } else { hat.mask.as_deref() };
     }
     if slot == GearSlot::Helmet && c.gear.helmet_locked() { return None; }
     if slot == GearSlot::Pavise && let Some(p) = c.pavise(world) { return Some(&p.models); }
     if let Some(item) = c.gear.slot(slot) {
         Some(&world.resources.get(item.resource).meta.equipment.as_ref()?.models)
     } else {
-        if matches!(slot, GearSlot::Helmet | GearSlot::RightArm | GearSlot::Mask)
+        if matches!(slot, GearSlot::RightArm | GearSlot::Mask)
             && let Some(armor) = c.attachments(world, GearSlot::Torso) {
             let model = match slot {
-                GearSlot::Helmet => armor.helmet.as_deref(),
                 GearSlot::RightArm => armor.right_arm.as_deref(),
                 _ => armor.mask.as_deref(),
             };

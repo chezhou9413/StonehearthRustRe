@@ -20,11 +20,7 @@ pub(super) fn transfer_time(world: &GameWorld, i: usize, height: i32, pickup: bo
 
 //运送成品可以使用输出箱，普通搬运只允许从输出箱取货。
 fn valid_delivery_cell(world: &GameWorld, slot: usize, cid: u32, owner: u8, kind: ResourceId) -> Option<IVec3> {
-    let cell = reserved_destination(world, slot, cid, owner, kind)?;
-    if is_container_slot(slot) && world.furniture[decode_container_idx(slot)].storage.as_ref()?.is_output_box {
-        return None;
-    }
-    Some(cell)
+    reserved_destination(world, slot, cid, owner, kind, None)
 }
 
 //同时确认目标在当前位置已可直接交接或仍处于同一连通区。
@@ -92,7 +88,7 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
             (kind, f.pos, world.installation_stands(f))
         }
     };
-    reserved_destination(world, slot, c.id, owner, kind)?;
+    reserved_destination(world, slot, c.id, owner, kind, None)?;
     Some((pos, goals))
 }
 

@@ -56,7 +56,7 @@ pub(crate) fn prepare_craft(
         .ingredients
         .iter()
         .enumerate()
-        .find(|(row, ing)| order.products.is_empty() && delivered(order, *row) < ing.amount);
+        .find(|(row, ing)| !ing.currency && order.products.is_empty() && delivered(order, *row) < ing.amount);
     let Some((row, _)) = next else {
         let cell = world.citizens[i].cell_pos();
         if order.bench_id.is_none() && order.supply_cell.is_none() {
@@ -285,7 +285,7 @@ pub(super) fn station_lost(world: &mut GameWorld, i: usize, job: JobId, id: u32,
 pub(super) fn inputs_ready(order: &crate::CraftOrder, recipe: &crate::crafting::ResolvedRecipe, tick: u64) -> bool {
     !order.fulfilled() && order.products.is_empty() && order.laid == order.supplies.len()
         && !order.has_expired_items(tick)
-        && recipe.ingredients.iter().enumerate().all(|(row, ing)| delivered(order, row) == ing.amount)
+        && recipe.ingredients.iter().enumerate().all(|(row, ing)| ing.currency || delivered(order, row) == ing.amount)
 }
 
 //取消订单时中断全部仍在处理该单的工匠，并将未用物资和未取成品原样退还。

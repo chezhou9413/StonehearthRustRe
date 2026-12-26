@@ -1,4 +1,3 @@
-use crate::i18n as lang;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -6,6 +5,9 @@ use serde_json::Value;
 use crate::i18n::resolve_text;
 use crate::manifest::ModRegistry;
 use crate::vfs::ModVfs;
+
+pub(super) mod storage;
+pub use storage::StorageFilters;
 
 // 64 位高频材质标签位掩码（支持 O(1) 配方原料校验、仓储过滤与商人选货）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -127,49 +129,19 @@ pub struct MaterialRegistry {
     extra_tag_ids: HashMap<String, u16>,
     extra_tag_names: Vec<String>,
     pub stockpile_groups: Vec<StockpileFilterGroup>,
-    pub input_box_groups: Vec<StockpileFilterGroup>,
+    pub storage_lists: Vec<StorageFilters>,
 }
 
 impl MaterialRegistry {
-    //初始化 64 位高频材质映射并加载堆场与输入箱过滤表
-    pub fn load(vfs: &ModVfs, registry: &ModRegistry) -> Self {
+    //堆场和普通箱柜可以指定不同的分类表。
+    pub fn load(vfs: &ModVfs, registry: &ModRegistry) -> crate::error::Result<Self> {
         let mut reg = Self::default();
         reg.register_core_bits();
-        reg.stockpile_groups = load_filter_groups(vfs, registry, &mut reg, "stonehearth/ui/data/stockpile_filters.json");
-        reg.input_box_groups = load_filter_groups(vfs, registry, &mut reg, "stonehearth/ui/data/input_box_filters.json");
-        reg
-    }
-
-    //资源加载时匹配一次所有仓储分类，派工和途中复核只查询位掩码或输入箱序号。
-    pub(crate) fn compile_storage_filters(&self, items: &mut [crate::defs::ResourceDef]) -> crate::error::Result<()> {
-        let classes: Vec<_> = self.stockpile_groups.iter().flat_map(|group| &group.categories).take(63).collect();
-        let inputs: Vec<_> = self.input_box_groups.iter().flat_map(|group| &group.categories).collect();
-        if inputs.len() > u16::MAX as usize {
-            return Err(crate::error::AssetError::Definition(lang::tr("assets.vanilla.enter_box_filter_directory_exceeding").into()));
-        }
-        for item in items {
-            let meta = &mut item.meta;
-            let matches = |cat: &StockpileFilterCategory| cat.matches(meta.material_mask, &meta.extra_tags);
-            let mut bits = 0u64;
-            for (idx, cat) in classes.iter().enumerate() {
-                if matches(cat) { bits |= 1u64 << idx; }
-            }
-            if bits == 0 && !classes.is_empty() { bits = 1u64 << classes.len(); }
-            meta.stockpile_mask = bits;
-            meta.input_filters = inputs.iter().enumerate()
-                .filter_map(|(idx, cat)| matches(cat).then_some(idx as u16)).collect();
-        }
-        Ok(())
-    }
-
-    //输入箱在界面分组显示，存档与联机仍按原目录的连续序号选择。
-    pub fn input_box_filter(&self, index: u16) -> Option<&StockpileFilterCategory> {
-        let mut offset = index as usize;
-        for group in &self.input_box_groups {
-            if let Some(cat) = group.categories.get(offset) { return Some(cat); }
-            offset -= group.categories.len();
-        }
-        None
+        let zone = registry.load_merged_json(vfs, "stonehearth:stockpile")?;
+        let path = zone["components"]["stonehearth:storage"]["filter_list"].as_str().unwrap_or(storage::DEFAULT);
+        reg.stockpile_groups = load_filter_groups(vfs, registry, &mut reg, path)?;
+        reg.storage_list(vfs, registry, storage::DEFAULT)?;
+        Ok(reg)
     }
 
     fn register_core_bits(&mut self) {
@@ -300,16 +272,13 @@ pub(crate) fn load_filter_groups(
     registry: &ModRegistry,
     mat_reg: &mut MaterialRegistry,
     uri: &str,
-) -> Vec<StockpileFilterGroup> {
-    let Ok(doc) = registry.load_merged_json(vfs, uri) else {
-        return Vec::new();
-    };
-    let Some(map) = doc.get("stockpile").and_then(|v| v.as_object()) else {
-        return Vec::new();
-    };
+) -> crate::error::Result<Vec<StockpileFilterGroup>> {
+    let doc = registry.load_merged_json(vfs, uri)?;
+    let map = doc["stockpile"].as_object()
+        .ok_or_else(|| crate::error::AssetError::Definition(format!("{uri} 缺少仓储分类表")))?;
     let mut groups: Vec<(i32, StockpileFilterGroup)> = Vec::new();
     for (gkey, gval) in map {
-        let ord = gval.get("ordinal").and_then(|v| v.as_i64()).unwrap_or(99) as i32;
+        let ord = (gval["ordinal"].as_f64().unwrap_or(99.0) * 100.0) as i32;
         let raw_name = gval.get("display_name").and_then(|v| v.as_str()).unwrap_or(gkey);
         let icon_path = gval.get("icon").and_then(Value::as_str)
             .and_then(|s| registry.resolve_uri(s, uri).ok()).filter(|p| vfs.contains_file(p));
@@ -317,9 +286,11 @@ pub(crate) fn load_filter_groups(
         let mut cats: Vec<(i32, StockpileFilterCategory)> = Vec::new();
         if let Some(cmap) = gval.get("categories").and_then(|v| v.as_object()) {
             for (ckey, cval) in cmap {
+                if ckey == "mixintypes" { continue; }
                 cats.push(parse_filter_cat(vfs, registry, mat_reg, ckey, cval, uri));
             }
         }
+        if cats.is_empty() { continue; }
         cats.sort_by_key(|(o, _)| *o);
         groups.push((
             ord,
@@ -333,7 +304,7 @@ pub(crate) fn load_filter_groups(
         ));
     }
     groups.sort_by_key(|(o, _)| *o);
-    groups.into_iter().map(|(_, g)| g).collect()
+    Ok(groups.into_iter().map(|(_, g)| g).collect())
 }
 
 //二级过滤按小数序号排序，组内通用项排在具体品种前。

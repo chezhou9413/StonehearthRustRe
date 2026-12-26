@@ -211,7 +211,8 @@ fn ingredients(
                 );
             }
             let number = Rect::from_min_max(slot.min + vec2(0.0, 50.0), slot.max);
-            ink(ui, number, &format!("{count}/{}", ing.amount), 16.0, color);
+            let amount = if ing.currency { format!("{}g", ing.amount) } else { format!("{count}/{}", ing.amount) };
+            ink(ui, number, &amount, 16.0, color);
             let key = ui.id().with(("ingredient", rec.job, &rec.id, index, page.source_order));
             let resp = ui.interact(slot, key, Sense::click());
             if !choices.is_empty() && resp.hovered() {

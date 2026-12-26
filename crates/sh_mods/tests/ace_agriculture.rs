@@ -178,7 +178,7 @@ fn shepherd_care(w: &mut GameWorld, corner: IVec3) {
     for _ in 0..120 { w.step_one_tick(); }
     assert_eq!(w.livestock[0].hp, max_hp.min(9));
     let compassion = w.citizens[0].compassion(w);
-    w.apply_player_command(0, order(99, u64::from(id)));
+    w.apply_player_command(0, order(99, u128::from(id)));
     for _ in 0..1000 {
         w.step_one_tick();
         if w.livestock.is_empty() { break; }

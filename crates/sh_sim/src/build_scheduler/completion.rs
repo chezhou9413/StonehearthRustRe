@@ -127,11 +127,11 @@ fn recover_materials(world: &mut GameWorld, index: usize) {
 
 //楼层断路时保留居民位置供定位和接梯。即使此前靠楼梯施工，封墙后也可能需要撤离梯。
 pub(super) fn clear_supports(world: &mut GameWorld, index: usize) -> bool {
-    let site = &mut world.buildings[index];
-    //拆楼时连低处悬空的地板也会消失，住户和过路人都要先离开。
-    let demolishing = site.phase == ConstructionPhase::Demolishing;
-    if !demolishing { site.check_exits(&world.terrain, &world.citizens, &world.standalone_ladders); }
-    let mut above = world.citizens.iter().map(|c| (c.id, c.cell_pos()))
+    //床椅内部是不可通行格，休息中的居民按实际起身位置核对撤离路线。
+    let demolishing = world.buildings[index].phase == ConstructionPhase::Demolishing;
+    if !demolishing { world.buildings[index].check_exits(&world.terrain, &world.citizens, &world.standalone_ladders); }
+    let site = &world.buildings[index];
+    let mut above = world.citizens.iter().enumerate().map(|(i, c)| (c.id, world.departure_cell(i).unwrap_or_else(|| c.cell_pos())))
         .filter(|&(_, p)| super::needs_exit(&world.terrain, site, p));
     let mut blocked = Vec::new();
     let mut stranded = None;
@@ -148,6 +148,7 @@ pub(super) fn clear_supports(world: &mut GameWorld, index: usize) -> bool {
     } else if demolishing && !site.has_supports() {
         exiting = super::demolition::layer_in_use(site, &world.citizens);
     }
+    let site = &mut world.buildings[index];
     site.plan.retreat.stranded = stranded;
     let reason = if !blocked.is_empty() { Some(lang::tr("sim.build_scheduler.evacuation_route_blocked_waiting_elevator")) }
         else if exiting && demolishing { Some(lang::tr("sim.build_scheduler.waiting_hearthlings_come_downstairs")) } else { None };
@@ -156,7 +157,8 @@ pub(super) fn clear_supports(world: &mut GameWorld, index: usize) -> bool {
         site.missing_reason = reason.map(str::to_owned);
         world.rev_world_state = world.rev_world_state.wrapping_add(1);
     }
-    if exiting || !site.unreachable_cells.is_empty() || site.ladders.iter().any(|l| l.reserved_by.is_some()) { return false; }
+    if exiting || !site.unreachable_cells.is_empty() || site.ladders.iter().any(|l| l.reserved_by.is_some())
+        || site.scaffolds.iter().any(|s| s.reserved_by.is_some()) { return false; }
     if !site.has_supports() { return true; }
     //居民还没走上梯子时，已排定的路径和相邻工地预约的工位也可能依赖这条通道。
     let transit = site.temporary_stands();

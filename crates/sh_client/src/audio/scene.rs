@@ -236,6 +236,9 @@ impl AudioEngine {
 
     //本地菜单拦住模拟时也要冻结声音，恢复运行由下一次场景同步处理。
     pub fn suspend_world(&mut self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(MixerCmd::SetMountSources(Vec::new()));
+        }
         self.scene.pause(self.tx.as_ref());
     }
 
@@ -408,6 +411,25 @@ impl Scene {
         }
     }
 
+    //龙息只保留每个骑手当前的循环声，暂停时仍跟随龙嘴，松开立即淡出。
+    fn sync_mounts(&self, world: &GameWorld, motion: &RenderMotion, tx: &Sender<MixerCmd>) {
+        let Some(layers) = self.effects.get(&Cue::Burning) else { return };
+        let mut sources = Vec::new();
+        for &id in world.walkers.keys() {
+            let Some(fire) = motion.walker_mount(world, id).and_then(|m| m.flame(world)) else { continue };
+            for (index, layer) in layers.iter().enumerate() {
+                let origin = Self::origin(layer, fire.origin);
+                let gain = self.gain(origin);
+                if gain[0].max(gain[1]) < 0.01 { continue; }
+                sources.push(Source {
+                    key: Key { entity: Entity::Mount(id), cue: Cue::Burning, session: 0, restart: 0, layer: index, cycle: 0 },
+                    clips: Some(layer.clips.clone()), looped: true, duration: None, gain, origin, limit: layer.limit,
+                });
+            }
+        }
+        let _ = tx.send(MixerCmd::SetMountSources(sources));
+    }
+
     //以游戏时间选择有效的声音轨道，读档或联机快照重置旧声源，暂停时保留动作起点。
     pub(super) fn sync(&mut self, world: &GameWorld, motion: &RenderMotion, tx: Option<&Sender<MixerCmd>>) {
         let Some(tx) = tx else { return };
@@ -432,6 +454,7 @@ impl Scene {
             };
             Some((Vec3::from_array(m.pos), cue))
         }));
+        self.sync_mounts(world, motion, tx);
         if world.paused {
             self.pause(Some(tx));
             return;
@@ -571,12 +594,6 @@ impl Scene {
         }
         for &(id, pos, _) in &motion.burning_wildlife {
             add(Entity::Animal(id), Cue::Burning, pos, None);
-        }
-        //持续的燃烧声跟着龙嘴移动，收火或下鞍后撤掉声源。
-        for &id in world.walkers.keys() {
-            if let Some(fire) = motion.walker_mount(world, id).and_then(|m| m.flame(world)) {
-                add(Entity::Mount(id), Cue::Burning, fire.origin, None);
-            }
         }
         for m in &world.hostiles {
             let entling_mage = m.kind == MonsterKind::EntlingMage;

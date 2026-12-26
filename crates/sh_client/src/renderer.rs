@@ -930,8 +930,7 @@ impl VulkanRenderer {
                 let origin = world.resources.fixture_position(&f.uri, f.pos, f.yaw);
                 let axis = Quat::from_rotation_y(f.yaw);
                 for (n, loc) in pot.slots.iter().enumerate() {
-                    let [x, y, z] = loc.offset;
-                    let pos = origin + axis * Vec3::new(-x, y, -z);
+                    let pos = origin + axis * Vec3::from_array(loc.offset);
                     for (k, part) in stage.parts.iter().enumerate() {
                         if stage.random && k != (f.id as usize + n) % stage.parts.len() { continue; }
                         let Some(mesh) = models.equipment_mesh(&part.model, ModelCache::PLANTER_PART) else { continue };

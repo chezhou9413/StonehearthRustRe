@@ -174,7 +174,13 @@ pub fn draw_original_multiplayer_menu(ctx: &Context, tex: &mut UiTextures, asset
                     });
                 });
             }
-            let main = body.with_min_y(top.bottom() + 12.0);
+            let mut main = body.with_min_y(top.bottom() + 12.0);
+            if local == 0 && port.is_none() && let Some(error) = &state.mp_status_error {
+                region(ui, main.with_max_y(main.top() + 44.0), |ui| {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                });
+                main.min.y += 48.0;
+            }
             let split = main.right() - 330.0;
             let list = main.with_max_x(split - 14.0);
             let town = main.with_min_x(split);

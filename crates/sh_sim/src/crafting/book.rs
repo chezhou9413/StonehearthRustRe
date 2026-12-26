@@ -59,7 +59,8 @@ impl RecipeBook {
             for job in JobId::crafters(resources) {
                 for rec in &jobs[kingdom][job.index()].rows {
                     for ing in &rec.ingredients {
-                        for &id in ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice()) {
+                        let exact = if ing.currency { catalog.and_then(|c| c.currency) } else { ing.exact_res };
+                        for &id in ing.candidates.as_deref().unwrap_or(exact.as_slice()) {
                             let list = &mut users[id.0 as usize];
                             if list.last() != Some(&job) { list.push(job); }
                         }

@@ -58,11 +58,11 @@ pub(crate) struct Feedback {
 }
 
 impl Feedback {
-    //只在首次进入主菜单时检查上次运行明确写下的 panic 记录。
+    //首次进入主菜单时检查上次的程序异常和导致退出的图形设备错误。
     pub fn check_crash(&mut self) {
         if logger::file_error().is_some() { return; }
         match tail(true) {
-            Ok(log) if log.contains("[ERROR] [panic] [panic]") => {
+            Ok(log) if log.contains("[ERROR] [panic] [panic]") || log.contains("[ERROR] [render] [gpu]") => {
                 self.kind = Kind::Crash;
                 self.open = true;
                 self.notice = tr("ui.feedback.detected").into();
@@ -169,8 +169,8 @@ impl Feedback {
                                 self.form(ui, tex, assets);
                             }
                         });
-                    self.buttons(ui, tex, assets);
                 });
+                self.buttons(ui, tex, assets, busy);
                 if busy {
                     ui.horizontal(|ui| { ui.spinner(); ui.label(tr("ui.feedback.sending")); });
                 } else {
@@ -216,8 +216,13 @@ impl Feedback {
         }
     }
 
-    //导出与复制始终可用；成功收到编号前不清空内容。
-    fn buttons(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
+    //浏览器只打开仓库的空白表单，公开摘要由玩家粘贴，日志不进入剪贴板或网址。
+    fn buttons(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, busy: bool) {
+        if ui.add_enabled(!busy, egui::Link::new(tr("ui.feedback.browser"))).clicked() {
+            ui.ctx().copy_text(self.report().summary());
+            ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{ISSUES}/new")));
+            self.notice = tr("ui.feedback.paste").into();
+        }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             let size = vec2(136.0, 46.0);
@@ -242,6 +247,7 @@ impl Feedback {
                     Err(e) => format!("{} {e}", tr("ui.feedback.export_failed")),
                 };
             }
+            if busy { ui.disable(); }
             if skin_button_variant(ui, tex, assets, tr("ui.feedback.send"), vec2(180.0, 46.0), SkinButtonStyle::Green).clicked() {
                 if self.description.trim().is_empty() && !(self.kind == Kind::Crash && self.attach_log) {
                     self.notice = tr("ui.feedback.required").into();

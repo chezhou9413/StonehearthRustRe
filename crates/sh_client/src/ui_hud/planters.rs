@@ -1,6 +1,8 @@
 use sh_assets::i18n as lang;
-use crate::{ui::UiActions, ui_assets::UiTextures, ui_game_skin::{WindowPosition, game_window}};
-use egui::{Context, pos2, vec2};
+use super::skin;
+use crate::{ui::UiActions, ui_assets::UiTextures, ui_game_skin::{SkinButtonStyle, VanillaBarStyle,
+    WindowPosition, checkbox, game_window, skin_button_variant, vanilla_progress_bar}};
+use egui::{Align2, Color32, Context, Rect, Sense, Ui, pos2, vec2};
 use sh_assets::{AssetDatabase, defs::planters::{Planters, Pot, PottedCrop}, i18n::resolve_text};
 use sh_sim::{GameWorld, PlacedFurniture, PlayerCommand, planters::PlanterOrder};
 
@@ -19,9 +21,10 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     let planted = state.and_then(|s| s.plant.as_ref());
     let title = assets.catalog.get(&f.uri).map_or_else(|| lang::tr("ui.hud.battery_plant").to_owned(), |v| v.display_name.clone());
     let mut open = true;
-    let height = (ctx.available_rect().height() - 152.0).clamp(260.0, 440.0);
-    game_window(ctx, tex, assets, "planter", title, vec2(400.0, height),
-        WindowPosition::TitleDrag(pos2(20.0, 60.0)), &mut open, |ui, tex| {
+    let height = if pot.choices.is_empty() { 315.0 } else { (ctx.available_rect().height() - 150.0).clamp(440.0, 760.0) };
+    game_window(ctx, tex, assets, "planter", title, vec2(500.0, height),
+        WindowPosition::TitleDrag(pos2(20.0, 36.0)), &mut open, |ui, tex| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
             let mut send = |order| actions.player_commands.push(PlayerCommand::Planter { furniture_id: f.id, order });
             if let Some(p) = planted {
                 let d = &defs.crops[p.crop];
@@ -30,11 +33,10 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     format_args!("{status}"),
                     format_args!("{}", pot.yield_count)]));
                 let pollination = if p.pollinated_until > world.tick_count { lang::tr("ui.hud.pollination") } else { "" };
-                ui.add(egui::ProgressBar::new((p.stage + 1) as f32 / d.stages.len() as f32)
-                    .text(lang::trf("ui.hud.phase_care", &[format_args!("{}", p.stage + 1),
-                        format_args!("{}", d.stages.len()),
-                        format_args!("{:.1}", p.quality),
-                        format_args!("{pollination}")])));
+                let progress = lang::trf("ui.hud.phase_care", &[format_args!("{}", p.stage + 1),
+                    format_args!("{}", d.stages.len()), format_args!("{:.1}", p.quality), format_args!("{pollination}")]);
+                vanilla_progress_bar(ui, tex, assets, vec2(ui.available_width(), 28.0),
+                    (p.stage + 1) as f32 / d.stages.len() as f32, VanillaBarStyle::Health, Some(&progress));
             } else {
                 ui.label(lang::tr("ui.hud.yet_cultivated"));
             }
@@ -46,45 +48,85 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 ui.horizontal_wrapped(|ui| {
                     let mut harvest = state.map_or(pot.harvest, |v| v.harvest);
                     let mut tend = state.map_or(pot.tending, |v| v.tend);
-                    if ui.checkbox(&mut harvest, lang::tr("ui.hud.automatic_harvest")).changed() { send(PlanterOrder::Harvest(harvest)); }
-                    if ui.checkbox(&mut tend, lang::tr("ui.hud.care_2")).changed() { send(PlanterOrder::Tend(tend)); }
+                    if checkbox(ui, tex, assets, lang::tr("ui.hud.automatic_harvest"), &mut harvest).changed() { send(PlanterOrder::Harvest(harvest)); }
+                    if checkbox(ui, tex, assets, lang::tr("ui.hud.care_2"), &mut tend).changed() { send(PlanterOrder::Tend(tend)); }
                     if selected.is_some_and(|k| defs.crops[k].plant.is_some()) {
                         let mut whole = state.is_some_and(|v| v.whole);
-                        if ui.checkbox(&mut whole, lang::tr("ui.hud.whole_harvest")).changed() { send(PlanterOrder::Whole(whole)); }
+                        if checkbox(ui, tex, assets, lang::tr("ui.hud.whole_harvest"), &mut whole).changed() { send(PlanterOrder::Whole(whole)); }
                     }
                 });
                 ui.horizontal(|ui| {
-                    if pot.clear && ui.add_enabled(selected.is_some(), egui::Button::new(lang::tr("ui.hud.empty_flowerpot"))).clicked() {
+                    if pot.clear && ui.add_enabled_ui(selected.is_some(), |ui| skin_button_variant(ui, tex, assets,
+                        lang::tr("ui.hud.empty_flowerpot"), vec2(155.0, 38.0), SkinButtonStyle::Metal)).inner.clicked() {
                         send(PlanterOrder::Select(None));
                     }
                     let stored = state.map_or(0, |s| s.stored.len());
-                    if ui.add_enabled(stored > 0, egui::Button::new(lang::trf("ui.hud.check_out_accumulation", &[format_args!("{stored}"), format_args!("{}", pot.capacity)]))).clicked() {
+                    let collect = lang::trf("ui.hud.check_out_accumulation", &[format_args!("{stored}"), format_args!("{}", pot.capacity)]);
+                    if ui.add_enabled_ui(stored > 0, |ui| skin_button_variant(ui, tex, assets, &collect,
+                        vec2(214.0, 38.0), SkinButtonStyle::Green)).inner.clicked() {
                         send(PlanterOrder::Collect);
                     }
                 });
                 if pot.choices.is_empty() { return; }
-                ui.separator();
-                egui::ScrollArea::vertical().id_salt(f.id).show(ui, |ui| {
-                    for &n in &pot.choices {
-                        let d = &defs.crops[n];
-                        ui.horizontal(|ui| {
-                            if let Some(icon) = world.resources.get(d.item).icon_path.as_deref()
-                                .and_then(|path| tex.get_or_load_icon(ctx, assets, path)) {
-                                ui.image((icon.id(), vec2(25.0, 25.0)));
-                            }
-                            let mut text = lang::trf("ui.hud.levels_2", &[format_args!("{}", label(world, d)), format_args!("{}", d.level)]);
-                            if world.crop_known(f.owner, &d.key) {
-                                text.push_str(lang::tr("ui.hud.got"));
-                            } else if let Some(seed) = d.seed {
-                                text.push_str(&lang::trf("ui.hud.yes", &[format_args!("{}", world.resources.get(seed).display_name)]));
-                            }
-                            if ui.selectable_label(selected == Some(n), text).clicked() && selected != Some(n) {
-                                send(PlanterOrder::Select(Some(n)));
+                let list = ui.available_rect_before_wrap();
+                skin::well(ui, tex, assets, list);
+                skin::region(ui, list.shrink(10.0), |ui| {
+                    let level = sh_sim::JobId::by_alias(&world.resources, &defs.job)
+                        .and_then(|job| world.available_crafter_level(f.owner, job));
+                    let mut choices = pot.choices.iter().filter_map(|&n| {
+                        let crop = &defs.crops[n];
+                        let enabled = world.can_select_planter_crop(f.owner, crop);
+                        (enabled || !crop.hidden).then_some((n, enabled))
+                    }).collect::<Vec<_>>();
+                    choices.sort_by_key(|&(n, enabled)| (!enabled, defs.crops[n].level));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    egui::ScrollArea::vertical().id_salt(f.id).auto_shrink([false; 2])
+                        .show_rows(ui, 36.0, choices.len(), |ui, rows| {
+                            for &(n, enabled) in &choices[rows] {
+                                let d = &defs.crops[n];
+                                if crop_row(ui, tex, assets, world, d, enabled, selected == Some(n), level) && selected != Some(n) {
+                                    send(PlanterOrder::Select(Some(n)));
+                                }
                             }
                         });
-                    }
                 });
             });
         });
     if !open { actions.clear_selection = true; actions.closed_menu = true; }
+}
+
+//未学会的品种可查看解锁提示，需实物的品种另列种子名称。
+fn crop_row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+            crop: &PottedCrop, enabled: bool, selected: bool, level: Option<u8>) -> bool {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), sense);
+    if selected || (enabled && response.hovered()) {
+        let fill = if selected { Color32::from_rgb(118, 87, 34) } else { Color32::from_rgb(66, 55, 47) };
+        ui.painter().rect_filled(row, 2.0, fill);
+    }
+    let icon = Rect::from_min_size(row.min + vec2(3.0, 1.0), vec2(34.0, 34.0));
+    if let Some(image) = world.resources.get(crop.item).icon_path.as_deref()
+        .and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
+        skin::icon(ui, &image, icon, Color32::WHITE);
+    }
+    let text = label(world, crop);
+    let name = row.with_min_x(icon.right() + 7.0).with_max_x(row.right() - 166.0);
+    let color = if selected { Color32::GOLD } else if enabled { Color32::WHITE } else { Color32::GRAY };
+    skin::caption(ui, name, Align2::LEFT_CENTER, &text, 17.0, color);
+    let rank = row.with_min_x(name.right()).with_max_x(row.right() - 102.0);
+    let color = if level.is_some_and(|n| n >= crop.level) { Color32::WHITE } else { Color32::LIGHT_RED };
+    let requirement = lang::trf("ui.hud.planter_level", &[format_args!("{}", crop.level)]);
+    skin::caption(ui, rank, Align2::CENTER_CENTER, &requirement, 15.0, color);
+    let (state, color) = if !enabled { (lang::tr("ui.hud.planter_unknown"), Color32::from_rgb(232, 184, 119)) }
+        else if crop.seed.is_some() { (lang::tr("ui.hud.planter_seed"), Color32::GOLD) }
+        else { (lang::tr("ui.hud.planter_known"), Color32::LIGHT_GREEN) };
+    skin::caption(ui, row.with_min_x(rank.right()).with_max_x(row.right() - 8.0), Align2::RIGHT_CENTER, state, 15.0, color);
+    response.on_hover_ui(|ui| {
+        ui.label(format!("{text} · {requirement} · {state}"));
+        if !enabled {
+            ui.label(lang::tr("ui.hud.planter_research"));
+        } else if let Some(seed) = crop.seed {
+            ui.label(lang::trf("ui.hud.yes", &[format_args!("{}", world.resources.get(seed).display_name)]));
+        }
+    }).clicked()
 }

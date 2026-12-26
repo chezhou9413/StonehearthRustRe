@@ -179,10 +179,13 @@ impl GameCalendar {
         self.elapsed_days + 1
     }
 
-    pub fn formatted_date(&self, season: Season) -> String {
+    //日期栏使用月内日，季节说明则从群系规定的季首连续计数。
+    pub(crate) fn formatted_date(&self, season: Season, starts: [u32; 4]) -> String {
+        let natural = season_for_day_in_year(self.day_in_year, starts);
+        let day = self.day_in_year - starts[natural as usize] + 1;
         lang::trf("sim.calendar.i_don_t_think_so", &[format_args!("{}", self.year),
                 format_args!("{}", season.label()),
-                format_args!("{}", self.day),
+                format_args!("{day}"),
                 format_args!("{}", self.formatted_clock())])
     }
 

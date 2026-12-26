@@ -39,6 +39,7 @@ pub struct FoodSpec {
     pub stacks_per_serving: u16,
     pub satisfaction: f32,
     pub chair_satisfaction: f32,
+    pub pet_satisfaction: f32,
     //席地与坐椅动作分别读取单份食物的循环次数，缺省时使用核心包规则。
     pub effect_loops: [Option<u8>; 2],
     pub quality_tier: u8,
@@ -59,7 +60,12 @@ pub struct StorageSpec {
     pub public: bool,
     pub sale_storage: bool,
     pub is_output_box: bool,
+    pub is_pet_bowl: bool,
     pub single_filter: bool,
+    pub filter_list: u16,
+    pub limit_all: bool,
+    pub default_filters: Option<Vec<u16>>,
+    pub fixed_filter: bool,
     pub display: Option<StorageDisplay>,
 }
 
@@ -207,7 +213,7 @@ pub struct ItemMeta {
     pub traveler_gift: bool,
     pub material_mask: MaterialMask,
     pub extra_tags: Vec<u16>,
-    pub stockpile_mask: u64,
+    pub stockpile_mask: u128,
     pub input_filters: Vec<u16>,
     pub net_worth_gold: u32,
     pub has_gold_value: bool,
@@ -452,6 +458,7 @@ fn parse_fallback_resource_entry(
             stacks_per_serving: 1,
             satisfaction: 20.0,
             chair_satisfaction: 24.0,
+            pet_satisfaction: 20.0,
             effect_loops: [None; 2],
             quality_tier: 3,
         });
@@ -636,7 +643,9 @@ fn parse_from_vanilla_alias(
     };
     let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, open_loot);
     //床位由归属和睡眠系统管理，不向搬运任务开放普通仓位。
-    let storage = if furniture.as_ref().is_some_and(|f| f.is_bed) { None } else { parse_storage_spec(&root_doc) };
+    let storage = if furniture.as_ref().is_some_and(|f| f.is_bed) { None }
+        else { parse_storage_spec(vfs, registry, materials, &root_doc, &tag_strings)
+            .inspect_err(|e| log::error!("{alias} 仓储分类读取失败，{e}")).ok()? };
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
     }
@@ -803,7 +812,8 @@ pub(super) fn extract_icon(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, ba
 //容器按单份食物的标签和热量结算，肉干等可直接食用的物品一次吃完整件。
 fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_stacks: u16) -> Option<FoodSpec> {
     let serving;
-    let container = root_doc.pointer("/entity_data/stonehearth:food_container");
+    let pet_container = root_doc.pointer("/entity_data/stonehearth_ace:pet_food_container");
+    let container = root_doc.pointer("/entity_data/stonehearth:food_container").or(pet_container);
     let (doc, stacks_per, serving_qb) = if let Some(fc) = container {
         let uri = fc.get("food")?.as_str()?;
         let path = registry.resolve_uri(uri, "").ok()?;
@@ -823,10 +833,12 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
         .and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).filter(|n| *n > 0));
     let quality_tier = fd.get("quality").and_then(Value::as_u64).unwrap_or(1) as u8;
     let mut diet = MaterialMask::EMPTY;
+    let mut pet_only = pet_container.is_some();
     for tag in extract_material_tags(doc.pointer("/entity_data/stonehearth:catalog/material_tags")) {
         match tag.as_str() {
             "meat" => diet.0 |= MaterialMask::MEAT,
             "vegetarian" => diet.0 |= MaterialMask::VEGETARIAN,
+            "pet_food" => pet_only = true,
             _ => {}
         }
     }
@@ -841,16 +853,20 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
         serving_effect: container.map(|fc| fc["effect"].as_str().unwrap_or_default().to_owned()),
         servings,
         stacks_per_serving: stacks_per,
-        satisfaction,
-        chair_satisfaction,
+        //宠物粮按实物份数扣减，但不向居民选餐和城镇余粮提供热量。
+        satisfaction: if pet_only { 0.0 } else { satisfaction },
+        chair_satisfaction: if pet_only { 0.0 } else { chair_satisfaction },
+        pet_satisfaction: satisfaction,
         effect_loops,
         quality_tier,
     })
 }
 
-//封闭箱柜不需要加载货位模型。
-fn parse_storage_spec(root_doc: &Value) -> Option<StorageSpec> {
-    let st = root_doc.pointer("/components/stonehearth:storage")?;
+//读取箱柜自己的分类表，默认物资使用与手动选择相同的分类编号。
+fn parse_storage_spec(vfs: &ModVfs, registry: &ModRegistry, materials: &mut MaterialRegistry, root_doc: &Value, tags: &[String])
+    -> crate::error::Result<Option<StorageSpec>> {
+    use super::materials::storage::DEFAULT;
+    let Some(st) = root_doc.pointer("/components/stonehearth:storage") else { return Ok(None) };
     let typ = st.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let cap = st.get("capacity").and_then(|v| v.as_u64()).unwrap_or(16) as usize;
     let public = st.get("public").and_then(Value::as_bool).unwrap_or(true);
@@ -862,15 +878,35 @@ fn parse_storage_spec(root_doc: &Value) -> Option<StorageSpec> {
         }),
         _ => None,
     };
-    Some(StorageSpec {
+    let single_filter = st["is_single_filter"] == true;
+    let mut path = st["filter_list"].as_str().unwrap_or(DEFAULT);
+    let ace = registry.summaries().iter().any(|m| m.namespace == "stonehearth_ace");
+    if typ == "output_crate" && path == DEFAULT && ace {
+        path = "stonehearth_ace:ui:output_box:filters";
+    }
+    let filter_list = materials.storage_list(vfs, registry, path)?;
+    let list = &materials.storage_lists[filter_list as usize];
+    let default_filters = st["default_filter"].as_array().map(|tags| {
+        list.indices.clone().zip(list.groups.iter().flat_map(|group| &group.categories))
+            .filter_map(|(id, cat)| tags.iter().any(|s| s.as_str() == Some(&cat.filter_tag)).then_some(id))
+            .collect::<Vec<_>>()
+    });
+    let fixed_filter = list.indices.is_empty() || st["show_filter"] == false
+        || single_filter && list.indices.len() == 1 && default_filters.as_ref().is_some_and(|v| v.len() == 1);
+    Ok(Some(StorageSpec {
         display,
         capacity: cap,
         is_input_bin: typ == "input_crate",
         public,
         sale_storage: typ == "escrow" || public,
         is_output_box: typ == "output_crate",
-        single_filter: st.get("is_single_filter").and_then(|v| v.as_bool()).unwrap_or(false),
-    })
+        is_pet_bowl: tags.iter().any(|t| t == "pet_food_bowl"),
+        single_filter,
+        filter_list,
+        limit_all: st["limit_all_filter"].as_bool().unwrap_or(ace || path != DEFAULT),
+        default_filters,
+        fixed_filter,
+    }))
 }
 
 fn parse_lamp_spec(root_doc: &Value) -> Option<LampSpec> {
@@ -1161,12 +1197,14 @@ pub(crate) fn region_boxes(v: Option<&Value>) -> impl Iterator<Item = (Vec3, Vec
     })
 }
 
-//寻路按格心采样。比一格薄且未覆盖格心的部分归到其实际所在格。
+//按格心严格包含划分整数占格，半格边界在四个朝向上保持对称；未覆盖格心的薄盒按实际跨格取整。
 pub(super) fn grid_box((lo, hi): (Vec3, Vec3)) -> (IVec3, IVec3) {
     let a = (lo + 0.5).floor();
-    let b = (hi + 0.5).floor();
-    let min = Vec3::select(a.cmplt(b), a, ((lo + hi) * 0.5).floor()).as_ivec3();
-    (min, b.as_ivec3().max(min + IVec3::ONE))
+    let b = (hi - 0.5).ceil();
+    let inside = a.cmplt(b);
+    let min = Vec3::select(inside, a, lo.floor()).as_ivec3();
+    let max = Vec3::select(inside, b, hi.ceil()).as_ivec3();
+    (min, max.max(min + IVec3::ONE))
 }
 
 //工位和捕猎区域直接使用整数格。

@@ -145,6 +145,10 @@ impl GameWorld {
     pub(crate) fn visit_workshop_stock(&self, owner: u8, only: Option<ResourceId>,
         mut add: impl FnMut(ResourceId, u32, bool)) {
         let accepts = |id| only.is_none_or(|target| target == id);
+        if let Some(id) = self.resources.vanilla.as_ref().and_then(|data| data.recipes.currency)
+            && accepts(id) {
+            add(id, self.player_gold(owner), false);
+        }
         for d in &self.dropped_items {
             if accepts(d.kind) && self.drop_owner(d) == Some(owner) && self.intact_unit(d) {
                 add(d.kind, 1, true);

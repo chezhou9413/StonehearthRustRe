@@ -128,22 +128,23 @@ fn next_target(world: &GameWorld, index: usize, previous: usize, stand: IVec3) -
     })
 }
 
-//原位没有下一格时，只在寻路预算内试走一步。上下梯和台阶都按正常通行规则判断。
+//原位没有下一格时，在一段锤距内沿实际通路续砌，避免隔墙的直线近点把工人引到楼外。
 fn continue_build(world: &GameWorld, index: usize, idx: usize, worker: usize, budget: &mut usize)
-    -> Option<(usize, IVec3)> {
+    -> Option<(usize, Vec<IVec3>)> {
     let c = &world.citizens[worker];
     if world.buildings[index].leaving_site(&world.terrain, c) || !c.backpack.is_empty()
         || world.town(c.owner).town_alert || world.current_order(c).0 != crate::PartyOrder::None
         || !crate::ai::JobCapabilities::for_citizen(world, c).build { return None; }
     let start = c.cell_pos();
     let target = |p| next_target(world, index, idx, p);
-    if let Some(next) = target(start) { return Some((next, start)); }
+    if let Some(next) = target(start) { return Some((next, Vec::new())); }
     if *budget == 0 { return None; }
     *budget -= 1;
-    let path = crate::pathfinder::nearby_path(&world.terrain, start, |from, _| from == start,
+    let radius = world.buildings[index].plan.reach.radius;
+    let path = crate::pathfinder::nearby_path(&world.terrain, start, |_, to| (to - start).length_squared() <= radius * radius,
         |p| p != start && target(p).is_some())?;
     let stand = *path.last()?;
-    Some((target(stand)?, stand))
+    Some((target(stand)?, path))
 }
 
 //空闲居民挡住最后一个砌块时，请他离开墙线，正在工作的居民仍按自己的任务移动。
@@ -247,12 +248,13 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
 
     let site = &world.buildings[index];
     if !site.free_build && world.citizens[worker].carrying.is_none() { return false; }
-    let Some((next, next_stand)) = continue_build(world, index, idx, worker, budget) else { return false; };
+    let Some((next, path)) = continue_build(world, index, idx, worker, budget) else { return false; };
+    let next_stand = path.last().copied().unwrap_or(stand);
     let v = &mut world.buildings[index].voxels[next];
     v.reserved_by = Some(who);
     let c = &mut world.citizens[worker];
-    if next_stand != stand {
-        c.path.push_back(next_stand);
+    if !path.is_empty() {
+        c.path = path.into();
         c.held_tool = None;
     }
     c.task = CitizenTask::BuildWork {

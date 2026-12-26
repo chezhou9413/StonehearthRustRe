@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "sh_assets"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "glam",
  "ironvoxel",
@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "sh_client"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2562,18 +2562,18 @@ dependencies = [
 
 [[package]]
 name = "sh_core"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_mod_api"
-version = "0.1.21"
+version = "0.1.22"
 
 [[package]]
 name = "sh_mods"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "glam",
  "log",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "sh_net"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "glam",
  "ironvoxel",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "sh_patch"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "find-msvc-tools",
  "proc-macro2",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "sh_server"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "find-msvc-tools",
  "glam",
@@ -2627,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "sh_sim"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "glam",
  "ironvoxel",
@@ -3139,6 +3139,7 @@ dependencies = [
  "rustls-pki-types",
  "ureq-proto",
  "utf8-zero",
+ "winreg",
 ]
 
 [[package]]
@@ -3963,6 +3964,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winreg"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
+dependencies = [
+ "cfg-if",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -178,11 +178,14 @@ pub struct ContainerStorage {
     pub is_input_bin: bool,
     #[serde(default)]
     pub is_output_box: bool,
+    pub is_pet_bowl: bool,
     pub single_filter: bool,
-    //输入箱可选目录超过 64 项，用单个目录下标表示选择。
-    pub input_filter: Option<u16>,
+    //一般仓储按目录编号选货，未指定分类时接受本目录全部物资。
+    pub filter_list: u16,
+    pub limit_all: bool,
+    pub categories: Option<Vec<u16>>,
+    //炉具的燃料种类由工位定义单独限制。
     pub filter_mask: u64,
-    pub all_allowed: bool,
     pub items: Vec<CarriedItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installation_claims: Vec<(u32, CarriedItem)>,
@@ -203,10 +206,12 @@ impl ContainerStorage {
             capacity,
             is_input_bin,
             is_output_box,
+            is_pet_bowl: false,
             single_filter,
-            input_filter: None,
-            filter_mask: if is_input_bin || single_filter { 0 } else { u64::MAX },
-            all_allowed: !is_input_bin && !single_filter,
+            filter_list: 0,
+            limit_all: false,
+            categories: (is_input_bin || single_filter).then(Vec::new),
+            filter_mask: 0,
             items: Vec::new(),
             installation_claims: Vec::new(),
             reserved_slots: 0,
@@ -255,7 +260,19 @@ impl ContainerStorage {
         self.capacity.saturating_sub(self.used_slots() + self.reserved_slots)
     }
 
-    //燃料仓只认本机型的可燃物，普通箱与地面堆场共用分类。
+    //空选的输入箱不占用搬运工的寻路时间。
+    pub(crate) fn receiving(&self) -> bool {
+        self.fuel.is_some() || self.categories.as_ref().is_none_or(|v| !v.is_empty())
+    }
+
+    //工匠可向对应职业的输出箱交货，输出桶等按物资收货的容器仍核对成品材质。
+    pub(crate) fn accepts_product(&self, kind: ResourceId, catalog: &ResourceCatalog, job_filters: &[u16]) -> bool {
+        if self.is_output_box && let Some(ids) = &self.categories
+            && job_filters.iter().any(|id| ids.binary_search(id).is_ok()) { return true; }
+        self.accepts(kind, catalog)
+    }
+
+    //燃料只认本机型的可燃物，专用仓储全选时也不能收取目录外的物资。
     pub fn accepts(&self, kind: ResourceId, catalog: &ResourceCatalog) -> bool {
         if let Some(bin) = &self.fuel {
             if let Some(filters) = catalog.fuel_filters.get(&bin.station) {
@@ -263,10 +280,17 @@ impl ContainerStorage {
             }
             return catalog.fuels[&bin.station].units.contains_key(&kind);
         }
-        if self.single_filter {
-            let Some(index) = self.input_filter else { return false; };
-            return catalog.get(kind).meta.input_filters.binary_search(&index).is_ok();
+        let matches = &catalog.get(kind).meta.input_filters;
+        if let Some(categories) = &self.categories {
+            return match categories.as_slice() {
+                [] => false,
+                [one] => matches.binary_search(one).is_ok(),
+                _ => matches.iter().any(|id| categories.binary_search(id).is_ok()),
+            };
         }
-        self.all_allowed || crate::resources::StockpileFilter { mask: self.filter_mask }.accepts(kind, catalog)
+        if !self.limit_all || self.is_output_box { return true; }
+        let Some(list) = catalog.vanilla.as_ref().and_then(|v| v.materials.storage_lists.get(self.filter_list as usize))
+            else { return false };
+        matches.iter().any(|id| list.indices.contains(id))
     }
 }

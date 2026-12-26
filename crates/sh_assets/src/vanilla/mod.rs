@@ -187,8 +187,8 @@ impl VanillaData {
             return Err(crate::error::AssetError::Definition(lang::tr("assets.vanilla.walk_radius_shall_positive_more").into()));
         }
         let construction = construction::BuildingMaterials::load(&constants, resources, &materials)?;
-        let jobs = JobCatalog::load(vfs, registry, resources)?;
-        let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs)?;
+        let jobs = JobCatalog::load(vfs, registry, resources, &materials)?;
+        let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs, &treasure.currency)?;
         recipes.validate_experience(&jobs)?;
         let reader = treasure::TableReader { vfs, registry, resources, currency: &treasure.currency };
         let ecology = EcologyCatalog::load(&reader, crops)?;
@@ -205,7 +205,7 @@ impl VanillaData {
         }
         let caravans = shop::CaravanRules::load(&monsters_gm, &reader)?;
         let animal_products = animal_products::AnimalProducts::load(&reader, &materials)?;
-        let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants)?;
+        let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants, crops)?;
         let races = races::load(vfs, registry, &jobs)?;
         let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, crops, &races)?;
         let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;

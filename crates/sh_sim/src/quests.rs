@@ -399,6 +399,8 @@ impl GameWorld {
         let notice = sh_assets::i18n::resolve_text(&trial.quest.title);
         let title = sh_assets::i18n::resolve_text(&trial.quest.dialog_title);
         let desc = sh_assets::i18n::resolve_text(&trial.quest.text);
+        let on_choice = trial.rewards.on_choice.clone();
+        self.unlock_recipes_for(owner, on_choice);
         let (speaker, portrait) = self.faction_herald_identity(owner);
         self.bulletins.retain(|b| b.kind != BulletinKind::CityTier || b.recipient != Some(owner));
         let focus_pos = self.players.iter().find(|p| p.player_id == owner).map(|p| p.camp_center);
@@ -634,8 +636,9 @@ impl GameWorld {
         if owner == 0 { self.town_progression = city.clone(); }
         if target_tier == 3 {
             self.sync_town_shrine(owner);
-            let recipes = self.town_trial(owner, target_tier, path_id).recipes.clone();
-            self.unlock_recipes_for(owner, recipes);
+            let rewards = self.town_trial(owner, target_tier, path_id).rewards.clone();
+            self.unlock_recipes_for(owner, rewards.recipes);
+            for crop in rewards.crops { self.unlock_crop_for(owner, &crop); }
         }
         if self.town_campaign(owner).is_none() { self.after_town_trial(owner, target_tier, path_id); }
         self.grant_town_progression_thought(owner, target_tier);

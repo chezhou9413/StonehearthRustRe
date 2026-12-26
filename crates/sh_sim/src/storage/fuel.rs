@@ -24,7 +24,7 @@ impl FuelBin {
     }
 
     //派工只需确认够用，不逐次统计整仓。
-    fn ready(&self, rule: &FuelRule) -> bool {
+    pub fn ready(&self, rule: &FuelRule) -> bool {
         let mut left = rule.per_use.saturating_sub(self.remainder);
         for item in self.items.iter().rev() {
             if left == 0 { break; }
@@ -55,7 +55,7 @@ impl PlacedFurniture {
 
 impl GameWorld {
     //换料时保留已开封的余量和当前一批要用的实物，退回其余禁用燃料并重查在途预约。
-    pub(super) fn set_fuel_filter(&mut self, index: usize, mask: u64) {
+    pub(crate) fn set_fuel_filter(&mut self, index: usize, mask: u64) {
         let f = &self.furniture[index];
         let (id, owner, cell) = (f.id, f.owner, f.cell);
         let reserved = self.fuel_reserved(f);

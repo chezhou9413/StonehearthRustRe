@@ -202,8 +202,10 @@ pub(super) fn pick_world_target(
     }
     for citizen in &world.citizens {
         if !renderer.mining_cut.entity_visible(citizen.pos.floor().as_ivec3()) { continue; }
+        let pos = state.motion.sample(citizen.id, crate::motion::Pose::citizen(citizen)).pos;
+        let height = if citizen.is_incapacitated() { 0.65 } else { 1.5 };
         let center = models.captive_transform(world, citizen.id, display_time)
-            .map_or(citizen.pos + Vec3::Y * 1.5, |(carry, _)| carry.transform_point3(Vec3::Y * 1.5));
+            .map_or(pos + Vec3::Y * height, |(carry, _)| carry.transform_point3(Vec3::Y * 1.5));
         consider(
             SelectedTarget::Citizen(citizen.id),
             ray_sphere_hit(origin, dir, center, 1.5),
@@ -251,6 +253,8 @@ pub(super) fn pick_world_target(
         let max = min + Vec3::new(1.0, lad.height.max(1) as f32, 1.0);
         consider(SelectedTarget::StandaloneLadder(lad.id), ray_box_hit(origin, dir, min, max));
     }
+    let mut tree = None;
+    let mut tree_distance = limit;
     for index in renderer.scene.nodes.ray_candidates(within_ray) {
         let node = &world.harvest_nodes[index];
         if !renderer.mining_cut.entity_visible(node.cell) { continue; }
@@ -272,6 +276,14 @@ pub(super) fn pick_world_target(
             HarvestKind::Bramble(_) | HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell => ray_sphere_hit(origin, dir, node.pos + Vec3::Y * 1.1, 1.3),
             HarvestKind::Silkweed => ray_sphere_hit(origin, dir, node.pos + Vec3::Y, 1.0),
         };
+        //普通点选让树冠下的居民和物品先响应，采集工具仍按最近的树木判定。
+        if node.kind.is_tree() && state.tool == crate::ui::ToolMode::Select {
+            if let Some(t) = hit && t <= tree_distance {
+                tree = Some(SelectedTarget::HarvestNode(node.id));
+                tree_distance = t;
+            }
+            continue;
+        }
         //矮草和采空后的残株也可点击根部所在的地格，优先命中前方的实际模型。
         let root = ground.filter(|g| g.normal == IVec3::Y && g.cell + IVec3::Y == node.cell
             && matches!(node.kind, HarvestKind::Flora { tree: false, .. })
@@ -351,7 +363,7 @@ pub(super) fn pick_world_target(
             return Some(target);
         }
     }
-    selected.or_else(|| {
+    selected.or(tree).or_else(|| {
         let hit = ground?;
         //点在堆场楼板上优先打开堆场，点墙体仍然选中建筑。
         if hit.normal == IVec3::Y && renderer.mining_cut.supports_zone_mark(hit.cell)

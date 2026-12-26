@@ -22,6 +22,25 @@ impl FlightRemovals {
 }
 
 impl GameWorld {
+    //训练不进入战斗时钟。按实际弓的出手帧播放练习箭，靶子的损耗只在训练结束时结算。
+    pub(crate) fn practice_shot(&mut self, i: usize, target: Vec3, dt: f32) {
+        let c = &self.citizens[i];
+        let weapon = self.ranged_weapon(c);
+        let rules = &self.resources.vanilla.as_ref().unwrap().constants.archery;
+        let (end, release) = weapon.map_or((rules.normal.clip.end, &rules.normal.release), |w| (w.clip.end, &w.release));
+        let elapsed = c.anim_time + dt;
+        if release.iter().any(|&at| c.anim_time <= at && at < elapsed) {
+            let spec = self.attack_reach(c).launch.unwrap();
+            let from = origin(spec, c.pos, c.yaw);
+            let pos = target + Vec3::Y * spec.height;
+            let id = launch(&mut self.next_entity_id, &mut self.events, from, self.sim_time);
+            self.events.push(SimEvent::FlightEnd { id, kind: spec.kind, contact: true,
+                launched_at: self.sim_time, from, from_at: self.sim_time, pos,
+                at: self.sim_time + from.distance(pos) / spec.speed });
+        }
+        self.citizens[i].anim_time = elapsed.rem_euclid(end);
+    }
+
     //客机替换快照时接住旧实体。只需在事件中传递编号和落点。
     pub fn replace_remote_creatures(
         &mut self, hostiles: ironvoxel::ecs::Dense<crate::HostileUnit>, wildlife: Vec<crate::WildCritter>, events: &[SimEvent],

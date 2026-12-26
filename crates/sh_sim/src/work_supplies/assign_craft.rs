@@ -72,6 +72,8 @@ impl CraftDispatch {
         recipe: &'a ResolvedRecipe) -> Option<Candidate<'a>> {
         let order = (!parallel).then_some(root);
         let owner = root.owner;
+        if recipe.gold_cost > 0 && order.is_none_or(|o| o.products.is_empty())
+            && world.player_gold(owner) < recipe.gold_cost { return None; }
         let plan = if recipe.workshop_uri.is_some() && !order.is_some_and(CraftOrder::on_bench) {
             Some(&*self.benches.get_or_insert_with(|| super::BenchPlan::collect(world)))
         } else { None };

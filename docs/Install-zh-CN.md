@@ -1,4 +1,4 @@
-# Stonehearth Rust 试玩版 0.1.21 安装指南
+# Stonehearth Rust 试玩版 0.1.22 安装指南
 
 适用于 Windows x64。请先在本机安装正版《石炉》（Stonehearth），试玩版会从原版目录读取美术、音频、词典和建筑蓝图。原版和试玩版各自保留独立目录。
 
@@ -8,21 +8,21 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| `StonehearthRustRe-0.1.21-win64-Setup.exe` | 安装或更新客户端和独立服务端 |
-| `StonehearthRustRe-0.1.21-x86_64-pc-windows-gnullvm.zip` | 便携版客户端和独立服务端，不含安装向导和 ModSDK |
-| `StonehearthRustRe-0.1.21-Mods-win64.zip` | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族和精心准备 |
-| `StonehearthRustRe-0.1.21-Mods-Plus-DragonRider-win64.zip` | 上述五个模组和龙骑士，含风栖群岛地图 |
+| `StonehearthRustRe-0.1.22-win64-Setup.exe` | 安装或更新客户端和独立服务端 |
+| `StonehearthRustRe-0.1.22-x86_64-pc-windows-gnullvm.zip` | 便携版客户端和独立服务端，不含安装向导和 ModSDK |
+| `StonehearthRustRe-0.1.22-Mods-win64.zip` | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族和精心准备 |
+| `StonehearthRustRe-0.1.22-Mods-Plus-DragonRider-win64.zip` | 上述五个模组和龙骑士，含风栖群岛地图 |
 
 ## 安装或更新试玩版
 
-从 0.1.19、0.0.2 或 0.0.21 升级时，运行 0.1.21 安装包并选择「覆盖更新」。联机时请一起更新房主、客户端和独立服务端。
+从 0.1.21 或更早的试玩版升级时，运行 0.1.22 安装包并选择「覆盖更新」。联机时请一起更新房主、客户端和独立服务端。
 
-1. 关闭客户端和独立服务端。已有城镇请先把试玩版目录下的 `saves` 复制到其他位置备份。**本版使用格式 13 的存档。继续玩格式 12 的城镇时，请使用对应旧版和匹配的模组。** 城镇产生地形变化后，备份或发送存档时请一起复制 `城镇名.shsave` 和同名的 `城镇名.regions` 目录。
+1. 关闭客户端和独立服务端。已有城镇请先把试玩版目录下的 `saves` 复制到其他位置备份。**本批使用格式 14 的存档，升级后请新建城镇。继续玩格式 13 或更早的城镇时，请使用对应旧版和匹配的模组。** 城镇产生地形变化后，备份或发送存档时请一起复制 `城镇名.shsave` 和同名的 `城镇名.regions` 目录。
 2. 运行上表中的安装程序。在「定位原版资源」这一步，选择含有 `mods\stonehearth.smod` 的原版目录。可以在 Steam 库中右键 Stonehearth，选择「管理 → 浏览本地文件」找到它。
 3. 首次安装时，给试玩版选一个单独的文件夹。升级时核对原来的试玩版位置，选择「覆盖更新」。安装程序会保留已有的语言偏好。进入游戏后，可在「设置 → 系统 → 界面语言」切换简体中文和英文。
 4. 记下安装目录。下文的「试玩版目录」就是放有 `StonehearthRustRe.exe` 和 `sh_server.exe` 的文件夹。安装程序会保留存档、设置和玩家模组。如需更新模组，请继续下一步。
 
-使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.21/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
+使用便携版时，将压缩包解压到单独的目录。若没有自动识别原版，在 `StonehearthRustRe.exe` 旁创建 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.22/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
 
 安装包和便携版附带的 [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) 由 law 制作。游戏只使用包内的简体中文词典，无需单独启用。个人词典仍可放在 `locales` 目录。
 
@@ -46,9 +46,11 @@ Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜�
 
 描述、版本和勾选的当前环境信息会在 GitHub 公开。所选日志仅截取末尾 96 KiB，经本机过滤后存入 Cloudflare 私有存储，保留 30 天。重启后选择「上次闪退」会读取 `logs/Player.prev.log`。程序不会自动上传。无法提交时可将 ZIP 导出至 `logs/feedback`，分享前请检查包内的日志和个人信息。
 
+连接超时时，检查网络和 Windows 手动代理设置，或点「复制公开摘要并打开 GitHub 填写反馈」。登录 GitHub，粘贴摘要并补上标题，确认内容后再发布。摘要不含日志，请勿把 ZIP 直接贴到公开页面。若提示等待回执超时，先到[问题列表](https://github.com/chezhou9413/StonehearthRustRe/issues)确认是否已经提交。
+
 ## 解压和启用模组
 
-**已经安装 0.0.2 或 0.0.21 整合包的玩家可以继续使用。** 首次安装或更新模组时，请单独解压一个 0.1.21 整合包。
+**使用 ACE 的玩家请同时更新模组整合包。** 0.1.22 包含新版 ACE 数据和 DLL，安装程序会保留旧模组。请从本版的两个整合包中选择一个，按下列步骤单独更新。
 
 1. 关闭游戏和独立服务端。更新模组时，先将下方列出的同名旧文件夹移到 `mods` 以外备份。
 2. 对整合包选择「全部提取」，将目标位置设为 **试玩版目录**。压缩包已包含 `mods` 文件夹。解压后核对以下路径，避免出现 `mods\mods`。
@@ -86,5 +88,5 @@ Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜�
 - **联机前**，房主、所有客机和独立服务端都使用本页同一批文件。各台电脑分别设置模组启用顺序和 DLL 信任。使用独立服务端时，先在同目录的客户端保存配置，关闭客户端后再启动 `sh_server.exe`。
 - **联机人数**可在客户端建房时设为 2 至 16 人，包含房主。独立服默认不限同时在线人数，等同于 `--max-players 0`。需要限制为 16 位真人时使用 `--max-players 16`。除系统城镇外，每个独立服世界可分配 255 个玩家城镇编号。离线城镇保留编号，使用原名即可重连。
 - **找不到模组**时，检查是否解压到了原版目录，或多套了一层带版本号的文件夹。以 ACE 为例，正确位置是 `mods\stonehearth_ace\manifest.json`。将 ZIP 留在 `mods` 中不会自动安装。
-- **提示清单损坏或版本不符**时，在「关于 → 版本声明」核对存档格式 13、联机协议 40 和模组接口等级 11。即便版本号相同，也请确保联机各方使用同一批次的客户端、服务端和模组整合包。
+- **提示清单损坏或版本不符**时，在「关于 → 版本声明」核对存档格式 14、联机协议 42 和模组接口等级 11。即便版本号相同，也请确保联机各方使用同一批次的客户端、服务端和模组整合包。
 - **下载中断或怀疑文件损坏**时，在下载文件夹打开 PowerShell，运行 `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe`，把结果与同批文件中的 `SHA256SUMS.txt` 比对。

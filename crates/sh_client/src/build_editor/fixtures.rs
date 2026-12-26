@@ -1,14 +1,14 @@
 use sh_assets::i18n as lang;
 use std::collections::{HashMap, HashSet};
 use glam::IVec3;
-use sh_assets::{building_template::BlueprintFixture, defs::ResourceCatalog, vanilla::fixtures::wall_rotation};
+use sh_assets::{building_template::BlueprintFixture, defs::ResourceCatalog, vanilla::{fixtures::{WindowFrame, wall_rotation}, items::FurnitureSpec}};
 use sh_sim::{VoxelRayHit, VoxelWorld};
 
 use super::{BuildingDraft, draft::DraftVoxel};
 
 //挂件可以横跨墙体与同向窗框，其他配件仍需要完整的墙面或底面。
 pub(super) fn supported(voxels: &HashMap<IVec3, DraftVoxel>, terrain: &VoxelWorld, p: IVec3,
-    normal: IVec3, spec: &sh_assets::vanilla::items::FurnitureSpec, windows: &[sh_assets::vanilla::fixtures::WindowFrame]) -> bool {
+    normal: IVec3, spec: &FurnitureSpec, windows: &[WindowFrame]) -> bool {
     voxels.contains_key(&p) || terrain.supports_fixture(p, normal, spec)
         || spec.placeable_on_windows && windows.iter().any(|w| w.axis == normal.abs() && w.contains(p))
 }
@@ -19,7 +19,13 @@ pub(crate) fn check_geometry(voxels: &HashMap<IVec3, DraftVoxel>, fixtures: &[Bl
     if voxels.keys().any(|p| !terrain.in_bounds(p.x, p.y, p.z)) {
         return Err(lang::tr("client.build_editor.structure_stench_will_get_out"));
     }
-    check_fixtures(voxels, fixtures, terrain, catalog)
+    let windows: Vec<_> = fixtures.iter().filter_map(|f| f.window_frame(catalog)).collect();
+    for f in fixtures {
+        let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
+            .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
+        check_fixture(voxels, f, spec, terrain, &windows)?;
+    }
+    check_fixture_overlap(fixtures, catalog)
 }
 
 //沿横轴扫描原始方盒，贴边允许相邻，同一件家具的多个方盒可以相交。
@@ -44,32 +50,27 @@ pub(super) fn check_fixture_overlap<'a>(fixtures: impl IntoIterator<Item = &'a B
     Ok(())
 }
 
-//用安装后的实际碰撞区域检查配件与整座草图。门窗占开口内部，普通配件须有完整的背板或底面。
-fn check_fixtures<'a>(voxels: &HashMap<IVec3, DraftVoxel>,
-    fixtures: impl IntoIterator<Item = &'a BlueprintFixture> + Clone, terrain: &VoxelWorld, catalog: &ResourceCatalog,
+//门窗占开口内部，普通配件按实际接触面检查背板或底面。
+fn check_fixture(voxels: &HashMap<IVec3, DraftVoxel>, f: &BlueprintFixture,
+    spec: &FurnitureSpec, terrain: &VoxelWorld, windows: &[WindowFrame],
 ) -> Result<(), &'static str> {
-    let windows: Vec<_> = fixtures.clone().into_iter().filter_map(|f| f.window_frame(catalog)).collect();
-    for f in fixtures.clone() {
-        let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
-            .ok_or(lang::tr("client.build_editor.lack_positioning_data_accessories"))?;
-        let normal = f.support_normal();
-        if !(f.wall_mounted && spec.portal_cut.is_some())
-            && !spec.fixture_support(f.rotation_deg, normal).all(|d|
-                supported(voxels, terrain, f.local_pos + d, normal, spec, &windows))
-        {
-            return Err(if f.wall_mounted { lang::tr("client.build_editor.back_wall_enough_carry_whole") } else { lang::tr("client.build_editor.continuous_floor_floor_bottom_furniture") });
-        }
-        for d in spec.fixture_cells(f.rotation_deg) {
-            let p = f.local_pos + d;
-            if !terrain.in_bounds(p.x, p.y, p.z) { return Err(lang::tr("client.build_editor.parts_beyond_map")); }
-            if voxels.contains_key(&p) { return Err(lang::tr("client.build_editor.structure_will_pass_through_doors")); }
-        }
+    let normal = f.support_normal();
+    if !(f.wall_mounted && spec.portal_cut.is_some())
+        && !spec.fixture_support(f.rotation_deg, normal).all(|d|
+            supported(voxels, terrain, f.local_pos + d, normal, spec, windows))
+    {
+        return Err(if f.wall_mounted { lang::tr("client.build_editor.back_wall_enough_carry_whole") } else { lang::tr("client.build_editor.continuous_floor_floor_bottom_furniture") });
     }
-    check_fixture_overlap(fixtures, catalog)
+    for d in spec.fixture_cells(f.rotation_deg) {
+        let p = f.local_pos + d;
+        if !terrain.in_bounds(p.x, p.y, p.z) { return Err(lang::tr("client.build_editor.parts_beyond_map")); }
+        if voxels.contains_key(&p) { return Err(lang::tr("client.build_editor.structure_will_pass_through_doors")); }
+    }
+    Ok(())
 }
 
 //翻转门扇时保持原洞口不变，双扇门的挂点可能需要移动一格。
-fn flip_door(f: &mut BlueprintFixture, spec: &sh_assets::vanilla::items::FurnitureSpec) {
+fn flip_door(f: &mut BlueprintFixture, spec: &FurnitureSpec) {
     let old_min = spec.fixture_bounds(f.rotation_deg).0;
     f.rotation_deg = (f.rotation_deg + 180).rem_euclid(360);
     f.local_pos += old_min - spec.fixture_bounds(f.rotation_deg).0;
@@ -107,7 +108,19 @@ impl BuildingDraft {
             local_pos: backing + hit.normal, uri: uri.into(), rotation_deg: angle,
             quality: self.fixture_quality, wall_mounted: hit.normal.y == 0,
         };
-        check_fixtures(&self.voxels, self.fixtures.iter().chain([&f]), terrain, catalog)?;
+        //单件预览只核对本件与周边的冲突，避免旧模板里不相关的配件锁死整栋楼。
+        let mut windows = Vec::new();
+        for placed in &self.fixtures {
+            if spec.placeable_on_windows && let Some(frame) = placed.window_frame(catalog) { windows.push(frame); }
+            let Some(other) = catalog.find(&placed.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
+            if placed.local_pos.y == f.local_pos.y && spec.shares_floor(other) { continue; }
+            let delta = (placed.local_pos - f.local_pos).as_vec3();
+            if other.exact_regions(placed.rotation_deg).any(|(a, b)| spec.exact_regions(angle)
+                .any(|(lo, hi)| (delta + a).cmplt(hi).all() && (delta + b).cmpgt(lo).all())) {
+                return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors"));
+            }
+        }
+        check_fixture(&self.voxels, &f, spec, terrain, &windows)?;
         for d in spec.fixture_cells(angle) {
             let p = f.local_pos + d;
             if terrain.is_blocked(p.x, p.y, p.z) { return Err(lang::tr("client.build_editor.furniture_will_pass_through_terrain")); }

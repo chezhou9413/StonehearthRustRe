@@ -13,6 +13,11 @@ fn stock_route(id: u32) -> u64 {
     FailureCooldowns::pack_id(13, id)
 }
 
+//返栏寻路失败后按牧场编号暂缓重复领料。
+pub(super) fn feed_route_key(id: u32) -> u64 {
+    FailureCooldowns::pack_id(19, id)
+}
+
 //返程失联和在外寻路失败使用同一冷却，先照看其余可达动物。
 pub(super) fn defer_stock(world: &mut GameWorld, id: u32) {
     world.cooldowns.mark_failed(stock_route(id), world.tick_count);
@@ -104,7 +109,8 @@ pub(super) fn feed(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool 
     let mut missing = Vec::new();
     for (_, _, _, index) in candidates {
         let p = &world.pasture_zones[index];
-        if world.citizens.iter().any(|c| c.feed_destination() == Some(p.id)) { continue; }
+        if world.cooldowns.is_cooling(feed_route_key(p.id), world.tick_count)
+            || world.citizens.iter().any(|c| c.feed_destination() == Some(p.id)) { continue; }
         let Some(required) = p.definition(&world.resources).and_then(|d| d.feed_resource) else { continue };
         if missing.contains(&required) { continue; }
         let pasture = p.id;

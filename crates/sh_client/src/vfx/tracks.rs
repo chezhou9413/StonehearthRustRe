@@ -459,14 +459,15 @@ impl SceneEffects {
             }
             if let Some(effect) = item.meta.lamp.as_ref().and_then(|lamp| lamp.light_effect.as_deref()) {
                 let mut tracks = load(effect, Vec3::ZERO);
-                //灯效和模型共用模组声明的美术偏角。
-                if let Some(spec) = &item.meta.furniture && spec.model_yaw != 0.0 {
+                //静态灯具的挂点相对模型原点，先转向再减掉与网格相同的枢轴偏移。
+                if let Some(spec) = &item.meta.furniture {
                     let turn = Quat::from_rotation_y(spec.model_yaw);
+                    let pivot = if spec.static_pivot { spec.model_origin } else { Vec3::ZERO };
                     for track in &mut tracks.emitters {
-                        track.offset = turn * track.offset;
+                        track.offset = turn * track.offset - pivot;
                         track.rotation = turn * track.rotation;
                     }
-                    for light in &mut tracks.lights { light.offset = turn * light.offset; }
+                    for light in &mut tracks.lights { light.offset = turn * light.offset - pivot; }
                 }
                 lamps.insert(item.uri.clone(), tracks);
             }

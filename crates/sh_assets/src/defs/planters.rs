@@ -163,18 +163,26 @@ impl Planters {
             });
         }
         let mut pots = BTreeMap::new();
-        for (uri, p) in src.pots {
-            if !reader.resources.find(&uri).is_some_and(|r| reader.resources.get(r).meta.furniture.is_some())
-                || p.slots.is_empty() || p.yield_count == 0 || p.capacity == 0
+        for (uri, mut p) in src.pots {
+            let invalid = || AssetError::Definition(lang::trf("assets.defs.plantation_containers_definition_invalid", &[format_args!("{uri}")]));
+            let spec = reader.resources.find(&uri).and_then(|r| reader.resources.get(r).meta.furniture.as_ref()).ok_or_else(invalid)?;
+            if p.slots.is_empty() || p.yield_count == 0 || p.capacity == 0
                 || !p.scale.is_finite() || p.scale <= 0.0 || (p.initial.is_none() && p.choices.is_empty())
                 || p.slots.iter().any(|s| !s.rotation.is_finite() || s.offset.iter().any(|n| !n.is_finite())) {
-                return Err(AssetError::Definition(lang::trf("assets.defs.plantation_containers_definition_invalid", &[format_args!("{uri}")])));
+                return Err(invalid());
+            }
+            //种植槽与花盆共用模型原点，加载时换算到放置坐标，旋转时不再重复校正。
+            for slot in &mut p.slots {
+                let [x, y, z] = slot.offset;
+                let mut pos = glam::Vec3::new(-x, y, -z);
+                if spec.static_pivot { pos -= spec.model_origin; }
+                slot.offset = pos.to_array();
             }
             let index = |k: &String| keys.get(k).copied().ok_or_else(||
                 AssetError::Definition(lang::trf("assets.defs.containers_unknown_crop_quoted", &[format_args!("{uri}"), format_args!("{k}")])));
             let initial = p.initial.as_ref().map(index).transpose()?;
             let choices = p.choices.iter().map(index).collect::<Result<_>>()?;
-            let planter_type = reader.resources.find(&uri).and_then(|id| reader.resources.get(id).meta.furniture.as_ref()?.planter_type);
+            let planter_type = spec.planter_type;
             pots.insert(uri, Pot { planter_type, initial, choices, clear: p.clear, harvest: p.harvest, tending: p.tending,
                 yield_count: p.yield_count, capacity: p.capacity, scale: p.scale, slots: p.slots });
         }

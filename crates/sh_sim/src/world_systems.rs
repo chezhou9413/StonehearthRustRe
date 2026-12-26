@@ -436,7 +436,15 @@ impl GameWorld {
             }
             &rolled[..]
         };
-        let mut products = self.make_craft_items(worker, rec.min_level, rec.source_id, outputs.iter().copied());
+        //同一城镇的工坊可能同时完成，出货时再次核对余额，一批只扣一次款。
+        let currency = self.resources.vanilla.as_ref().and_then(|data| data.recipes.currency);
+        let income: u32 = outputs.iter().filter(|(id, _)| Some(*id) == currency).map(|(_, qty)| qty).sum();
+        if rec.gold_cost > 0 || income > 0 {
+            let balance = self.player_gold(owner).checked_sub(rec.gold_cost)?.checked_add(income)?;
+            self.set_player_gold(owner, balance);
+        }
+        let physical = outputs.iter().copied().filter(|(id, _)| Some(*id) != currency);
+        let mut products = self.make_craft_items(worker, rec.min_level, rec.source_id, physical);
         //授粉设备的主产物和伴生产物继承设备品质。分群等其他工序不重复抽取。
         let crops = self.crops.clone();
         if let Some(f) = bench.and_then(|id| self.furniture.iter().find(|f| f.id == id))

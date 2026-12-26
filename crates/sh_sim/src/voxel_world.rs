@@ -885,6 +885,15 @@ impl VoxelWorld {
         (top > 0 || self.get(x, 0, z).is_solid()).then_some(top)
     }
 
+    //跨水分块的路标取已建桥面，天然地表高度只会指向河床。
+    pub(crate) fn bridge_stand(&self, x: i32, z: i32) -> Option<IVec3> {
+        if !self.in_bounds(x, 0, z) { return None; }
+        let [ground, deck] = self.surface_cache[x as usize + z as usize * self.size_x() as usize];
+        if deck <= ground || !self.get(x, i32::from(ground) + 1, z).is_water() { return None; }
+        let y = i32::from(deck) + 1;
+        (self.get(x, y, z).is_air() && self.is_walkable(x, y, z)).then_some(IVec3::new(x, y, z))
+    }
+
     //积雪只在第一次出现或顶面有变化时交接对应列，晴天不需要上传。
     pub fn take_skyline(&mut self) -> (usize, &[[u16; 2]]) {
         let range = std::mem::take(&mut self.skyline_dirty);

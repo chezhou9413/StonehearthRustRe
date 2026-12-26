@@ -7,7 +7,7 @@ pub(crate) mod hotkeys;
 //零值只取消应用层限帧，交换链仍使用垂直同步。
 pub const FRAME_LIMITS: [u16; 8] = [30, 60, 90, 120, 144, 165, 240, 0];
 pub(crate) const UI_SCALE: std::ops::RangeInclusive<u16> = 60..=200;
-pub(crate) const SOLO_POPULATION: std::ops::RangeInclusive<usize> = 5..=1000;
+pub(crate) const TOWN_POPULATION: std::ops::RangeInclusive<usize> = 5..=1000;
 const DEFAULT_FRAME_LIMIT: u16 = 120;
 
 //Windows 支持在下次启动时选择图形接口。

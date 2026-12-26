@@ -45,4 +45,25 @@ impl Access<'_> {
         }
         best.map(|(_, col, start)| (col, start))
     }
+
+    //屋檐或下层平台挡住直梯时，只向已有通地梯位的方向接出一格站板。
+    pub(super) fn escape_board(&self, region: u32, outside: &FastSet<u32>) -> Option<(Column, Vec<IVec3>)> {
+        let t = &self.world.terrain;
+        let topology = &self.world.topology;
+        for (p, ladder) in self.landings() {
+            if ladder.is_some() || topology.region_of(p) != region { continue; }
+            for n in SIDES {
+                let board = p + n - IVec3::Y;
+                let top = board + n;
+                if !self.open(board) || !t.in_bounds(board.x, board.y + 3, board.z)
+                    || t.is_blocked(board.x, board.y + 1, board.z) || t.is_blocked(board.x, board.y + 2, board.z)
+                    || self.unavailable.contains(&(board - IVec3::Y)) || t.is_ladder(board.x, board.y - 1, board.z)
+                    || !hammer_path(t, p, board) || !can_step_between(t, top, board + IVec3::Y) { continue; }
+                if self.project_to(top, n, true, |foot| outside.contains(&topology.region_of(foot))).is_some() {
+                    return Some((Column { next: board, normal: n, height: 1, ladder: false, landing: None }, vec![p]));
+                }
+            }
+        }
+        None
+    }
 }

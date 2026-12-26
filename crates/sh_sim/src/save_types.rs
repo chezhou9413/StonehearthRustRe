@@ -95,7 +95,7 @@ impl GameWorld {
         }
         if snap.furniture.iter().any(|f| !f.valid_pipe(self)) { return Err(lang::tr("sim.save_types.ineffective_pipe_water_storage_facility")); }
         if snap.furniture.iter().any(|f| !f.valid_extensions(self)) { return Err(lang::tr("sim.save_types.invalidation_direction_length_facility_snapshots")); }
-        if snap.furniture.iter().any(|f| !f.valid_planter(self) || !f.valid_activity(self)) {
+        if snap.furniture.iter().any(|f| !f.valid_planter(self) || !f.valid_activity(self) || !f.valid_storage(self)) {
             return Err(lang::tr("sim.save_types.ineffective_plant_inventory_work_schedule"));
         }
         if snap.farm_zones.iter().any(|z| !z.valid_bounds(self)) {

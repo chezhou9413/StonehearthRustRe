@@ -123,7 +123,7 @@ impl AssetDatabase {
         let locales = i18n::prepare(paths, &vfs, &registry, &discovered_mods, language)?;
         progress.stage(39, lang::tr("assets.lib.terrain_palettes_materials"));
         let biomes = biomes::load(&vfs, &registry)?;
-        let mut materials = MaterialRegistry::load(&vfs, &registry);
+        let mut materials = MaterialRegistry::load(&vfs, &registry)?;
         progress.stage(43, lang::tr("assets.lib.items_resources_recipes"));
         let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
         resources_raw.native = native;

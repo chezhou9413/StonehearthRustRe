@@ -142,10 +142,19 @@ fn hierarchical_fallback(
             let x = cx + ox;
             let z = cz + oz;
             if let Some(sy) = world.surface_y(x, z) {
+                if let Some(deck) = world.bridge_stand(x, z) { return Some(deck); }
                 let p = world.water_stand(IVec3::new(x, sy + 1, z));
                 if world.is_walkable(x, p.y, z) {
                     if !world.get(x, p.y, z).is_water() { return Some(p); }
                     wet.get_or_insert(p);
+                }
+            }
+        }
+        //窄桥可能恰好位于常规采样点之间，不把分段终点强制放进河里。
+        if wet.is_some() {
+            for offset in -(COARSE_STEP / 2)..COARSE_STEP / 2 {
+                if let Some(deck) = world.bridge_stand(cx + offset, cz).or_else(|| world.bridge_stand(cx, cz + offset)) {
+                    return Some(deck);
                 }
             }
         }

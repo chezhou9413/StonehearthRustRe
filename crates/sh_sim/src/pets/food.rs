@@ -32,6 +32,7 @@ pub(super) fn pet_profile(kind: CritterKind, resources: &ResourceCatalog) -> &Pe
 struct FoodSource {
     cell: IVec3,
     cabinet: Option<usize>,
+    bowl: bool,
     portions: u32,
     order: (bool, u64),
     sequence: usize,
@@ -41,12 +42,15 @@ impl GameWorld {
     //宠物只避让同伴，不占用居民或工坊的预约。到达时仍按当下实物扣除一份。
     pub(super) fn pet_meal(&self, owner: u8, start: IVec3, diet: MaterialMask) -> Option<(PetAction, Vec<IVec3>)> {
         let mut offers = HashMap::new();
-        let mut add = |source: Source, kind: ResourceId, cell, cabinet, food: FoodState, portions| {
+        let mut add = |source: Source, kind: ResourceId, cell, cabinet: Option<usize>, food: FoodState, portions| {
             let Some(spec) = &self.resources.get(kind).meta.food else { return };
-            if spec.satisfaction <= 0.0 || !spec.diet.contains_all(diet) { return; }
+            if spec.pet_satisfaction <= 0.0 || !spec.diet.contains_all(diet) { return; }
+            let bowl = cabinet.is_some_and(|i| self.furniture[i].storage.as_ref().is_some_and(|s| s.is_pet_bowl));
+            //专用粮可以从地上或食盆取食，普通箱里的粮留给搬运工补盆。
+            if cabinet.is_some() && !bowl && spec.satisfaction <= 0.0 { return; }
             let order = food.meal_order(spec);
             let sequence = offers.len();
-            let offer = offers.entry((source, kind)).or_insert(FoodSource { cell, cabinet, portions: 0, order, sequence });
+            let offer = offers.entry((source, kind)).or_insert(FoodSource { cell, cabinet, bowl, portions: 0, order, sequence });
             offer.portions += portions;
             offer.order = offer.order.min(order);
         };
@@ -67,8 +71,8 @@ impl GameWorld {
             }
         }
         let mut candidates: Vec<_> = offers.into_iter().filter(|(_, offer)| offer.portions > 0).collect();
-        candidates.sort_unstable_by_key(|(_, offer)| ((offer.cell - start).length_squared(), offer.order, offer.sequence));
-        //优先最近的食物，同距离先吃开封、临期的餐篮。路径失败后尝试其他地点。
+        //优先使用可达的宠物食盆，同距离先吃开封、临期的餐篮。
+        candidates.sort_unstable_by_key(|(_, offer)| (!offer.bowl, (offer.cell - start).length_squared(), offer.order, offer.sequence));
         let mut tried = HashSet::new();
         for ((source, kind), offer) in candidates {
             let cell = offer.cell;

@@ -249,7 +249,7 @@ fn progression(vfs: &ModVfs, registry: &ModRegistry, path: &str, resources: &Res
                     };
                     if !ok { return Err(invalid(&format!("{need:?}"))); }
                 }
-                trial.recipes.clear();
+                trial.rewards = Default::default();
                 trial.quest.requirements = route.requirements;
                 trial.quest.title = route.name.clone();
                 trial.quest.dialog_title = route.name.clone();
@@ -315,7 +315,7 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
                 keys.remove("fallow");
                 keys
             });
-            if let Some(keys) = &initial_crops && let Some(key) = keys.iter().find(|k| crops.find(k).is_none()) {
+            if let Some(keys) = &initial_crops && let Some(key) = keys.iter().find(|k| !crops.contains_crop(k)) {
                 return Err(invalid(&lang::trf("assets.vanilla.initial_seeds_cite_unknown_crops", &[format_args!("{key}")])));
             }
             let mut supplies = Vec::new();

@@ -1,6 +1,7 @@
 use serde_json::Value;
 use crate::{error::{AssetError, Result}, manifest::ModRegistry, vfs::ModVfs};
 use super::{EquipmentModels, GearBonuses, equipment};
+use crate::vanilla::jobs::{BattleItem, JobEquipment};
 
 //工具包的部件随母件穿脱，不生成可单独归还的库存。
 #[derive(Debug, Clone)]
@@ -27,7 +28,7 @@ pub struct Attachments {
     pub offhand: bool,
     pub quiver: bool,
     pub hood: bool,
-    pub helmet: Option<Box<EquipmentModels>>,
+    pub helmet: Option<Box<JobEquipment>>,
     pub right_arm: Option<Box<EquipmentModels>>,
     pub mask: Option<Box<EquipmentModels>>,
     pub hammer: Option<Box<WorkTool>>,
@@ -45,6 +46,15 @@ impl Attachments {
             let path = registry.resolve_uri(uri, "")?;
             Ok(Box::new(EquipmentModels::read(vfs, registry, doc, &registry.entity_json_path(&path))))
         };
+        let helmet = |uri: &str, doc: &Value| -> Result<Box<JobEquipment>> {
+            Ok(Box::new(JobEquipment {
+                slot: "helmet".to_owned(),
+                models: *models(uri, doc)?,
+                level: super::equipment_level(doc),
+                stats: BattleItem::read(doc)?,
+                ..Default::default()
+            }))
+        };
         for (uri, enabled) in piece["additional_equipment"].as_object().into_iter().flatten() {
             if enabled != true { continue; }
             let doc = registry.load_merged_json(vfs, uri)?;
@@ -56,7 +66,7 @@ impl Attachments {
                 continue;
             }
             match slot {
-                "helmet" => parts.helmet = Some(models(uri, &doc)?),
+                "helmet" => parts.helmet = Some(helmet(uri, &doc)?),
                 "rightArm" => parts.right_arm = Some(models(uri, &doc)?),
                 "mask" => parts.mask = Some(models(uri, &doc)?),
                 "worker_axe" | "worker_shovel" | "worker_mining_pick" | "mainhand" if piece["slot"] == "tools" => {
@@ -91,7 +101,7 @@ impl Attachments {
                 Some("beekeeping_hat") => {
                     let hat = format!("{alias}:equipped");
                     let net = format!("{hat}:net");
-                    parts.helmet = Some(models(&hat, &registry.load_merged_json(vfs, &hat)?)?);
+                    parts.helmet = Some(helmet(&hat, &registry.load_merged_json(vfs, &hat)?)?);
                     parts.mask = Some(models(&net, &registry.load_merged_json(vfs, &net)?)?);
                 }
                 Some("backpack") => {

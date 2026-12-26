@@ -53,7 +53,7 @@ pub(crate) fn load_filters(vfs: &ModVfs, registry: &ModRegistry, resources: &Res
         let doc = registry.load_merged_json(vfs, &item.uri)?;
         let storage = &doc["components"]["stonehearth:storage"];
         let Some(path) = storage["filter_list"].as_str() else { continue };
-        let mut groups = load_filter_groups(vfs, registry, materials, path);
+        let mut groups = load_filter_groups(vfs, registry, materials, path)?;
         let mut masks = BTreeMap::new();
         let mut default_mask = 0;
         let mut count = 0;

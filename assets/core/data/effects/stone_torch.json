@@ -1,0 +1,7 @@
+{
+  "tracks": {
+    "fire": { "transforms": { "x": 0.075, "y": 1.35, "z": -0.675 } },
+    "fire_glitter": { "transforms": { "x": 0.075, "y": 1.35, "z": -0.675 } },
+    "light": { "transforms": { "x": 0.075, "y": 1.6, "z": -0.675 } }
+  }
+}

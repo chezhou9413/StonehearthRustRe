@@ -153,6 +153,7 @@ pub struct VanillaJobDef {
     pub kingdom_idx: u8,
     pub job_alias: String,
     pub job_id: String,
+    pub output_filters: Vec<u16>,
     pub display_order: u32,
     pub display_name: String,
     name_key: String,
@@ -197,7 +198,8 @@ pub struct JobCatalog {
 
 impl JobCatalog {
     //基础职业表必须可用，各王国可以只覆盖需要调整的职业。
-    pub fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog) -> crate::error::Result<Self> {
+    pub fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
+        materials: &super::MaterialRegistry) -> crate::error::Result<Self> {
         let mut cat = Self::default();
         let index_uris = [
             "stonehearth:jobs:index",
@@ -227,7 +229,7 @@ impl JobCatalog {
                     .get("description")
                     .and_then(|v| v.as_str())
                     .unwrap_or(job_alias.as_str());
-                if let Some(def) = parse_job_def(vfs, registry, resources, kidx as u8, job_alias, desc_uri, &mut cat.weaknesses)? {
+                if let Some(def) = parse_job_def(vfs, registry, resources, materials, kidx as u8, job_alias, desc_uri, &mut cat.weaknesses)? {
                     cat.by_kingdom[kidx].insert(job_alias.clone(), def);
                 }
             }
@@ -317,6 +319,7 @@ fn parse_job_def(
     vfs: &ModVfs,
     registry: &ModRegistry,
     resources: &ResourceCatalog,
+    materials: &super::MaterialRegistry,
     kingdom_idx: u8,
     job_alias: &str,
     desc_uri: &str,
@@ -335,6 +338,10 @@ fn parse_job_def(
         .and_then(|v| v.as_str())
         .unwrap_or_else(|| job_alias.rsplit(':').next().unwrap_or(job_alias))
         .to_string();
+    //输出箱允许按工匠职业收货，交货时只核对分类编号。
+    let output_filters = materials.storage_lists.iter().flat_map(|list| &list.groups)
+        .flat_map(|group| &group.categories).enumerate()
+        .filter_map(|(i, cat)| (cat.filter_tag == job_id).then_some(i as u16)).collect();
     let name = doc["display_name"].as_str().unwrap_or(&job_id);
     let display_name = resolve_text(name);
     let name_key = titles::text_key(name);
@@ -486,6 +493,7 @@ fn parse_job_def(
         kingdom_idx,
         job_alias: job_alias.to_string(),
         job_id,
+        output_filters,
         display_order: doc["display_order"].as_u64().unwrap_or(0) as u32,
         display_name,
         name_key,

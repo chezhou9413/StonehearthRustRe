@@ -755,7 +755,7 @@ pub fn draw_original_unit_frame(
                     format_args!("{}", rule.per_use)]);
             } else if let Some(st) = &b.storage {
                 let used = st.items.len() + st.installation_claims.len();
-                let filter = if st.all_allowed { lang::tr("ui.hud.all_2") } else { lang::tr("ui.hud.filtered") };
+                let filter = if st.categories.is_none() { lang::tr("ui.hud.all_2") } else { lang::tr("ui.hud.filtered") };
                 detail = lang::trf("ui.hud.storage_crate_blocks", &[format_args!("{used}"), format_args!("{}", st.capacity), format_args!("{filter}")]);
                 if st.reserved_slots > 0 {
                     detail.push_str(&lang::trf("ui.hud.retention", &[format_args!("{}", st.reserved_slots)]));
@@ -1437,7 +1437,7 @@ pub fn draw_original_unit_frame(
                         actions.player_commands.push(sh_sim::PlayerCommand::SetZoneConfig {
                             zone_kind: 2,
                             zone_id: a.pasture_id,
-                            mask: u64::from(a.id),
+                            mask: u128::from(a.id),
                             sub_opt: 99,
                             crop_key: None,
                             delete: false,

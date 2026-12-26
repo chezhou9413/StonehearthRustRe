@@ -194,7 +194,8 @@ impl GameWorld {
         if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_extensions(self))) {
             return Err(lang::tr("sim.save_types.invalid_extension_direction_length_facility").into());
         }
-        if delta.furniture.as_ref().is_some_and(|d| d.rows.iter().any(|(_, f)| !f.valid_planter(self) || !f.valid_activity(self))) {
+        if delta.furniture.as_ref().is_some_and(|d| d.rows.iter()
+            .any(|(_, f)| !f.valid_planter(self) || !f.valid_activity(self) || !f.valid_storage(self))) {
             return Err(lang::tr("sim.save_types.ineffective_plant_stockpile_upgraded_facility").into());
         }
         if delta.farm_zones.as_ref().is_some_and(|d| d.rows.iter().any(|(_, z)| !z.valid_bounds(self))) {

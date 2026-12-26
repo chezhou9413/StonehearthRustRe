@@ -240,7 +240,7 @@ impl GameWorld {
         self.land_supplies(0, radius, &lots);
         self.unlock_recipes_for(0, crew.unlocked_recipes);
         for key in crew.unlocked_crops {
-            if self.crops.find(&key).is_some() || self.crops.planters.as_ref().is_some_and(|p| p.crops.iter().any(|c| c.key == key)) {
+            if self.crops.contains_crop(&key) {
                 self.unlock_crop_for(0, &key);
             }
         }

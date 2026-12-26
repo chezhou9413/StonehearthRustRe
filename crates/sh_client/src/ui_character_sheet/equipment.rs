@@ -103,8 +103,9 @@ fn equipped_tooltip(ui: &mut Ui, world: &GameWorld, slot: GearSlot, it: &GearSlo
 }
 
 //职业发放的装备没有库存品质和署名，展示原配物品的基础数值。
-fn issued_summary(gear: &sh_assets::vanilla::jobs::JobEquipment) -> String {
-    let mut parts = vec![lang::tr("ui.character_sheet.professional_distribution").to_owned()];
+fn issued_summary(gear: &sh_assets::vanilla::jobs::JobEquipment, attached: bool) -> String {
+    let origin = if attached { "ui.character_sheet.armor_set" } else { "ui.character_sheet.professional_distribution" };
+    let mut parts = vec![lang::tr(origin).to_owned()];
     if gear.stats.damage > 0.0 { parts.push(lang::trf("ui.character_sheet.attack", &[format_args!("{}", fmt_stat(gear.stats.damage))])); }
     if gear.stats.armor > 0.0 { parts.push(lang::trf("ui.character_sheet.defense", &[format_args!("{}", fmt_stat(gear.stats.armor))])); }
     if let Some(spell) = gear.stats.healing { parts.push(lang::trf("ui.character_sheet.treatment", &[format_args!("{}", fmt_stat(spell.amount))])); }
@@ -125,6 +126,8 @@ fn draw_slot_card(
             && (!piece.models.standard.is_empty() || piece.display_name.is_some())
     });
     let filled = equipped.is_some() || issued.is_some();
+    let attached = slot == GearSlot::Helmet && issued.is_some()
+        && c.attachments(world, GearSlot::Torso).is_some_and(|kit| kit.helmet.is_some());
     let quality = equipped.map_or(ItemQuality::Normal, |it| it.quality);
     let sense = if editable { Sense::click() } else { Sense::hover() };
     let mut resp = ui.interact(rect, ui.id().with(("equip_slot", c.id, slot as u8)), sense);
@@ -188,7 +191,9 @@ fn draw_slot_card(
             (it.name.as_str(), slot_summary(slot, it))
         } else {
             let piece = issued.unwrap();
-            (piece.display_name.as_deref().unwrap_or_else(|| world.job_display_name(c.owner, c.job)), issued_summary(piece))
+            let name = if attached { c.gear.slot(GearSlot::Torso).unwrap().name.as_str() }
+                else { piece.display_name.as_deref().unwrap_or_else(|| world.job_display_name(c.owner, c.job)) };
+            (name, issued_summary(piece, attached))
         };
         let tag_font = control_font(11.0);
         let tag_w = painter.layout_no_wrap(slot.label().to_owned(), tag_font.clone(), Color32::WHITE).size().x + 10.0;
@@ -207,6 +212,8 @@ fn draw_slot_card(
         painter.text(pos2(text_left, rect.top() + 39.0), Align2::LEFT_CENTER, sub_fit, sub_font, color);
         if let Some(it) = equipped {
             resp.on_hover_ui(|ui| equipped_tooltip(ui, world, slot, it));
+        } else if attached {
+            resp.on_hover_text(format!("{name}\n{summary}"));
         } else {
             resp.on_hover_text(lang::trf("ui.character_sheet.profession_belts_warehouse_stores", &[format_args!("{name}"), format_args!("{summary}")]));
         }

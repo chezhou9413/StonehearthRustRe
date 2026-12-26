@@ -206,7 +206,7 @@ impl GameWorld {
     //种子只供未学会对应作物的城镇使用。
     pub fn can_use_seed(&self, owner: PlayerId, id: crate::ResourceId) -> bool {
         self.resources.get(id).meta.unlock_crop.as_ref().is_some_and(|crop| {
-            self.crops.find(crop).is_some() && !self.crop_known(owner, crop)
+            self.crops.contains_crop(crop) && !self.crop_known(owner, crop)
         })
     }
 
@@ -214,16 +214,12 @@ impl GameWorld {
     pub(crate) fn use_crop_seed(&mut self, owner: PlayerId, key: &str, source: crate::installation::StockSelection) {
         let Some(kind) = self.resources.find(key) else { return };
         let Some(key) = self.resources.get(kind).meta.unlock_crop.clone() else { return };
-        let Some(crop) = self.crops.find(&key) else { return };
-        if self.crop_known(owner, &key) {
-            self.events.push(crate::SimEvent::CropSeedUsed { owner, crop, success: false });
-            return;
-        }
-        let success = self.consume_selected_item(owner, kind, source);
+        if !self.crops.contains_crop(&key) { return; }
+        let success = !self.crop_known(owner, &key) && self.consume_selected_item(owner, kind, source);
         if success {
             self.unlock_crop_for(owner, &key);
         }
-        self.events.push(crate::SimEvent::CropSeedUsed { owner, crop, success });
+        self.events.push(crate::SimEvent::CropSeedUsed { owner, item: kind, success });
     }
 
     //先传授入门配方，再抽普通和压轴配方。本城没有可学配方时保留卷轴。

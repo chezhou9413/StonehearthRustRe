@@ -21,7 +21,7 @@ impl GameWorld {
         let limit = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.immigration_audits_require_population_rules").constants.default_max_citizens;
         let used = self.citizens.iter().chain(self.away_citizens())
             .filter(|c| c.owner == owner && c.race != CitizenRace::Construct && !self.is_temporary_ally(c)).count();
-        (used, self.single_player_limit.unwrap_or(limit))
+        (used, self.mp_settings.population_limit.unwrap_or(limit))
     }
 
     //日报、城镇面板与接纳新居民使用同一人口上限。

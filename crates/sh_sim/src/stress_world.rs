@@ -116,7 +116,6 @@ impl GameWorld {
             remote_crews: Default::default(),
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
-            single_player_limit: None,
             players: vec![host_player],
             walkers: Default::default(),
             fireballs: Vec::new(),

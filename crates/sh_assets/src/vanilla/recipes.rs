@@ -4,7 +4,7 @@ mod stage;
 pub use stage::UnattendedStage;
 pub mod work;
 
-pub(super) use grants::{check_grants, geomancer_grants, recipe_grant, recipe_grants};
+pub(super) use grants::{check_grants, geomancer_grants, recipe_grant, recipe_grants, town_recipes};
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
@@ -89,6 +89,7 @@ pub struct VanillaRecipeDef {
 #[derive(Debug, Clone, Default)]
 pub struct RecipeCatalog {
     pub recipes: Vec<VanillaRecipeDef>,
+    pub currency: Option<ResourceId>,
     by_kingdom_job: [HashMap<String, Vec<RecipeId>>; 3],
     pub workshop_equivalents: BTreeMap<String, Vec<String>>,
 }
@@ -124,8 +125,9 @@ impl RecipeCatalog {
         resources: &ResourceCatalog,
         materials: &MaterialRegistry,
         jobs: &JobCatalog,
+        currency: &str,
     ) -> Result<Self> {
-        let mut cat = Self::default();
+        let mut cat = Self { currency: resources.find(currency), ..Self::default() };
         let mut by_path_idx = HashMap::<_, usize>::new();
 
         for kidx in 0..3usize {
@@ -194,6 +196,7 @@ impl RecipeCatalog {
                             registry,
                             resources,
                             materials,
+                            cat.currency,
                             jdef,
                             cat_key,
                             &cat_name,
@@ -244,9 +247,9 @@ impl RecipeCatalog {
             }).collect();
             (&r.full_id, r.kingdom_mask, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
                 &r.work_effect, r.effort, r.work_units, ingredients, &r.produces, &r.quality_scale,
-                &r.unattended_times, &r.variable_yields)
+                &r.unattended_times, &r.variable_yields, r.ignore_recycling)
         }).collect();
-        (rows, &self.workshop_equivalents)
+        (rows, &self.workshop_equivalents, self.currency)
     }
 
     #[inline]
@@ -267,6 +270,7 @@ fn parse_recipe_file(
     registry: &ModRegistry,
     resources: &ResourceCatalog,
     materials: &MaterialRegistry,
+    currency: Option<ResourceId>,
     job: &super::jobs::VanillaJobDef,
     cat_key: &str,
     cat_name: &str,
@@ -282,9 +286,11 @@ fn parse_recipe_file(
             format_args!("{vfs_path}"),
             format_args!("{detail}")]));
     let doc = registry.load_merged_json(vfs, vfs_path).map_err(|e| invalid(&lang::trf("assets.vanilla.reading_failed", &[format_args!("{e}")])))?;
-    let quantity = |row: &Value, field: &str, index: usize| -> Result<u16> {
-        let Some(raw) = row.get("count") else { return Ok(1) };
-        raw.as_u64().and_then(|v| u16::try_from(v).ok()).filter(|&v| v != 0)
+    //金币按每箱面额结算，普通物品仍按件数结算。
+    let quantity = |row: &Value, field: &str, index: usize, stacks: Option<&Value>| -> Result<u16> {
+        [row.get("count"), stacks].into_iter().flatten().try_fold(1u16, |n, raw| {
+            n.checked_mul(u16::try_from(raw.as_u64()?).ok()?)
+        }).filter(|&v| v != 0)
             .ok_or_else(|| invalid(&lang::trf("assets.vanilla.count_must_integer_number", &[format_args!("{field}"), format_args!("{index}")])))
     };
     let recipe_name = doc
@@ -338,7 +344,8 @@ fn parse_recipe_file(
     for (index, product) in products.iter().enumerate() {
         let uri = product["item"].as_str().ok_or_else(|| invalid(&lang::trf("assets.vanilla.produces_missing_item", &[format_args!("{index}")])))?;
         let rid = resources.find(uri).ok_or_else(|| invalid(&lang::trf("assets.vanilla.produces_unregistered_products_cited", &[format_args!("{index}"), format_args!("{uri}")])))?;
-        let count = quantity(product, "produces", index)?;
+        let stacks = if Some(rid) == currency { product.get("stacks") } else { None };
+        let count = quantity(product, "produces", index, stacks)?;
         if let Some(max) = product.get("max_count") {
             let upper = max.as_u64().and_then(|v| u16::try_from(v).ok()).filter(|&n| n >= count)
                 .ok_or_else(|| invalid(&lang::trf("assets.vanilla.produces_max_count_must_integer", &[format_args!("{index}"), format_args!("{count}")])))?;
@@ -351,12 +358,14 @@ fn parse_recipe_file(
     if let Some(raw) = doc.get("ingredients") {
         let arr = raw.as_array().ok_or_else(|| invalid(lang::tr("assets.vanilla.ingredients_must_arrays")))?;
         for (index, ing) in arr.iter().enumerate() {
-            let count = quantity(ing, "ingredients", index)?;
             if let Some(uri) = ing.get("uri").and_then(|v| v.as_str()) {
                 let Some(rid) = resources.find(uri) else {
                     return Err(invalid(&lang::trf("assets.vanilla.ingredients_unregistered_raw_materials_cited", &[format_args!("{index}"), format_args!("{uri}")])));
                 };
-                let label = resources.get(rid).display_name.clone();
+                let stacks = if Some(rid) == currency { ing.get("min_stacks") } else { None };
+                let count = quantity(ing, "ingredients", index, stacks)?;
+                let label = if Some(rid) == currency { lang::tr("ui.shop.gold").to_owned() }
+                    else { resources.get(rid).display_name.clone() };
                 ingredients.push(VanillaIngredient {
                     matcher: RecipeIngredientMatcher::Exact(rid),
                     material: None,
@@ -364,6 +373,7 @@ fn parse_recipe_file(
                     display_label: label,
                 });
             } else if let Some(mat_expr) = ing.get("material").and_then(|v| v.as_str()) {
+                let count = quantity(ing, "ingredients", index, None)?;
                 //只在加载时求交集。候选按物品编号升序，运行时直接二分匹配。
                 let Some((mask, extra_tags)) = materials.query_mask(mat_expr) else {
                     return Err(invalid(&lang::trf("assets.vanilla.ingredients_unregistered_material_cited", &[format_args!("{index}"), format_args!("{mat_expr}")])));

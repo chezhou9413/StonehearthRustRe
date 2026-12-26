@@ -320,14 +320,14 @@ impl DroppedItem {
     }
 }
 
-//堆场和箱柜使用同一组互斥的物资分类。
+//地面堆场按物资所属的任意一项分类收货。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StockpileFilter {
-    pub mask: u64,
+    pub mask: u128,
 }
 
 impl Default for StockpileFilter {
-    fn default() -> Self { Self { mask: u64::MAX } }
+    fn default() -> Self { Self { mask: u128::MAX } }
 }
 
 impl StockpileFilter {
@@ -337,10 +337,10 @@ impl StockpileFilter {
     ];
 
     //有仓储目录时直接使用编译好的分类位，未加载目录时按资源大类归组。
-    pub fn class(kind: ResourceId, catalog: &ResourceCatalog) -> sh_assets::vanilla::MaterialMask {
+    fn class(kind: ResourceId, catalog: &ResourceCatalog) -> u128 {
         use sh_assets::vanilla::MaterialMask as M;
         let def = catalog.get(kind);
-        if def.meta.stockpile_mask != 0 { return M(def.meta.stockpile_mask); }
+        if def.meta.stockpile_mask != 0 { return def.meta.stockpile_mask; }
         let tag = def.meta.material_mask.0;
         let groups = [
             (13, M::WEALTH | M::TROPHY), (12, M::TOOL | M::TALISMAN | M::WEAPON | M::ARMOR | M::SHIELD),
@@ -355,12 +355,12 @@ impl StockpileFilter {
                 ResourceCategory::Wood => 0, ResourceCategory::Stone => 1,
                 ResourceCategory::Food => 2, ResourceCategory::Fiber => 3, ResourceCategory::Other => 14,
             });
-        M(1u64 << group)
+        1u128 << group
     }
 
     //判断该分类是否允许入库。
     pub fn accepts(self, kind: ResourceId, catalog: &ResourceCatalog) -> bool {
-        self.mask == u64::MAX || self.mask & Self::class(kind, catalog).0 != 0
+        self.mask == u128::MAX || self.mask & Self::class(kind, catalog) != 0
     }
 }
 // 独立的仓储堆场区域实体（每块区域拥有独立名称、过滤规则与占地格）
@@ -576,7 +576,7 @@ pub enum SimEvent {
     ChatReceived,
     AnimalRenewed { pos: Vec3 },
     TrapperWork { pos: Vec3, armed: bool },
-    CropSeedUsed { owner: u8, crop: CropId, success: bool },
+    CropSeedUsed { owner: u8, item: ResourceId, success: bool },
     TownTonicResult { owner: u8, item: ResourceId, success: bool },
     FarmChangeRejected { owner: u8, zone_id: u32, reason: crate::farming::FarmChangeError },
     ClericHealed { owner: u8, citizen_id: u32, pos: Vec3, aura: bool, amount: f32 },

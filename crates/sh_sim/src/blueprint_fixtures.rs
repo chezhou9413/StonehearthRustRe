@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use glam::IVec3;
 use sh_assets::building_template::{BuildMaterial, CompiledBlueprint};
 
@@ -103,7 +103,7 @@ impl GameWorld {
     //配件可跨蓝图和旧楼板安装。将被开挖的地形及临时脚手架不计作永久支撑。
     pub(crate) fn fixture_plan_error(&self, bp: &CompiledBlueprint, origin: IVec3,
         structure: &HashSet<IVec3>, excavation: &HashSet<IVec3>) -> Option<&'static str> {
-        let mut occupied = HashMap::new();
+        let mut external_regions = Vec::new();
         for (index, f) in bp.fixtures.iter().enumerate() {
             let pos = origin + f.local_pos;
             let Some(id) = self.resources.find(&f.uri) else { return Some(lang::tr("sim.blueprint_fixtures.blueprint_refers_unregistered_accessories")); };
@@ -142,7 +142,19 @@ impl GameWorld {
                 if structure.contains(&(f.local_pos + d)) || (external && self.terrain.is_blocked(cell.x, cell.y, cell.z)) {
                     return Some(lang::tr("sim.blueprint_fixtures.parts_intersect_terrain_existing_objects"));
                 }
-                if external && occupied.insert(cell, index).is_some_and(|other| other != index) {
+            }
+            if external {
+                let base = f.local_pos.as_vec3();
+                external_regions.extend(spec.exact_regions(f.rotation_deg)
+                    .map(|(a, b)| (base + a, base + b, index, spec, f.local_pos.y)));
+            }
+        }
+        //外部落地配件沿用原始碰撞盒判重，贴边围栏和压在地毯上的家具不再误报重叠。
+        external_regions.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        for (idx, &(lo, hi, i, spec, y)) in external_regions.iter().enumerate() {
+            for &(a, b, j, other, other_y) in &external_regions[idx + 1..] {
+                if a.x >= hi.x { break; }
+                if i != j && !(y == other_y && spec.shares_floor(other)) && a.cmplt(hi).all() && b.cmpgt(lo).all() {
                     return Some(lang::tr("sim.blueprint_fixtures.overlapping_items_spare_parts_portfolio"));
                 }
             }
@@ -223,7 +235,7 @@ impl GameWorld {
     pub fn blueprint_recipe(&self, owner: u8, rid: ResourceId, crafter: Option<crate::JobId>) -> Option<&ResolvedRecipe> {
         let jobs = crate::JobId::crafters(&self.resources).filter(|&job| crafter.is_none_or(|required| job == required));
         jobs.flat_map(|job| self.workshop_recipes(owner, job))
-            .filter(|r| r.building_product(&self.resources) == Some(rid))
+            .filter(|r| !r.ignore_recycling && r.building_product(&self.resources) == Some(rid))
             .min_by_key(|rec| {
                 let active = self.available_crafter_level(owner, rec.job).is_some_and(|n| n >= rec.min_level);
                 (self.workshops[rec.job.index()].paused(owner), !active, rec.min_level)

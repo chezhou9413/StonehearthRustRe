@@ -155,7 +155,9 @@ impl GameWorld {
 
     //配方卡显示候选原料的合计库存，实际可做批数还需排除不同原料之间的重叠。
     pub fn ingredient_count(&self, owner: u8, ing: &ResolvedIngredient, stock: &[u32]) -> u32 {
-        if ing.exact_res.is_none() && ing.candidates.is_none() {
+        if ing.currency {
+            self.player_gold(owner)
+        } else if ing.exact_res.is_none() && ing.candidates.is_none() {
             self.free_ingredient_account(owner, &ing.legacy_key)
         } else {
             choices(ing).iter().map(|id| stock[id.0 as usize]).sum()
@@ -194,7 +196,7 @@ impl GameWorld {
         }
         let mut accounts = Vec::new();
         for (row, ing) in ings.iter().enumerate() {
-            if ing.exact_res.is_some() || ing.candidates.is_some() { continue; }
+            if ing.currency || ing.exact_res.is_some() || ing.candidates.is_some() { continue; }
             let units = ing.amount.saturating_sub(order.map_or(0, |o| o.committed_input(row)));
             if units == 0 { continue; }
             if accounts.is_empty() {
@@ -236,7 +238,7 @@ impl GameWorld {
             let ing = &ings[row];
             let need = &mut missing[row];
             if ing.exact_res.is_none() && ing.candidates.is_none() {
-                let left = reserves.accounts.entry(ing.legacy_key.as_str()).or_insert_with(|| self.free_ingredient_account(owner, &ing.legacy_key));
+                let left = reserves.accounts.entry(ing.legacy_key.as_str()).or_insert_with(|| self.ingredient_count(owner, ing, stock));
                 let n = (*need).min(*left);
                 *left -= n;
                 *need -= n;

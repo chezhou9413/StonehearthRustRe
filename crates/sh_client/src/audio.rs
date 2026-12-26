@@ -187,6 +187,7 @@ enum MixerCmd {
     SetBgm(music::Playlist),
     SetAmbient(music::Playlist),
     SetSources(Vec<scene::Source>),
+    SetMountSources(Vec<scene::Source>),
     Listener(Vec3, Vec3),
     AdvanceScene(f32),
     PauseSources,
@@ -240,6 +241,7 @@ fn run_mixer_thread(
     let mut bgm = music::Channel::default();
     let mut ambient = music::Channel::default();
     let mut sources = scene::Sources::default();
+    let mut mounts = scene::Sources::default();
     let mut pcm_cache: HashMap<usize, Arc<[f32]>> = HashMap::new();
     let mut sfx_voices = ShortSounds::default();
     let mut combat = crate::combat_sound::CombatBank::new(MIX_RATE);
@@ -254,14 +256,17 @@ fn run_mixer_thread(
                 MixerCmd::SetBgm(playlist) => bgm.switch(playlist),
                 MixerCmd::SetAmbient(playlist) => ambient.switch(playlist),
                 MixerCmd::SetSources(active) => sources.sync(active, &mut pcm_cache),
+                MixerCmd::SetMountSources(active) => mounts.sync(active, &mut pcm_cache),
                 MixerCmd::Listener(pos, right) => {
                     sfx_voices.set_listener(pos, right);
                     sources.set_listener(pos, right);
+                    mounts.set_listener(pos, right);
                 }
                 MixerCmd::AdvanceScene(dt) => sfx_voices.advance(dt),
                 MixerCmd::PauseSources => sources.pause(),
                 MixerCmd::ClearSources => {
                     sources = scene::Sources::default();
+                    mounts = scene::Sources::default();
                     sfx_voices.clear_world();
                     combat.clear();
                 }
@@ -303,7 +308,8 @@ fn run_mixer_thread(
             let run_world = !sources.paused() || levels[2] > 0.0;
             bgm.mix(&mut music_buf);
             ambient.mix(&mut ambient_buf);
-            sfx_voices.mix(&mut ui_buf, &mut world_buf, run_world);
+            sfx_voices.mix(&mut ui_buf, &mut world_buf, &mut ambient_buf, run_world);
+            mounts.mix(&mut ambient_buf);
             if run_world {
                 sources.mix(&mut world_buf);
                 combat.mix(&mut world_buf, 1.0);
@@ -726,7 +732,7 @@ impl AudioEngine {
 
     //骑手近耳声随漫步时间推进，风声以短包络重叠衔接。
     pub(crate) fn play_mount(&mut self, biome: u8, cue: u8, volume: f32) {
-        self.play_internal(SfxKind::Mount(biome,cue),volume,if cue == 2 { 0.72 } else { 0.25 },None,Scope::World);
+        self.play_internal(SfxKind::Mount(biome,cue),volume,if cue == 2 { 0.72 } else { 0.25 },None,Scope::Mount);
     }
 
     //将单次模拟事件分发到界面或场景声道。

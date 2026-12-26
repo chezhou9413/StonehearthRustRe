@@ -134,13 +134,17 @@ impl GameWorld {
 
     //弓箭手在射程内寻找无遮挡站位，其余职业走到设施边。
     fn activity_stands(&self, c: &Citizen, f: &PlacedFurniture, op: Action) -> Vec<IVec3> {
-        if op != Action::Practice || self.ranged_weapon(c).is_none() { return self.installation_stands(f); }
+        if op != Action::Practice || self.attack_reach(c).launch.is_none() { return self.installation_stands(f); }
         let range = self.attack_range(c).floor() as i32;
         let mut out = Vec::new();
-        for dist in (2..=range).rev() {
-            for delta in [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z] {
-                crate::scheduler::try_push_stand_cell(&self.terrain, f.cell.x + delta.x * dist,
-                    f.cell.z + delta.z * dist, f.cell.y, &mut out);
+        //避开靶座周围的近战站位，四条正向射线被遮住时仍能从斜侧练习。
+        for dist in 3..=range {
+            for dx in [-dist, 0, dist] {
+                for dz in [-dist, 0, dist] {
+                    if dx == 0 && dz == 0 || dx * dx + dz * dz > range * range { continue; }
+                    crate::scheduler::try_push_stand_cell(&self.terrain, f.cell.x + dx,
+                        f.cell.z + dz, f.cell.y, &mut out);
+                }
             }
         }
         out.retain(|p| self.terrain.has_line_of_sight(p.as_vec3() + glam::Vec3::new(0.5, 1.5, 0.5),
@@ -246,7 +250,7 @@ impl Work {
         if self.pickup.is_some() { return self.pickup(w, i, idx, budget); }
         let anim = match self.action {
             Action::Refit(_) => AnimState::Work,
-            Action::Practice if w.ranged_weapon(c).is_some() => AnimState::BowShot,
+            Action::Practice if w.attack_reach(c).launch.is_some() => AnimState::BowShot,
             Action::Practice => AnimState::MeleeSwing,
             Action::Repair => AnimState::Work,
             Action::Study(..) => AnimState::Hoe,
@@ -270,7 +274,8 @@ impl Work {
         let c = &mut w.citizens[i];
         work_supplies::face(c, w.furniture[idx].pos);
         c.set_anim(anim, c.anim_state != anim);
-        if self.remaining > 0.0 { c.task = CitizenTask::Activity(self); return; }
+        if anim == AnimState::BowShot { w.practice_shot(i, w.furniture[idx].pos, dt); }
+        if self.remaining > 0.0 { w.citizens[i].task = CitizenTask::Activity(self); return; }
         let res = w.resources.clone();
         w.furniture[idx].reserved_by = None;
         let f = &w.furniture[idx];

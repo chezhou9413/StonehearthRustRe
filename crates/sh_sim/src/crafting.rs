@@ -267,6 +267,7 @@ impl WorkshopQueue {
 //编译后的原料要求可指定单件物品、一组可替换物品或账本品种。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedIngredient {
+    pub currency: bool,
     pub exact_res: Option<ResourceId>,
     pub candidates: Option<Arc<[ResourceId]>>,
     pub material: Option<String>,
@@ -293,6 +294,8 @@ pub struct ResolvedRecipe {
     pub icon_path: String,
     pub min_level: u8,
     pub manual_unlock: bool,
+    pub ignore_recycling: bool,
+    pub(crate) gold_cost: u32,
     pub workshop_uri: Option<String>,
     pub unattended_times: Vec<sh_assets::vanilla::recipes::UnattendedStage>,
     pub variable_yields: Vec<(usize, u16)>,
@@ -372,23 +375,30 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         _ => crate::HeldTool::for_crafter_job(job),
     };
     let work_secs = seconds.round() * crate::calendar::SIM_SECONDS_PER_HOUR / 3600.0;
-    let ings = rdef
+    let currency = resources.vanilla.as_ref().and_then(|data| data.recipes.currency);
+    let ings: Vec<_> = rdef
         .ingredients
         .iter()
         .map(|ing| match &ing.matcher {
-            RecipeIngredientMatcher::Exact(rid) => ResolvedIngredient {
-                exact_res: Some(*rid),
-                material: None,
-                candidates: None,
-                legacy_key: resources.get(*rid).key.clone(),
-                material_icon: None,
-                label: ing.display_label.clone(),
-                amount: ing.count.max(1) as u32,
+            RecipeIngredientMatcher::Exact(rid) => {
+                let res = resources.get(*rid);
+                let payment = Some(*rid) == currency;
+                ResolvedIngredient {
+                    currency: payment,
+                    exact_res: (!payment).then_some(*rid),
+                    material: None,
+                    candidates: None,
+                    legacy_key: res.key.clone(),
+                    material_icon: if payment { res.icon_path.clone() } else { None },
+                    label: ing.display_label.clone(),
+                    amount: u32::from(ing.count),
+                }
             },
             RecipeIngredientMatcher::Material(ids) => {
                 let rule = resources.vanilla.as_ref()
                     .and_then(|data| data.constants.stack_rules.get(ing.material.as_deref()?));
                 ResolvedIngredient {
+                    currency: false,
                     exact_res: None,
                     candidates: Some(ids.clone()),
                     material: ing.material.clone(),
@@ -421,6 +431,8 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         icon_path: rdef.icon_path.clone().unwrap_or_default(),
         min_level: rdef.level_requirement,
         manual_unlock: rdef.manual_unlock,
+        ignore_recycling: rdef.ignore_recycling,
+        gold_cost: ings.iter().filter(|i| i.currency).map(|i| i.amount).sum(),
         workshop_uri: rdef.workshop_uri.clone(),
         unattended_times: rdef.unattended_times.clone(),
         variable_yields: rdef.variable_yields.clone(),

@@ -1,0 +1,8 @@
+{
+  "tracks": {
+    "cubemitter": { "transforms": { "y": 0.9 } },
+    "cubemitter2": { "transforms": { "y": 0.9 } },
+    "light": { "transforms": { "y": 0.9, "z": -0.3 } },
+    "light2": { "transforms": { "y": 0.9, "z": -0.3 } }
+  }
+}

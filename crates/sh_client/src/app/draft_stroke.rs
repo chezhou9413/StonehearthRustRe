@@ -17,7 +17,7 @@ pub(super) fn stroke(draft: &mut BuildingDraft, before: &BuildingDraft, tool: To
     let (wall, column, floor, roof) = (&cfg.wall_brush, &cfg.column_brush, &cfg.floor_brush, &cfg.roof_brush);
     let first = draft.base_ground_y.is_none();
     draft.ensure_base_ground_y(area.min.y);
-    let y = if first || tool == BuildRoof { draft.active_y(area.min.y) } else { area.min.y };
+    let y = if first { draft.active_y(area.min.y) } else { area.min.y };
     let (brush, kind) = match tool {
         BuildCustomRoom => {
             editor::apply_room_stroke(draft, cache, assets, min, max, y, h, wall, column, floor,
@@ -46,7 +46,7 @@ pub(super) fn stroke(draft: &mut BuildingDraft, before: &BuildingDraft, tool: To
             (&cfg.block_brush, Kind::Block)
         }
         BuildRoof => {
-            let roof_y = draft.roof_plane(y, h);
+            let roof_y = if first { draft.roof_plane(y, h) } else { y + 1 };
             editor::apply_roof_stroke(draft, cache, assets, min, max, roof_y, wall, column, roof, terrain)?;
             (roof, Kind::Roof)
         }

@@ -1,12 +1,29 @@
 use std::collections::{HashMap, HashSet};
 
 use glam::{IVec2, IVec3, Vec3};
-use sh_assets::building_template::BuildVoxelKind;
+use sh_assets::building_template::{BuildVoxelKind, WallView};
 use sh_assets::catalog::CatalogEntry;
 use sh_sim::{ConstructionSite, PlacedFurniture};
 
 use super::BuildingVision;
 use crate::map_marks::MiningCut;
+
+impl BuildingVision {
+    //已建房屋和编辑草图共用同一套墙面剖切规则。
+    pub(crate) fn visible(self, camera: IVec2, cell: IVec3, kind: BuildVoxelKind, wall: WallView) -> bool {
+        match (self, kind) {
+            (Self::Normal, _) => true,
+            (_, BuildVoxelKind::Roof) => false,
+            (Self::Flat, BuildVoxelKind::Wall | BuildVoxelKind::Column) => wall.base,
+            (Self::Xray, BuildVoxelKind::Wall | BuildVoxelKind::Column) => {
+                let [nx, nz] = wall.normal;
+                let delta = camera - IVec2::new(cell.x, cell.z);
+                i32::from(nx) * delta.x + i32::from(nz) * delta.y <= 0
+            }
+            _ => true,
+        }
+    }
+}
 
 //缓存每栋建筑实际隐藏的体素，显示网格、蓝图和点选共用相同结果。
 #[derive(Default)]
@@ -72,19 +89,7 @@ impl BuildingCut {
         for v in &site.voxels {
             let cell = v.world_cell;
             let keep = (self.whole_buildings || ground.entity_visible(cell))
-                && match (mode, v.kind) {
-                    (BuildingVision::Normal, _) => true,
-                    (_, BuildVoxelKind::Roof) => false,
-                    (BuildingVision::Flat, BuildVoxelKind::Wall | BuildVoxelKind::Column) => {
-                        v.wall.base
-                    }
-                    (BuildingVision::Xray, BuildVoxelKind::Wall | BuildVoxelKind::Column) => {
-                        let [nx, nz] = v.wall.normal;
-                        let delta = camera - IVec2::new(cell.x, cell.z);
-                        i32::from(nx) * delta.x + i32::from(nz) * delta.y <= 0
-                    }
-                    _ => true,
-                };
+                && mode.visible(camera, cell, v.kind, v.wall);
             changed |= if keep { cut.hidden.remove(&cell) } else { cut.hidden.insert(cell) };
         }
         changed

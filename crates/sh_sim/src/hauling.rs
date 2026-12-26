@@ -81,7 +81,8 @@ impl GameWorld {
                 return Some((center(cell), DeliveryLocation::Ground)),
             _ => return None,
         };
-        let cell = reserved_destination(self, slot, c.id, owner, kind)?;
+        let crafter = matches!(c.task, CitizenTask::CraftDelivery(_)).then_some(c.job);
+        let cell = reserved_destination(self, slot, c.id, owner, kind, crafter)?;
         if is_container_slot(slot) {
             let f = &self.furniture[decode_container_idx(slot)];
             Some((f.pos, DeliveryLocation::Cabinet(f.id)))
@@ -124,7 +125,7 @@ impl crate::storage::ContainerStorage {
     //输出箱和不符合当前筛选的货物可以直接搬走，普通库存只为输入箱补货。
     pub(crate) fn can_supply_haul(&self, world: &GameWorld, input: bool) -> bool {
         !self.items.is_empty() && (self.is_output_box || input && !self.is_input_bin
-            || !self.all_allowed && self.items.iter().any(|it| !self.accepts(it.resource_id(), &world.resources)))
+            || self.categories.is_some() && self.items.iter().any(|it| !self.accepts(it.resource_id(), &world.resources)))
     }
 }
 
@@ -195,7 +196,7 @@ fn open_containers(world: &GameWorld, closed: &HashSet<u32>) -> Vec<OpenContaine
         .filter_map(|(furn_idx, f)| {
             let st = f.storage.as_ref()?;
             if !f.built || closed.contains(&f.id) || st.is_output_box || st.free_slots() == 0
-                || (st.single_filter && st.input_filter.is_none()) || !world.public_cabinet(f) {
+                || !st.receiving() || !world.public_cabinet(f) {
                 return None;
             }
             Some(OpenContainer {
@@ -258,14 +259,18 @@ pub(crate) fn within_haul_reach(stand: IVec3, target: IVec3) -> bool {
 
 
 //普通搬运和工坊送货都要核对目标城镇、货位预约与当前过滤器。
-pub(crate) fn reserved_destination(world: &GameWorld, idx: usize, cid: u32, owner: u8, kind: ResourceId) -> Option<IVec3> {
+pub(crate) fn reserved_destination(world: &GameWorld, idx: usize, cid: u32, owner: u8, kind: ResourceId,
+    crafter: Option<crate::JobId>) -> Option<IVec3> {
     if is_container_slot(idx) {
         let f = world.furniture.get(decode_container_idx(idx))?;
         let st = f.storage.as_ref()?;
-        //普通搬运派单时已排除输出箱，工匠可以为自己的成品预约输出箱。
+        let accepts = if st.is_output_box {
+            let filters = world.job_definition(owner, crafter?).map_or(&[][..], |j| j.output_filters.as_slice());
+            st.accepts_product(kind, &world.resources, filters)
+        } else { st.accepts(kind, &world.resources) };
         return (f.owner == owner && f.built && !f.should_restock && world.public_cabinet(f) && !world.dismantling_fixture(f)
             && !world.fixture_relocating(f.id) && st.reserved_slots > 0 && st.used_slots() < st.capacity
-            && st.accepts(kind, &world.resources)).then_some(f.cell);
+            && accepts).then_some(f.cell);
     }
     let slot = world.stockpile_slots.get(idx)?;
     (slot.reserved_by == Some(cid)

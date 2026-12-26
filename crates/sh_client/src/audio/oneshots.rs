@@ -8,6 +8,7 @@ use super::{Cue, MAX_SFX_VOICES, PcmVoice, cached_pcm};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
     Ui,
+    Mount,
     World,
     Work,
 }
@@ -139,13 +140,14 @@ impl ShortSounds {
         }
     }
 
-    //界面反馈不随场景暂停，暂停后保留尚未到达动作时点的声音。
-    pub(super) fn mix(&mut self, ui: &mut [f32], world: &mut [f32], run_world: bool) {
+    //骑乘和界面由实时输入驱动，暂停模拟期间也要消费声音。
+    pub(super) fn mix(&mut self, ui: &mut [f32], world: &mut [f32], ambient: &mut [f32], run_world: bool) {
         for voices in [&mut self.voices, &mut self.tails] {
             voices.retain_mut(|entry| {
                 if entry.delay > 1e-4 { return true; }
                 let out = match entry.scope {
                     Scope::Ui => &mut *ui,
+                    Scope::Mount => &mut *ambient,
                     _ if run_world => &mut *world,
                     _ => return true,
                 };

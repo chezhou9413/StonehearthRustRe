@@ -202,6 +202,7 @@ pub fn step_citizens_and_jobs(
                     | CitizenTask::Teleport { .. }
                     | CitizenTask::Rescue { .. }
                     | CitizenTask::ClericCare { .. }
+                    | CitizenTask::HealPatient { magic: true, .. }
                     | CitizenTask::CollectTool(_)
                     | CitizenTask::Promoting { .. }
                     | CitizenTask::Fight { .. }
@@ -810,7 +811,8 @@ pub fn step_citizens_and_jobs(
         }
         let citizen = &world.citizens[c_idx];
         let CitizenTask::HaulDeliver { slot_idx } = citizen.task else { continue; };
-        let destination = citizen.carrying.and_then(|kind| reserved_destination(world, slot_idx, citizen.id, citizen.work_player(), kind));
+        let destination = citizen.carrying.and_then(|kind|
+            reserved_destination(world, slot_idx, citizen.id, citizen.work_player(), kind, None));
         if let Some(cell) = destination {
             let start = citizen.cell_pos();
             if hauling::reaches_destination(world, slot_idx, start, cell) {
@@ -833,8 +835,8 @@ pub fn step_citizens_and_jobs(
     let has_open_input_bin = world
         .furniture
         .iter()
-        .any(|f| f.built && !f.should_restock && f.storage.as_ref().is_some_and(|st| st.is_input_bin && st.free_slots() > 0
-            && (!st.single_filter || st.input_filter.is_some())));
+        .any(|f| f.built && !f.should_restock && f.storage.as_ref()
+            .is_some_and(|st| st.is_input_bin && st.free_slots() > 0 && st.receiving()));
     //收起任务本身就是货源，地面没有散货时也要派人。
     let has_furniture_items = world.furniture.iter().any(|f| {
         if !f.built { return false; }

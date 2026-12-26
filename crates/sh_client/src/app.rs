@@ -187,6 +187,7 @@ struct RunningState {
     right_dragging: bool,
     middle_dragging: bool,
     last_frame: Instant,
+    esc_idle_since: Option<Instant>,
     motion: crate::motion::RenderMotion,
     dt_smooth: f32,
     fps_window: crate::frame_time::FpsWindow,
@@ -326,6 +327,7 @@ impl GameApp {
             right_dragging: false,
             middle_dragging: false,
             last_frame: Instant::now(),
+            esc_idle_since: None,
             motion: Default::default(),
             dt_smooth: 1.0 / 60.0,
             fps_window: Default::default(),
@@ -349,6 +351,39 @@ impl GameApp {
 }
 
 impl RunningState {
+    //手动直连和多人开局共用同一个端口，监听成功后才允许加入。
+    fn open_room(&mut self) {
+        let settings = &mut self.world.mp_settings;
+        match HostNetworkServer::bind(settings.server_port) {
+            Ok(server) => {
+                self.host_server = Some(server);
+                settings.allow_remote_connections = true;
+                self.ui_state.mp_status_error = None;
+            }
+            Err(error) => {
+                log::warn!("{error}");
+                settings.allow_remote_connections = false;
+                self.ui_state.mp_status_error = Some(error);
+                self.ui_state.show_mp_menu = true;
+            }
+        }
+    }
+
+    //单机系统菜单静止后等待窗口事件，留出菜单动效和存档回执的绘制时间。
+    fn idle_esc_menu(&mut self) -> bool {
+        let ui = &self.ui_state;
+        if self.screen != ScreenState::InGame || !ui.show_esc_menu || ui.show_settings_panel
+            || ui.show_save_panel || ui.feedback.open || ui.compendium.open || ui.quit_request.is_some()
+            || self.save_job.is_some() || self.mod_job.is_some() || self.host_server.is_some()
+            || self.remote_client.is_some() || self.surface_state == SurfaceState::Refresh || embedded()
+        {
+            self.esc_idle_since = None;
+            return false;
+        }
+        let since = *self.esc_idle_since.get_or_insert_with(Instant::now);
+        self.last_frame.saturating_duration_since(since) >= Duration::from_secs(1)
+    }
+
     //联机窗口失焦时按时钟结算，绕开切屏期间可能阻塞的取帧和呈现。
     fn background_tick(&self) -> bool {
         self.surface_state == SurfaceState::Hidden
@@ -410,6 +445,9 @@ impl ApplicationHandler for GameApp {
             return;
         };
 
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            state.esc_idle_since = None;
+        }
         if matches!(event, WindowEvent::RedrawRequested) && !state.background_tick() {
             let loading = state.mod_job.is_some() || state.screen == ScreenState::Loading;
             let limit = if loading || !state.window.has_focus() { 30 } else { state.settings.frame_limit };
@@ -544,6 +582,10 @@ impl ApplicationHandler for GameApp {
             }
             &boot.window
         } else if let (Some(state), Some(assets)) = (&mut self.state, &mut self.assets) {
+            if state.idle_esc_menu() {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                return;
+            }
             if state.background_tick() {
                 let period = std::time::Duration::from_millis(33);
                 if state.last_frame.elapsed() >= period {
@@ -1251,19 +1293,24 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                 }
                 continue;
             }
-            SimEvent::CropSeedUsed { owner, crop, success } => {
+            SimEvent::CropSeedUsed { owner, item, success } => {
                 if owner == local_pid {
-                    let def = state.world.crops.get(crop);
+                    let Some(key) = state.world.resources.get(item).meta.unlock_crop.as_deref() else { continue };
+                    let (name, hint) = if let Some(id) = state.world.crops.find(key) {
+                        (state.world.crops.get(id).display_name.clone(), "client.app.crop_selected_field")
+                    } else if let Some(plant) = state.world.crops.planter_crop(key) {
+                        (crate::ui_hud::planters::label(&state.world, plant), "client.app.crop_selected_planter")
+                    } else { continue };
                     let (title, subtitle) = if success {
-                        (lang::tr("client.app.unlocked"), lang::tr("client.app.crop_selected_field"))
-                    } else if state.world.crop_known(owner, &def.key) {
+                        (lang::tr("client.app.unlocked"), lang::tr(hint))
+                    } else if state.world.crop_known(owner, key) {
                         (lang::tr("client.app.already_learned"), lang::tr("client.app.seed_consumption_time"))
                     } else {
                         (lang::tr("client.app.unable_unlock"), lang::tr("client.app.specifies_torrents_have_occupied_removed"))
                     };
                     state.audio.play_ui(if success { SfxKind::UiConfirm } else { SfxKind::UiCancel });
                     state.ui_state.quest_banner = Some(crate::ui::QuestFeedbackBanner {
-                        title: format!("{title} · {}", def.display_name),
+                        title: format!("{title} · {name}"),
                         subtitle: subtitle.to_owned(),
                         accent_rgb: if success { [173, 230, 135] } else { [254, 193, 117] },
                         focus_pos: None, age: 0.0, duration: 3.8,
@@ -1354,6 +1401,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
 fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate::ui_settings::QuitTarget) -> bool {
     state.leave_walk();
     if target == crate::ui_settings::QuitTarget::Desktop {
+        log::info!("收到退出到桌面指令");
         state.settings.save(&state.project_root);
         return true;
     }
@@ -1502,6 +1550,15 @@ fn tick_and_render(
         }
         state.audio.reset_world_audio();
         state.world = payload.world;
+        if restored {
+            //读档只沿用本机正在监听的房间，不让存档里的开关冒充已开放的端口。
+            state.world.mp_settings.dedicated = false;
+            if let Some(host) = &state.host_server {
+                state.world.mp_settings.server_port = host.port();
+            } else {
+                state.world.mp_settings.allow_remote_connections = false;
+            }
+        }
         state.world.town_mut(0).auto_rescue = state.settings.auto_rescue;
         state.world.apply_town_preferences(0, state.settings.ace);
         state.renderer.scene = Default::default();
@@ -1588,7 +1645,6 @@ fn tick_and_render(
     }
     let report_modal_open = state.stress_bench.phase == StressBenchPhase::ReportOpen;
     if state.screen == ScreenState::InGame && state.host_embark.take().is_some() {
-        state.world.mp_settings.allow_remote_connections = true;
         state.world.mp_settings.room_name = state.settings.mp_host_room_name.trim().to_owned();
         let host_name = state.settings.mp_host_name.trim();
         if !host_name.is_empty() && let Some(host) = state.world.players.iter_mut().find(|p| p.is_host) {
@@ -1598,15 +1654,7 @@ fn tick_and_render(
         state.world.mp_settings.dedicated = false;
         state.world.mp_settings.max_players = state.ui_state.mp_host_max_players.clamp(2, sh_sim::MAX_MULTIPLAYER_PLAYERS);
         state.world.mp_settings.game_speed_anarchy = state.ui_state.mp_host_anarchy;
-        match HostNetworkServer::bind(state.ui_state.mp_host_port) {
-            Ok(srv) => {
-                state.host_server = Some(srv);
-                state.ui_state.mp_status_error = None;
-            }
-            Err(e) => {
-                state.ui_state.mp_status_error = Some(e);
-            }
-        }
+        state.open_room();
     }
 
     //关闭加入窗口或切换到开房时取消尚未完成的握手，防止延迟到达的地图覆盖本地开局。
@@ -1716,11 +1764,11 @@ fn tick_and_render(
     state.world.set_walker(state.world.viewer, local_walk);
     //客机打开菜单时房主仍在推进世界，只有本地模拟停下和读档等待才冻结场景声。
     let local_game = state.screen == ScreenState::InGame && !is_remote_client;
-    //开房和加入服务器时立即恢复联机规则，不把本机偏好写入存档或网络快照。
-    state.world.single_player_limit = if local_game && state.host_server.is_none() && state.world.players.len() == 1 {
-        let range = crate::settings::SOLO_POPULATION;
-        state.settings.population_limit.map(|n| n.clamp(*range.start(), *range.end()))
-    } else { None };
+    //单人和房主共用本机设置，客机从房间快照和增量读取上限。
+    if local_game {
+        let range = crate::settings::TOWN_POPULATION;
+        state.world.mp_settings.population_limit = state.settings.population_limit.map(|n| n.clamp(*range.start(), *range.end()));
+    }
     let mut sim_ms = 0.0;
     let menu_open = state.ui_state.show_esc_menu || state.ui_state.show_settings_panel || report_modal_open
         || state.ui_state.show_save_panel || state.ui_state.quit_request.is_some();
@@ -2533,15 +2581,7 @@ fn tick_and_render(
             state.world.walkers = Default::default();
             state.world.mp_settings.allow_remote_connections = false;
         } else {
-            state.world.mp_settings.allow_remote_connections = true;
-            let port = state.world.mp_settings.server_port;
-            match HostNetworkServer::bind(port) {
-                Ok(srv) => {
-                    state.host_server = Some(srv);
-                    state.ui_state.mp_status_error = None;
-                }
-                Err(e) => state.ui_state.mp_status_error = Some(e),
-            }
+            state.open_room();
         }
     }
     if let Some((pending, pname, tname, kidx)) = ui_actions.connect_remote_server {
@@ -2657,6 +2697,10 @@ fn tick_and_render(
     if state.tool != ToolMode::PlaceTemplate { state.template_preview = None; }
     state.renderer.sync_dirty_buildings(&mut state.world,state.ui_state.vision.building,state.camera.eye_position());
     if editing {
+        let mode = state.ui_state.vision.building;
+        let eye = state.camera.eye_position();
+        state.ui_state.active_draft.update_view(mode, eye);
+        if let Some(preview) = &mut state.ui_state.draft_preview { preview.update_view(mode, eye); }
         let showing = state.ui_state.draft_preview.as_mut().unwrap_or(&mut state.ui_state.active_draft);
         state.renderer.sync_draft_mesh(showing);
     }
@@ -2764,7 +2808,10 @@ fn dispatch_player_command(state: &mut RunningState, cmd: PlayerCommand) {
     if let Some(remote) = state.remote_client.as_mut() {
         remote.submit_input(&mut state.world, cmd);
     } else {
+        let open = matches!(&cmd, PlayerCommand::UpdateMpSettings(cfg) if cfg.allow_remote_connections)
+            && state.host_server.is_none();
         state.world.apply_player_command(0, cmd);
+        if open { state.open_room(); }
     }
 }
 
@@ -2798,20 +2845,21 @@ fn draft_brush_cell(state: &RunningState) -> Option<IVec3> {
     let draft = &state.ui_state.active_draft;
     let floor = draft.base_ground_y? + draft.floor_offset;
     let (origin, dir) = state.cursor_ray()?;
-    if matches!(state.tool, ToolMode::BuildBlocks | ToolMode::BuildCustomWall | ToolMode::BuildCustomFloor | ToolMode::BuildCustomRoom)
+    if matches!(state.tool, ToolMode::BuildBlocks | ToolMode::BuildCustomWall | ToolMode::BuildCustomFloor | ToolMode::BuildCustomRoom | ToolMode::BuildRoof)
         && let Some(hit) = draft_tools::surface_hit(draft, origin, dir, state.draft_ray_limit())
         && hit.cell.y >= floor {
-        if state.tool == ToolMode::BuildBlocks {
+        if state.tool == ToolMode::BuildRoof {
+            if let Some(top) = draft.wall_top(hit.cell) { return Some(top); }
+        } else if state.tool == ToolMode::BuildBlocks {
             //方块画笔从支撑格上一格落笔，侧面点选也能向外接出挑檐。
             return Some(hit.cell + hit.normal - IVec3::Y);
-        }
-        if hit.normal == IVec3::Y {
+        } else if hit.normal == IVec3::Y {
             let level = matches!(draft.voxels[&hit.cell].kind, Kind::Floor | Kind::Road);
             return Some(if level || state.tool == ToolMode::BuildCustomWall { hit.cell } else { hit.cell + IVec3::Y });
         }
     }
     let y = if state.tool == ToolMode::BuildRoof {
-        draft.roof_plane(floor, state.ui_state.custom_build.wall_height)
+        draft.roof_plane(floor, state.ui_state.custom_build.wall_height) - 1
     } else { floor };
     let xz = pick_marquee_xz(&state.world, origin, dir, (y + 1) as f32)?;
     Some(IVec3::new(xz.x, y, xz.y))

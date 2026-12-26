@@ -468,15 +468,30 @@ pub fn draw_world_overlays(
         }
     }
 
-    //未选中的防御设施只在需要工匠维护时显示耐久和剩余次数。
+    //本城缺料工位使用燃料提示，防御设施只在选中或需要维护时显示耐久和剩余次数。
     for f in &world.furniture {
-        if !f.built || !f.is_repairable() || !cut.entity_visible(f.cell) {
+        if !f.built { continue; }
+        let empty = f.owner == world.viewer && !f.should_restock && !f.has_fuel(&world.resources);
+        if (!empty && !f.is_repairable()) || !cut.entity_visible(f.cell) {
             continue;
         }
         let is_sel = selected == Some(SelectedTarget::Furniture(f.id));
         if f.pos.distance_squared(eye) > max_dist2 && !is_sel {
             continue;
         }
+        if empty && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 1.2, screen) {
+            let icon = world.ace_enabled().then(|| textures.get_or_load_icon(ctx, assets,
+                "stonehearth_ace/data/horde/materials/requires_fuel_overlay/fuel.png")).flatten();
+            let rect = Rect::from_center_size(anchor, EguiVec2::splat(30.0));
+            painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(108, 37, 12, 235));
+            painter.rect_stroke(rect, 5.0, (1.5, Color32::GOLD), egui::StrokeKind::Inside);
+            if let Some(icon) = icon {
+                painter.image(icon.id(), rect.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            } else {
+                painter.text(anchor, egui::Align2::CENTER_CENTER, "!", FontId::proportional(22.0), Color32::GOLD);
+            }
+        }
+        if !f.is_repairable() { continue; }
         let max_hp = f.max_hp.max(1.0);
         let damaged = f.hp < max_hp;
         let threshold = world.resources.vanilla.as_ref().expect_text("client.world_overlays.need_job_chart_body_tip").constants.engineer.threshold;
