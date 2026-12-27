@@ -1,5 +1,4 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 use glam::{IVec3, Vec3};
@@ -8,11 +7,11 @@ use sh_assets::vanilla::jobs::{ArrowMode, ArrowRules};
 
 use crate::campaigns::TownBannerBuff;
 use crate::combat::{
-    EquippedGear, GearSlot, GearSlotItem, HostileUnit, MonsterKind, citizen_max_hp,
+    EquippedGear, GearSlot, GearSlotItem, HostileUnit, MonsterKind,
 };
 use crate::embark::{CitizenGender, TraitId};
-use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, HeldTool, OutfitStyle};
-use crate::jobs::{JobId, WorkOrderFlags};
+use crate::entity::{AnimState, CitizenRace, HeldTool, OutfitStyle};
+use crate::jobs::JobId;
 use crate::storage::ItemQuality;
 use crate::stress_world::{StressColonyInit, StressScenario};
 use crate::world::GameWorld;
@@ -23,7 +22,17 @@ const FOOTMEN_PER_WING: usize = 37;
 const CLERICS_PER_WING: usize = 25;
 const ARCHERS_PER_WING: usize = 35;
 
-// 单个战斗职业各装备槽位候选表，按装等降序存放，避免为 500 人重复扫描资源目录
+//两军在同一片平地上列阵，每个翼占十八格，最后一格留空。
+fn battle_line(start: IVec3, count: usize, columns: usize) -> impl Iterator<Item = IVec3> {
+    let rows = count.div_ceil(columns);
+    (0..count).map(move |i| {
+        let row = i / columns;
+        let z = (2 * row + 1) * 17 / (2 * rows);
+        start + IVec3::new((i % columns) as i32, 0, z as i32)
+    })
+}
+
+//每个职业只扫描一次装备目录，按装等从高到低排列各槽位候选。
 struct JobGearPool {
     slots: [Vec<(u8, GearSlotItem)>; GearSlot::COUNT],
 }
@@ -136,18 +145,14 @@ impl GameWorld {
         (world, summary)
     }
 
-    // 在西侧分四翼部署 500 名涵盖骑士、步兵、弓箭手与牧师的满编战斗军团
+    //西侧按骑士、步兵、牧师和弓箭手次序列阵。
     fn spawn_stress_battle_army(&mut self, cx: i32, cz: i32) -> (usize, usize, usize, usize) {
-        const NAMES: [&str; 16] = [
-            "sim.stress_battle.aaron", "sim.stress_battle.bran", "sim.stress_battle.cedric", "sim.stress_battle.doreen", "sim.stress_battle.eric", "sim.stress_battle.finn", "sim.stress_battle.gareth", "sim.stress_battle.harold",
-            "sim.stress_battle.ivan", "sim.stress_battle.jonah", "sim.stress_battle.kyle", "sim.stress_battle.leon", "sim.stress_battle.marcus", "sim.stress_battle.noah", "sim.stress_battle.oliver", "sim.stress_battle.roland",
-        ];
         let knight_pool = JobGearPool::collect(self, JobId::Knight);
         let footman_pool = JobGearPool::collect(self, JobId::Footman);
         let cleric_pool = JobGearPool::collect(self, JobId::Cleric);
         let archer_pool = JobGearPool::collect(self, JobId::Archer);
 
-        let line_specs: [(JobId, usize, i32, i32, &JobGearPool); 4] = [
+        let line_specs: [(JobId, usize, i32, usize, &JobGearPool); 4] = [
             (JobId::Knight, KNIGHTS_PER_WING, cx - 12, 4, &knight_pool),
             (JobId::Footman, FOOTMEN_PER_WING, cx - 18, 6, &footman_pool),
             (JobId::Cleric, CLERICS_PER_WING, cx - 23, 5, &cleric_pool),
@@ -160,15 +165,8 @@ impl GameWorld {
         for wing in 0..WING_COUNT {
             let z_base = cz - 36 + (wing as i32) * 18;
             for (job, count, x_start, cols, pool) in line_specs {
-                let rows = (count as f32 / cols as f32).ceil().max(1.0);
-                for local_idx in 0..count {
-                    let col = (local_idx as i32) % cols;
-                    let row = (local_idx as i32) / cols;
-                    let x = x_start + col;
-                    let z_off = ((row as f32 + 0.5) / rows * 17.0).floor() as i32;
-                    let z = (z_base + z_off).clamp(16, self.terrain.size_z() - 16);
-                    let y = self.terrain.surface_y(x, z).unwrap_or(6);
-
+                let start = IVec3::new(x_start, self.camp_center.y as i32, z_base);
+                for (local_idx, cell) in battle_line(start, count, cols).enumerate() {
                     let id = self.alloc_entity_id();
                     let gender = if (serial & 1) == 0 {
                         CitizenGender::Male
@@ -190,7 +188,6 @@ impl GameWorld {
                     let body = 4 + (self.next_rand_u32() % 3) as u8;
                     let spirit = 3 + (self.next_rand_u32() % 4) as u8;
                     let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
-                    let move_speed = self.resources.careers.hearthling_move_speed;
                     let archery = &self.resources.vanilla.as_ref().expect_text("sim.stress_battle.need_job_chart_pressure_gauge").constants.archery;
                     let double_id = archery.double.id;
                     let gear = pool.equip_soldier(job, level, serial, &archery.arrows);
@@ -202,16 +199,13 @@ impl GameWorld {
                         JobId::Footman if serial % 3 == 1 => OutfitStyle::ArmorLeather,
                         _ => OutfitStyle::JobDefault,
                     };
-                    let mut hist = vec![0u8; self.workshops.len()];
-                    hist[JobId::Worker.index()] = 1;
+                    let mut hist = self.initial_job_levels(job, level);
                     hist[JobId::Footman.index()] = if matches!(job, JobId::Knight | JobId::Archer) {
                         3
                     } else {
                         level
                     };
-                    hist[job.index()] = level;
                     let attributes = self.roll_attributes();
-                    let max_hp = citizen_max_hp(body, &hist, attributes, self.benefits_at(0, job, hist[job.index()]).battle.stamina);
                     let held_tool = match job {
                         JobId::Footman | JobId::Knight => Some(HeldTool::Blade),
                         JobId::Archer => Some(HeldTool::Bow),
@@ -225,104 +219,34 @@ impl GameWorld {
                     };
                     let anim_time = self.next_rand_f32() * 3.0;
 
-                    let mut citizen = Citizen {
-                        id,
-                        owner: 0,
-                        name: format!("{} {:03}", lang::tr(NAMES[serial % NAMES.len()]), serial + 1),
-                        role: job.label().to_string(),
-                        race,
-                        outfit_style,
-                        job,
-                        job_level: level,
-                        job_xp: 0.0,
-                        attributes,
-                        protection_ticks: vec![0; hist.len()],
-                        job_levels_history: hist,
-                        job_xp_history: Default::default(),
-                        allowed_jobs: None,
-                        work_orders: WorkOrderFlags::default(),
-                        working_for: None,
-                        saved_work_orders: Default::default(),
-                        avoid_taming: false,
-                        avoid_training: false,
-                        promotion_order: None,
-                        gender,
-                        mind,
-                        body,
-                        spirit,
-                        trait_effects: crate::entity::TraitEffects::collect(&self.resources, &[tr], &[]),
-                        traits: vec![tr],
-                        work_speed: 1.0,
-                        appearance_id,
-                        golem: None,
-                        home_cell: IVec3::new(x, y + 1, z),
-                        pos: Vec3::new(x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5),
-                        yaw: std::f32::consts::FRAC_PI_2,
-                        anim_state,
-                        anim_time,
-                        prev_anim_state: anim_state,
-                        prev_anim_time: anim_time,
-                        anim_blend: 1.0,
-                        path: VecDeque::new(),
-                        move_speed,
-                        idle_timer: 0.0,
-                        path_fail_streak: 0,
-                        idle_rounds: 0,
-                        carrying: None,
-                        carrying_quality: Default::default(),
-                        carrying_maker: None,
-                        carrying_component: None,
-                        carrying_food: Default::default(),
-                        carrying_voxels: 0,
-                        fertilizer_bags: Vec::new(),
-                        carrying_reserve: None,
-                        backpack: Vec::new(),
-                        craft_pack: Vec::new(),
-                        haul_stops: Vec::new(),
-                        held_tool,
-                        task: CitizenTask::Idle,
-                        party: Some(wing as u8),
-                        hp: max_hp,
-                        max_hp,
-                        guts_ticks: 0,
-                        guts: self.resources.max_guts(),
-                        rescue_reserved_by: None,
-                        rescue_requested: false,
-                        recuperating_on_ground: false,
-                        gear,
-                        attack_cd: (serial % 12) as f32 * 0.08,
-                        cleric: crate::world_gameplay::cleric::ClericState {
-                            cooldown: (serial % 16) as f32 * 0.15, ..Default::default()
-                        },
-                        food_energy: self.resources.meal_rules().maximum,
-                        sleepiness: 0.0,
-                        happiness: 85.0,
-                        morale_target: 85.0,
-                        journal: Default::default(),
-                        environment: Default::default(),
-                        teleport_day: None,
-                        thoughts: Vec::new(),
-                        bubble: None,
-                        extra_traits: Vec::new(),
-                        social_satisfaction: f32::from(self.resources.social_rules().human.maximum) * 0.8,
-                        prayer_need: 0,
-                        social_timer: 0.0,
-                        prayer_timer: 1.0,
+                    let mut citizen = self.new_citizen(crate::entity::CitizenStart {
+                        id, owner: 0, name: crate::stress_world::stress_name(serial),
+                        role: job.label().to_string(), race, outfit_style,
+                        gender, appearance_id,
+                        job, job_level: level, history: hist,
+                        attributes, stats: [mind, body, spirit],
+                        traits: vec![tr], extra_traits: Vec::new(),
+                        gear, golem: None,
+                        home_cell: cell,
+                        pos: cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
+                        yaw: std::f32::consts::FRAC_PI_2, animation: (anim_state, anim_time),
+                        idle_timer: 0.0, happiness: 85.0,
                         preferences: crate::survival::ItemPreferences::default(),
-                        last_appeal_pos: [0.0; 3],
-                        last_appeal_score: 0.0,
-                        conversation: None,
-                        buffs: Default::default(),
-                        melee: Default::default(),
-                        attack_recovery: 0.0,
-                        courage_pulse: None,
-                        tonic_cd_hours: 0.0,
-                    };
+                    });
+                    citizen.food_energy = self.resources.meal_rules().maximum;
+                    citizen.sleepiness = 0.0;
+                    citizen.social_satisfaction = f32::from(self.resources.social_rules().human.maximum) * 0.8;
+                    citizen.held_tool = held_tool;
+                    citizen.party = Some(wing as u8);
+                    citizen.attack_cd = (serial % 12) as f32 * 0.08;
+                    citizen.cleric = crate::world_gameplay::cleric::ClericState {
+                            cooldown: (serial % 16) as f32 * 0.15, ..Default::default()
+                        };
                     //压测开场错开双发的可用时点，单发照常准备。
                     if job == JobId::Archer && serial % 10 != 0 {
                         citizen.melee.cooldowns.push((double_id, (serial % 10) as f32 * 0.35));
                     }
-                    crate::world_gameplay::traits::refresh_vocation(&mut citizen, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts));
+                    crate::world_gameplay::traits::refresh_vocation(&mut citizen, self.resources.thoughts());
                     self.citizens.push(citizen);
 
                     match job {
@@ -339,7 +263,7 @@ impl GameWorld {
         (knights, footmen, archers, clerics)
     }
 
-    // 在东侧分四翼部署 500 名多阵营混编敌军，按前排重甲/中军巨怪首领/战地牧师/后排远程列阵
+    //东侧按重甲、巨怪、治疗和远程次序列阵。
     fn spawn_stress_battle_hostiles(&mut self, cx: i32, cz: i32) {
         const FRONT_SPEC: &[(MonsterKind, usize)] = &[
             (MonsterKind::OrcKnight, 12),
@@ -366,7 +290,7 @@ impl GameWorld {
             (MonsterKind::CorruptHearthling, 5),
         ];
 
-        let rank_specs: [(&[(MonsterKind, usize)], i32, i32); 4] = [
+        let rank_specs: [(&[(MonsterKind, usize)], i32, usize); 4] = [
             (FRONT_SPEC, cx + 9, 8),
             (MID_SPEC, cx + 17, 6),
             (HEALER_SPEC, cx + 23, 4),
@@ -382,52 +306,18 @@ impl GameWorld {
         for wing in 0..WING_COUNT {
             let z_base = cz - 36 + (wing as i32) * 18;
             for (entries, x_start, cols) in rank_specs {
-                let mut rank_list = Vec::with_capacity(50);
-                for &(kind, cnt) in entries {
-                    for _ in 0..cnt {
-                        rank_list.push(kind);
-                    }
-                }
-                let rows = (rank_list.len() as f32 / cols as f32).ceil().max(1.0);
-                for (local_idx, kind) in rank_list.into_iter().enumerate() {
-                    let col = (local_idx as i32) % cols;
-                    let row = (local_idx as i32) / cols;
-                    let x = x_start + col;
-                    let z_off = ((row as f32 + 0.5) / rows * 17.0).floor() as i32;
-                    let z = (z_base + z_off).clamp(16, self.terrain.size_z() - 16);
-                    let y = self.terrain.surface_y(x, z).unwrap_or(6) + 1;
-                    let pos = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
-                    let id = self.alloc_entity_id();
-                    let (max_hp, armor, stats) = self.monster_tuned_stats(kind, None, id, worth);
+                let start = IVec3::new(x_start, self.camp_center.y as i32, z_base);
+                let count = entries.iter().map(|(_, n)| *n).sum();
+                let ranks = entries.iter().flat_map(|&(kind, n)| std::iter::repeat_n(kind, n));
+                for (kind, cell) in ranks.zip(battle_line(start, count, cols)) {
+                    let pos = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
+                    let unit = self.make_hostile(kind, pos, worth, None);
+                    let offset = (serial % 10) as f32;
                     let anim_time = self.next_rand_f32() * 3.0;
-
                     self.hostiles.push(HostileUnit {
-                        id,
-                        kind,
-                        pos,
-                        yaw: -std::f32::consts::FRAC_PI_2,
-                        hp: max_hp,
-                        max_hp, stats,
-                        attack_cd: 0.15 + (serial % 10) as f32 * 0.07,
-                        target_citizen: None, siege_aim: None,
-                        raiding: true,
-                        spawn_pos: pos,
-                        wave_id,
-                        target_town: Some(0),
-                        camp_id: None,
-                        healing_target: None,
-                        custom_name: None,
-                        anim_time,
-                        moving: false,
-                        attack_anim_timer: 0.0,
-                        melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template: None, guard: None,
-                        armor,
-                        buffs: Default::default(),
-                        carried_loot: None, defeated_by: None,
-                        swing_count: 0,
-                        patrol_timer: 0.0,
-                        retreat_goal: None, repath_timer: (serial % 10) as f32 * 0.04,
-                        path: VecDeque::new(),
+                        yaw: -std::f32::consts::FRAC_PI_2, attack_cd: 0.15 + offset * 0.07,
+                        raiding: true, wave_id, target_town: Some(0), anim_time, repath_timer: offset * 0.04,
+                        ..unit
                     });
                     serial += 1;
                 }

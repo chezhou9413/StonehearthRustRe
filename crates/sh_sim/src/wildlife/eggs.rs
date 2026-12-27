@@ -154,7 +154,7 @@ impl GameWorld {
             };
             if rolls > 0 { self.events.push(SimEvent::AnimalRenewed { pos }); }
             for _ in 0..rolls {
-                if let Some(item) = item { crate::scheduler::place_owned_resource(self, item, cell, None, owner); }
+                if let Some(item) = item { crate::scheduler::place_owned_resource(self, item, cell, Default::default(), owner); }
                 if let Some(extra) = extra {
                     self.drop_animal_loot(owner, cell, extra);
                 }

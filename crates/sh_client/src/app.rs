@@ -232,7 +232,7 @@ impl GameApp {
         let loading::Boot { window, mut settings, mut display, ctx: egui_ctx, mut art, .. } = self.boot.take().unwrap();
         let (assets, locales) = loaded;
         art.draw(&egui_ctx, display.ui_surface(), &window, 80, lang::tr("client.app.initializing_menus_rendering_lines"));
-        let embark = EmbarkConfig::new(20261210u32, settings.default_colony_scale);
+        let embark = EmbarkConfig::new(20261210u32, settings.default_colony_scale, &assets.vanilla);
         let mut world = GameWorld::menu_world(&embark, assets.resources.clone(), assets.crops.clone());
         let mut renderer = VulkanRenderer::new(display, &assets, settings.graphics)?;
         art.draw(&egui_ctx, renderer.ui_surface(), &window, 85, lang::tr("client.app.loading_models_skeletal_animations"));
@@ -356,6 +356,7 @@ impl RunningState {
         let settings = &mut self.world.mp_settings;
         match HostNetworkServer::bind(settings.server_port) {
             Ok(server) => {
+                settings.server_port = server.port();
                 self.host_server = Some(server);
                 settings.allow_remote_connections = true;
                 self.ui_state.mp_status_error = None;
@@ -540,7 +541,7 @@ impl ApplicationHandler for GameApp {
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Released {
-                        state.keys_down.remove(&code);
+                        state.release_game_key(code, is_synthetic);
                     } else if !is_synthetic && !event.repeat {
                         state.press_game_key(code, egui_resp.consumed);
                     }
@@ -614,6 +615,10 @@ impl ApplicationHandler for GameApp {
 //前后台共用同一条模拟、存档和性能采集路径。
 fn advance_frame(event_loop: &ActiveEventLoop, state: &mut RunningState, assets: &mut AssetDatabase, paths: &AssetPaths) {
     state.profiler.begin_frame();
+    //区分失焦限帧和前台计算耗时，避免把后台的三十帧误认为大城镇瓶颈。
+    if sh_assets::profile::enabled() && !state.window.has_focus() {
+        sh_assets::profile::count("client.profiler.unfocused_frames", 1);
+    }
     let was_playing = state.screen == ScreenState::InGame;
     let quit = tick_and_render(state, assets, paths);
     #[cfg(windows)]
@@ -631,6 +636,11 @@ fn advance_frame(event_loop: &ActiveEventLoop, state: &mut RunningState, assets:
 
 //把确认的名册、难度和选址作为同一份配置交给地图生成线程。
 fn begin_async_embark_loading(cfg: EmbarkConfig, state: &mut RunningState, assets: &AssetDatabase) {
+    //生成地图期间先接收握手，进入地图后才在新世界中分配城镇。
+    if state.host_embark.is_some() {
+        state.world.mp_settings.server_port = state.ui_state.mp_host_port;
+        state.open_room();
+    }
     let bg_seed = cfg.world_seed as usize % 7;
     let title = if cfg.town_name.trim().is_empty() {
         lang::tr("client.app.morning_fireplace").to_string()
@@ -644,23 +654,7 @@ fn begin_async_embark_loading(cfg: EmbarkConfig, state: &mut RunningState, asset
             .map(|world| LoadedWorldPayload { world, debug_init: None })
     });
 
-    state.stress_bench.reset();
-    state.loader = Some(AsyncWorldLoader {
-        title,
-        task: Some(task),
-        restore_from: None,
-        display_progress: 0.04,
-        bg_seed,
-    });
-    state.screen = ScreenState::Loading;
-    state.shell_time = 0.0;
-    state.selected = None;
-    state.clear_marquee();
-    state.ui_state.show_esc_menu = false;
-    state.ui_state.show_settings_panel = false;
-    state.ui_state.show_mods_panel = false;
-    state.ui_state.show_about_panel = false;
-    state.audio.play_ui(SfxKind::UiEmbark);
+    show_generation(state, title, bg_seed, task);
 }
 
 //在后台生成与普通存档隔离的调试地图。
@@ -717,13 +711,14 @@ fn begin_async_debug_loading(
     });
 
     state.host_embark = None;
+    show_generation(state, loader_title.to_owned(), bg_seed, task);
+}
+
+//普通开局和调试场景共用加载界面，读档单独保留原界面以便失败时返回。
+fn show_generation(state: &mut RunningState, title: String, bg_seed: usize, task: LoadTask<Result<LoadedWorldPayload, String>>) {
     state.stress_bench.reset();
     state.loader = Some(AsyncWorldLoader {
-        title: loader_title.to_string(),
-        task: Some(task),
-        restore_from: None,
-        display_progress: 0.04,
-        bg_seed,
+        title, task: Some(task), restore_from: None, display_progress: 0.04, bg_seed,
     });
     state.screen = ScreenState::Loading;
     state.shell_time = 0.0;
@@ -835,7 +830,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 state.ui_state.bed_picker_open_for = Some(id);
             }
             if let Some(SelectedTarget::DroppedItem(id)) = state.selected
-                && let Some(d) = state.world.dropped_items.iter().find(|d| d.id == id)
+                && let Some(d) = state.world.dropped_items.by_id(id)
                 && d.loot_requested_by.is_none() && d.reserved_by.is_none() && state.world.drop_owner(d) == Some(state.world.viewer)
                 && state.world.resources.get(d.kind).meta.furniture.is_some()
                 && !state.world.can_use_seed(state.world.viewer, d.kind)
@@ -869,7 +864,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 match pick_world_target(state, assets, ray_o, ray_d, state.hover_hit) {
                     Some(SelectedTarget::HarvestNode(id)) => state.world.harvest_node(id).map(|node| node.cell - IVec3::Y),
                     Some(SelectedTarget::DroppedItem(id)) if matches!(state.tool, ToolMode::ClearItem | ToolMode::Cancel) =>
-                        state.world.dropped_items.iter().find(|d| d.id == id && (d.stored_slot.is_some() || d.clear_requested_by.is_some()))
+                        state.world.dropped_items.by_id(id).filter(|d| d.stored_slot.is_some() || d.clear_requested_by.is_some())
                             .map(|d| d.cell - IVec3::Y),
                     _ => None,
                 }
@@ -1326,7 +1321,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
         }
         match event {
             SimEvent::CitizenEmote { citizen_id, action, pos } => {
-                if let Some(c) = state.world.citizens.iter().find(|c| c.id == citizen_id) {
+                if let Some(c) = state.world.citizens.by_id(citizen_id) {
                     state.particles.citizen_emote_effect(&state.models, &state.world, c, pos, action);
                 } else if let Some((_, _, guest)) = state.world.celebration_actors().find(|&(id, _, _)| id == citizen_id)
                     && let Some(emote) = guest.celebration.filter(|e| e.confetti)
@@ -1339,7 +1334,7 @@ fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
                 }
             }
             SimEvent::HarvestHit { pos, yaw, citizen_id, pickaxe } => {
-                if let Some(c) = state.world.citizens.iter().find(|c| c.id == citizen_id) {
+                if let Some(c) = state.world.citizens.by_id(citizen_id) {
                     state.particles.harvest_impact(&state.models, &state.world, c, pos, yaw, pickaxe);
                 }
             }
@@ -1412,7 +1407,7 @@ fn leave_session(state: &mut RunningState, assets: &AssetDatabase, target: crate
         r.disconnect();
     }
     //返回主菜单时释放上一局的自选物资、锁定成员和客机名额。
-    state.embark = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
+    state.embark = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale, &assets.vanilla);
     state.host_embark = None;
     state.save_slots = list_save_slots(&state.project_root);
     state.screen = ScreenState::Title;
@@ -1528,7 +1523,7 @@ fn tick_and_render(
     if let Some(reason) = load_error {
         let from = state.loader.take().and_then(|l| l.restore_from);
         state.screen = from.unwrap_or(ScreenState::Title);
-        state.host_embark = None;
+        if state.host_embark.take().is_some() { state.host_server = None; }
         state.ui_state.show_save_panel = true;
         state.ui_state.save_feedback = Some(reason.clone());
         log::error!("{}", lang::trf("client.app.failed_load_map", &[format_args!("{reason}")]));
@@ -1654,7 +1649,8 @@ fn tick_and_render(
         state.world.mp_settings.dedicated = false;
         state.world.mp_settings.max_players = state.ui_state.mp_host_max_players.clamp(2, sh_sim::MAX_MULTIPLAYER_PLAYERS);
         state.world.mp_settings.game_speed_anarchy = state.ui_state.mp_host_anarchy;
-        state.open_room();
+        state.world.mp_settings.allow_remote_connections = state.host_server.is_some();
+        state.ui_state.show_mp_menu = state.host_server.is_none();
     }
 
     //关闭加入窗口或切换到开房时取消尚未完成的握手，防止延迟到达的地图覆盖本地开局。
@@ -1678,9 +1674,7 @@ fn tick_and_render(
             &assets.crops,
         );
         if let Some((id, error)) = remote.rejected_promotion.take() {
-            state.ui_state.promotion_citizen_id = Some(id);
-            state.ui_state.promotion_stamp_anim = None;
-            state.ui_state.promotion_error = Some(error);
+            state.ui_state.reject_promotion(id, error);
             state.audio.play_ui(SfxKind::UiCancel);
         }
         if let Some(err) = remote.last_error.take() {
@@ -2096,7 +2090,9 @@ fn tick_and_render(
         ui_actions.clicked_ui = false;
         ui_actions.small_click = false;
     }
-    if let Some(index) = ui_actions.dismiss_toast {
+    ui_actions.dismiss_toasts.sort_unstable();
+    ui_actions.dismiss_toasts.dedup();
+    for &index in ui_actions.dismiss_toasts.iter().rev() {
         state.scripts.dismiss_toast(index);
         state.audio.play_ui(SfxKind::BulletinPageUp);
     }
@@ -2180,7 +2176,7 @@ fn tick_and_render(
     if ui_actions.start_new_story {
         state.embark.reembark_crew = None;
         state.embark.roster_kingdom = None;
-        state.embark.set_colony_scale(state.settings.default_colony_scale, Some(&assets.vanilla));
+        state.embark.set_colony_scale(state.settings.default_colony_scale, &assets.vanilla);
         state.ui_state.selected_roster_idx = 0;
     }
     if ui_actions.start_new_story || ui_actions.start_host_story {
@@ -2200,14 +2196,14 @@ fn tick_and_render(
     }
     if ui_actions.start_trial {
         //试玩的和平难度和随机队伍只用于本局，不写回开房配置。
-        let mut cfg = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
+        let mut cfg = EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale, &assets.vanilla);
         cfg.select_kingdom(KingdomKind::Ascendancy as usize, &assets.vanilla, false);
         cfg.game_mode = sh_sim::GameModeKind::Peaceful;
         begin_async_embark_loading(cfg, state, assets);
     } else if ui_actions.quick_embark {
         state.embark.reembark_crew = None;
-        state.embark.set_colony_scale(state.settings.default_colony_scale, Some(&assets.vanilla));
-        state.embark.ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
+        state.embark.set_colony_scale(state.settings.default_colony_scale, &assets.vanilla);
+        state.embark.ensure_roster_matches_kingdom(&assets.vanilla);
         begin_async_embark_loading(state.embark.clone(), state, assets);
     }
     if let Some(scenario) = ui_actions.start_debug_scene {
@@ -2239,7 +2235,7 @@ fn tick_and_render(
         //从物资页返回或客机重新编辑时保留每个槽位，包括未锁定的居民。
         if !is_remote_client && state.screen != ScreenState::SelectLoadout {
             state.host_embark.as_mut().unwrap_or(&mut state.embark)
-                .ensure_roster_matches_kingdom(assets.resources.vanilla.as_deref());
+                .ensure_roster_matches_kingdom(&assets.vanilla);
         }
         if !is_remote_client {
             state.ui_state.crew_picker.crews = sh_sim::list_reembark_crews(&state.project_root, &assets.resources);
@@ -2462,9 +2458,7 @@ fn tick_and_render(
                     }
                 }
                 Err(err) => {
-                    state.ui_state.promotion_citizen_id = Some(cid);
-                    state.ui_state.promotion_error = Some(err);
-                    state.ui_state.promotion_stamp_anim = None;
+                    state.ui_state.reject_promotion(cid, err);
                     state.audio.play_ui(SfxKind::UiCancel);
                 }
             }
@@ -2500,7 +2494,7 @@ fn tick_and_render(
             },
         );
     }
-    if let Some((job, recipe_id, mode)) = ui_actions.enqueue_craft {
+    if let Some((job, recipe_id, mode, front)) = ui_actions.enqueue_craft {
         let (maintain, count) = match mode {
             sh_sim::CraftOrderMode::Make(c) => (false, c),
             sh_sim::CraftOrderMode::Maintain(c) => (true, c),
@@ -2508,6 +2502,7 @@ fn tick_and_render(
         dispatch_player_command(
             state,
             PlayerCommand::EnqueueCraft {
+                front,
                 job_idx: job.index(),
                 recipe_id,
                 maintain,

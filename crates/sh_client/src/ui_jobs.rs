@@ -35,7 +35,7 @@ pub fn draw_original_citizens_window(
     }
     let chosen = selected
         .and_then(|target| match target {
-            SelectedTarget::Citizen(id) => world.citizens.iter().find(|c| c.id == id && c.owner == owner && c.race != CitizenRace::Construct),
+            SelectedTarget::Citizen(id) => world.citizens.by_id(id).filter(|c| c.owner == owner && c.race != CitizenRace::Construct),
             _ => None,
         })
         .or_else(|| world.citizens.iter().find(|c| c.owner == owner && c.race != CitizenRace::Construct));
@@ -111,11 +111,7 @@ pub fn draw_original_citizens_window(
                                 crate::ui_tutorial::highlight(ui, promote.rect, lang::tr("ui.jobs.click_change_career"), lang::tr("ui.jobs.choose_new_occupation_resident"), 0.0);
                             }
                             if promote.clicked() {
-                                state.promotion_citizen_id = Some(c.id);
-                                state.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
-                                state.promotion_error = None;
-                                state.promotion_stamp_anim = None;
-                                actions.play_prom_scroll_open = true;
+                                state.open_promotion(c, actions);
                             }
                             if skin_button(
                                 ui,

@@ -2,7 +2,7 @@ use super::{decode_container_idx, destination_stands, is_container_slot, reaches
     release_dest_lock, reserved_destination};
 use crate::entity::{AnimState, Citizen, CitizenTask, HaulSource, HaulStop};
 use crate::pathfinder::find_path_to_any;
-use crate::scheduler::{adjacent_or_self_cells, place_owned_resource};
+use crate::scheduler::{adjacent_or_self_cells, place_owned_item};
 use crate::storage::CarriedItem;
 use crate::work_supplies::{Source, TRANSFER_TIME, carry_animation, face, take_unit_of_quality};
 use crate::{GameWorld, ResourceId, SimEvent};
@@ -59,7 +59,7 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
     };
     let (kind, pos, goals) = match source {
         HaulSource::Ground(id) => {
-            let d = world.dropped_items.iter().find(|d| d.id == id && d.reserved_by == Some(c.id))?;
+            let d = world.dropped_items.by_id(id).filter(|d| d.reserved_by == Some(c.id))?;
             if world.haul_owner(d) != Some(owner) || d.food.expired(world.tick_count)
                 || !input && d.stored_slot.is_some_and(|s| world.stockpile_accepts(world.stockpile_slots[s].zone_id, d.kind)) {
                 return None;
@@ -95,7 +95,7 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
 //仅释放本人预约的实物。玩家的收起标记保留，下一名搬运者可继续执行。
 fn release_source(world: &mut GameWorld, source: HaulSource, cid: u32) {
     if let HaulSource::Ground(id) = source
-        && let Some(d) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by == Some(cid)) {
+        && let Some(d) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by == Some(cid)) {
         d.reserved_by = None;
     } else if let HaulSource::Deployed { id, .. } = source {
         world.release_furniture(id, cid);
@@ -371,14 +371,8 @@ fn put_down(world: &mut GameWorld, i: usize, slot: usize) -> Option<()> {
     } else {
         //运输途中可能有散货掉到预定货格，落地前只查一次，避免覆盖已有实物。
         if world.dropped_items.iter().any(|d| d.cell == cell) { return None; }
-        let idx = place_owned_resource(world, kind, cell, Some(slot), Some(owner));
-        let d = &mut world.dropped_items[idx];
-        d.food = item.food;
-        d.quality = item.quality;
-        d.maker = item.maker;
-        d.component_id = item.component_id.or(d.component_id);
-        d.build_voxels = item.build_voxels;
-        d.pos
+        let idx = place_owned_item(world, item, cell, Some(slot), Some(owner));
+        world.dropped_items[idx].pos
     };
     let _ = world.citizens[i].take_hand_cargo();
     if world.resources.get(kind).meta.equipment.is_some() {

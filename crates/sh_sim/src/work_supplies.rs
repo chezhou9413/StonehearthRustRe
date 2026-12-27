@@ -28,7 +28,7 @@ pub use construction::{SiteMaterials, material_stock};
 pub use delivery::CraftDelivery;
 pub use handling::CraftHandling;
 pub(crate) use assign_craft::{CraftDispatch, assign_craft, prioritize_apprentices};
-pub(crate) use handling::{TRANSFER_TIME, carry_animation, collect_for_site, complete_work, drop_craft_pack, drop_haul_pack, face};
+pub(crate) use handling::{TRANSFER_TIME, carry_animation, collect_for_site, complete_work, drop_craft_pack, drop_haul_pack, face, site_route};
 pub(crate) use orders::{cancel_order, prepare_craft, release_craft_lock, release_workbench, reroute_bench, return_supplies};
 pub(crate) use source::{Offer, Source, route_public, route_preferred, route_to_source, route_with_quality, take_unit, take_unit_of_quality, visit_sources};
 
@@ -109,10 +109,8 @@ impl WorkTrip {
 
     //回程已经把材料拿在手中，不再占用箱柜里的余量。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, crate::storage::ItemQuality)> {
-        match self.physical {
-            Some((Source::Container(id, grade), kind)) => Some((id, kind, grade)),
-            _ => None,
-        }
+        let (source, kind) = self.physical?;
+        source.box_pickup(kind)
     }
 
     //工地统计在途配件时只认送往该蓝图的预约。
@@ -213,10 +211,7 @@ fn begin(
 //工匠换货源或点火任务取消时只释放对应地面物品的预约。
 pub(crate) fn release_source(world: &mut GameWorld, physical: Option<(Source, ResourceId)>, who: u32) {
     if let Some((Source::Ground(id), _)) = physical
-        && let Some(d) = world
-            .dropped_items
-            .iter_mut()
-            .find(|d| d.id == id && d.reserved_by == Some(who))
+        && let Some(d) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by == Some(who))
     {
         d.reserved_by = None;
     }

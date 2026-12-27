@@ -23,26 +23,26 @@ pub struct GuestMember {
 
 impl EmbarkConfig {
     //按房主核定的名额记录每张开局卡，客机编辑时不改变共享地图。
-    pub(crate) fn guest(seed: u32, count: usize, kingdom: KingdomKind, profile: Option<u8>, data: Option<&VanillaData>) -> Self {
-        let mut party = Self::new(seed, count);
-        party.guest_rolls = vec![GuestRoll::default(); party.roster.len()];
+    pub(crate) fn guest(seed: u32, count: usize, kingdom: KingdomKind, profile: Option<u8>, data: &VanillaData) -> Self {
+        let mut party = Self::settings(seed);
+        let count = count.clamp(Self::SIZES[0], Self::SIZES[2]);
+        party.guest_rolls = vec![GuestRoll::default(); count];
         party.choose_party(kingdom, profile, data);
+        party.set_colony_scale(count, data);
         party
     }
 
     //全队重掷与单人重掷都在抽取前记下状态，外观骰子不会覆盖它。
     pub(super) fn roll_slot(&mut self, index: usize, role: &str, gender: Option<CitizenGender>,
-        data: Option<&VanillaData>) -> RosterMember {
+        data: &VanillaData) -> RosterMember {
         if let Some(slot) = self.guest_rolls.get_mut(index) {
             slot.seed = self.rng;
             slot.gender = gender;
             slot.excluded.clear();
-            if let Some(v) = data {
-                slot.excluded.extend(v.traits_thoughts.traits.iter().enumerate()
-                    .filter(|(_, t)| self.prime_traits.contains(&t.uri)).map(|(i, _)| i as u32));
-            }
+            slot.excluded.extend(data.traits_thoughts.traits.iter().enumerate()
+                .filter(|(_, t)| self.prime_traits.contains(&t.uri)).map(|(i, _)| i as u32));
         }
-        self.roll_member_for_gender_vanilla(role, gender, data)
+        self.roll_member_for_gender(role, gender, data)
     }
 
     //只在确认营地时组装名册，编辑中的姓名和未锁定选项不会提前发给房主。
@@ -57,7 +57,6 @@ impl EmbarkConfig {
     //逐张按本房间的派系和特质表重放，整队通过才允许落营。
     pub(crate) fn replay_guest(&mut self, members: Vec<GuestMember>, data: &VanillaData,
         rules: Option<sh_assets::defs::EmbarkEditor>) -> Result<(), &'static str> {
-        if members.len() != self.roster.len() { return Err(lang::tr("sim.embark.s_match_number_starters")); }
         let traits = &data.traits_thoughts.traits;
         for (i, member) in members.into_iter().enumerate() {
             if member.name.trim().is_empty() || member.name.chars().count() > 40 || member.name.chars().any(char::is_control) {
@@ -75,8 +74,7 @@ impl EmbarkConfig {
                 let t = traits.get(id as usize).ok_or(lang::tr("sim.embark.opening_quality_number_invalid"))?;
                 self.prime_traits.insert(t.uri.clone());
             }
-            let role = self.roster[i].role.clone();
-            let mut m = self.roll_member_for_gender_vanilla(&role, member.roll.gender, Some(data));
+            let mut m = self.roll_member_for_gender(Self::starting_role(i), member.roll.gender, data);
             m.name = member.name;
             m.race = member.race;
             m.outfit_style = member.outfit;
@@ -89,7 +87,7 @@ impl EmbarkConfig {
             if let Some(choices) = member.choices {
                 m.apply_choices(choices, data, rules)?;
             }
-            self.roster[i] = m;
+            self.roster.push(m);
         }
         Ok(())
     }

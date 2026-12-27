@@ -8,25 +8,36 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(crate) struct GroundCargo {
     pub(super) loose: BTreeSet<usize>,
+    feed: BTreeSet<usize>,
     pub(super) clearing: BTreeMap<u32, usize>,
     pub(super) stored: FastMap<(u32, ResourceId), BTreeSet<usize>>,
 }
 
 impl GroundCargo {
     //同一堆场的实物归属随区域变化，索引不保存城镇编号。
-    pub(crate) fn add(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot]) {
+    pub(crate) fn add(&mut self, i: usize, item: &DroppedItem, slots: &[StockpileSlot], resources: &sh_assets::defs::ResourceCatalog) {
         if item.clear_requested_by.is_some() { self.clearing.insert(item.id, i); }
         if let Some(s) = item.stored_slot {
             self.stored.entry((slots[s].zone_id, item.kind)).or_default().insert(i);
         } else {
             self.loose.insert(i);
+            if resources.get(item.kind).meta.material_mask.0 & sh_assets::vanilla::MaterialMask::ANIMAL_FEED != 0 {
+                self.feed.insert(i);
+            }
         }
     }
 
     //原地入库时转移原有下标，不改变实物编号。
     pub(crate) fn store(&mut self, i: usize, zone: u32, kind: ResourceId) {
         self.loose.remove(&i);
+        self.feed.remove(&i);
         self.stored.entry((zone, kind)).or_default().insert(i);
+    }
+
+    //留在对应牧场的饲料先给牲畜，玩家指定搬运或清除时仍执行指令。
+    pub(super) fn can_haul_loose(&self, world: &GameWorld, i: usize) -> bool {
+        let item = &world.dropped_items[i];
+        item.ready_for_haul(world.sim_time) && (!self.feed.contains(&i) || world.feed_zone(item).is_none())
     }
 
     //清掉最后一件货时也撤销整个品种的记录。
@@ -39,6 +50,7 @@ impl GroundCargo {
             if entries.is_empty() { self.stored.remove(&key); }
         } else {
             self.loose.remove(&i);
+            self.feed.remove(&i);
         }
     }
 }
@@ -49,11 +61,16 @@ impl GameWorld {
         self.spatial.cargo.get_or_init(|| {
             let mut cargo = GroundCargo::default();
             for (i, item) in self.dropped_items.iter().enumerate() {
-                cargo.add(i, item, &self.stockpile_slots);
+                cargo.add(i, item, &self.stockpile_slots, &self.resources);
             }
             sh_assets::profile::count("sim.hauling.number_moving_index_reconstructions", self.dropped_items.len());
             cargo
         })
+    }
+
+    //只检查未入库的饲料袋，倒序取件时交换删除不会改变尚未处理的下标。
+    pub(crate) fn loose_feed(&self) -> impl Iterator<Item = usize> + '_ {
+        self.ground_cargo().feed.iter().rev().copied()
     }
 
     //仍符合源堆场筛选的物资只允许补给输入箱。
@@ -64,13 +81,18 @@ impl GameWorld {
     //散货和被原堆场排除的货物均可转入普通仓库。
     pub(crate) fn has_ground_cargo(&self, input: bool) -> bool {
         let cargo = self.ground_cargo();
-        cargo.loose.iter().any(|&i| self.dropped_items[i].ready_for_haul(self.sim_time))
+        cargo.loose.iter().any(|&i| cargo.can_haul_loose(self, i))
             || cargo.stored.iter().any(|(&(zone, kind), entries)| {
                 (input || !self.stockpile_accepts(zone, kind)) && entries.iter().any(|&i| {
                     let item = &self.dropped_items[i];
                     item.reserved_by.is_none() && item.haul_retry_at <= self.sim_time
                 })
             })
+    }
+
+    //按掉落物编号定位，取件前复核归属、预约和物品状态。
+    pub(crate) fn ground_index_if(&self, id: u32, accepts: impl FnOnce(&DroppedItem) -> bool) -> Option<usize> {
+        self.dropped_items.index_of(id).filter(|&i| accepts(&self.dropped_items[i]))
     }
 
     //取件、消耗和劫掠共用交换删除，同步尾项的新下标并释放原货位。
@@ -80,7 +102,7 @@ impl GameWorld {
             cargo.remove(i, &item, &self.stockpile_slots);
             if let Some(last) = self.dropped_items.get(i) {
                 cargo.remove(self.dropped_items.len(), last, &self.stockpile_slots);
-                cargo.add(i, last, &self.stockpile_slots);
+                cargo.add(i, last, &self.stockpile_slots, &self.resources);
             }
         }
         if let Some(s) = item.stored_slot {

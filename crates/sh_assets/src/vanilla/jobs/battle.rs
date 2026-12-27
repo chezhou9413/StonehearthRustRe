@@ -244,6 +244,23 @@ impl BattleBenefits {
         Ok(())
     }
 
+    //累加历史职业授予的常驻属性，光环只按现职生效。
+    pub fn add_training(&mut self, other: &Self) {
+        self.muscle += other.muscle;
+        self.willpower += other.willpower;
+        self.collapse_loss += other.collapse_loss;
+        self.debuff_resistance += other.debuff_resistance;
+        self.stamina += other.stamina;
+        self.courage += other.courage;
+        self.menace += other.menace;
+        self.dodge += other.dodge;
+        self.damage += other.damage;
+        self.armor += other.armor;
+        self.target_armor += other.target_armor;
+        self.range += other.range;
+        self.speed += other.speed;
+    }
+
     //每个被动效果只影响定义声明的属性。
     pub(super) fn apply_stats(&mut self, doc: &Value, uri: &str) -> Result<()> {
         for (name, value) in [

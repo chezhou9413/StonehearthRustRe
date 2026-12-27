@@ -169,6 +169,12 @@ pub fn draw_settings_window(
                                 ui.add_space(12.0);
                                 checkbox(ui, tex, assets, &t("ui.settings.reduced_notifications"), &mut draft.reduced_notifications)
                                     .on_hover_text(t("ui.settings.reduced_notifications_tip"));
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(lang::tr("ui.bulletins.show_banners"));
+                                    for (key, enabled) in crate::ui_bulletins::NOTICE_CATEGORIES.iter().zip(&mut draft.notification_categories) {
+                                        checkbox(ui, tex, assets, lang::tr(key), enabled);
+                                    }
+                                });
                                 ui.add_space(12.0);
                                 let default = assets.vanilla.constants.default_max_citizens;
                                 let mut limit = draft.population_limit.unwrap_or(default);

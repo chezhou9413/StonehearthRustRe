@@ -100,17 +100,11 @@ impl GameWorld {
                 Role::Skeleton => MonsterKind::Skeleton,
             };
             let leave = nightly.then(|| dawn + self.loot_count(rules.departure) as f32 / 3600.0);
-            let id = self.alloc_entity_id();
-            let (hp, armor, stats) = self.monster_tuned_stats(kind, Some(&group.template), id, worth);
+            let unit = self.make_hostile(kind, pos, worth, Some(group.template.clone()));
             self.hostiles.push(HostileUnit {
-                id, kind, pos, yaw: (home.x - pos[0]).atan2(home.z - pos[2]),
-                hp, max_hp: hp, attack_cd: 0.0, target_citizen: None, siege_aim: None, raiding: false, spawn_pos: pos,
-                wave_id: self.wave_counter, target_town: Some(owner), camp_id: Some(camp_id), healing_target: None,
-                custom_name: None, anim_time: 0.0, moving: false, attack_anim_timer: 0.0, melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
-                template: Some(group.template.clone()), guard: Some(crate::combat::Guard { leash: group.leash, leave }),
-                armor, stats, buffs: Default::default(),
-                carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0, retreat_goal: None, repath_timer: 0.0,
-                path: Default::default(),
+                yaw: (home.x - pos[0]).atan2(home.z - pos[2]), attack_cd: 0.0,
+                wave_id: self.wave_counter, target_town: Some(owner), camp_id: Some(camp_id),
+                guard: Some(crate::combat::Guard { leash: group.leash, leave }), ..unit
             });
         }
     }

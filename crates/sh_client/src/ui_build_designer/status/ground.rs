@@ -69,7 +69,7 @@ pub(super) fn next(
 //解析已预约工人的显示名称，缺失时给出状态说明。
 fn worker_label(world: &GameWorld, worker: Option<u32>) -> &str {
     match worker {
-        Some(id) => match world.citizens.iter().find(|c| c.id == id) {
+        Some(id) => match world.citizens.by_id(id) {
             Some(c) => &c.name,
             None => lang::tr("ui.build_designer.appointment_made"),
         },

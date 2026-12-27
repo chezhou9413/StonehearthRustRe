@@ -43,10 +43,18 @@ impl crate::vanilla::VanillaData {
 }
 
 //职业和分类标识都必须有且只有两段，空段不能充当通配符。
-fn pair(raw: &str) -> Option<(&str, &str)> {
+fn key_part(raw: &str) -> Option<&str> {
     let (prefix, key) = raw.split_once(':')?;
     (!prefix.is_empty() && !key.is_empty() && !key.contains(':') && !raw.contains(char::is_whitespace))
-        .then_some((prefix, key))
+        .then_some(key)
+}
+
+//分类前缀不进入工坊的配方编号。
+fn classified_recipe(source: &str, job: &str, entry: &str) -> Result<String> {
+    let key = key_part(entry).ok_or_else(|| AssetError::Definition(lang::trf(
+        "assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{entry}")],
+    )))?;
+    Ok(super::recipe_id(job, key))
 }
 
 //ACE 把魔像零件交给地质师自行制作，其他工匠按模组的协作配方表解锁。
@@ -62,10 +70,7 @@ pub(in crate::vanilla) fn geomancer_grants(vfs: &super::ModVfs, registry: &super
     for (job, recipes) in helpers.jobs {
         for (entry, enabled) in recipes {
             if !enabled { continue; }
-            let (_, key) = pair(&entry).ok_or_else(|| AssetError::Definition(lang::trf(
-                "assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{entry}")],
-            )))?;
-            ids.push(super::recipe_id(&job, key));
+            ids.push(classified_recipe(source, &job, &entry)?);
         }
     }
     check_grants(source, &ids)?;
@@ -81,7 +86,7 @@ pub(in crate::vanilla) fn check_grants(source: &str, ids: &[String]) -> Result<(
     for id in ids {
         let short = id.split_once(":jobs:").filter(|(ns, _)| !ns.is_empty() && !ns.contains(':') && !ns.contains(char::is_whitespace))
             .map_or(id.as_str(), |(_, rest)| rest);
-        if pair(short).is_none() {
+        if key_part(short).is_none() {
             return Err(AssetError::Definition(lang::trf("assets.vanilla.s_lack_valid_occupation_recipe", &[format_args!("{source}"), format_args!("{id}")])));
         }
         if !seen.insert(id) {
@@ -97,10 +102,7 @@ pub(in crate::vanilla) fn town_recipes(reader: &super::super::treasure::TableRea
     let mut ids = Vec::new();
     for (job, entries) in jobs {
         for entry in entries {
-            let (_, key) = pair(&entry).ok_or_else(|| AssetError::Definition(lang::trf(
-                "assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{entry}")],
-            )))?;
-            ids.push(super::recipe_id(&job, key));
+            ids.push(classified_recipe(source, &job, &entry)?);
         }
     }
     check_grants(source, &ids)?;
@@ -116,9 +118,10 @@ pub(in crate::vanilla) fn recipe_grants(info: &Value, source: &str) -> Result<Ve
     let rows = raw.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(raw));
     let mut ids = Vec::with_capacity(rows.len());
     for row in rows {
-        let (_, key) = row.as_str().and_then(pair)
-            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{row}")])))?;
-        ids.push(super::recipe_id(job, key));
+        let entry = row.as_str().ok_or_else(|| AssetError::Definition(lang::trf(
+            "assets.vanilla.recipe_keys_lack_classification_labelling", &[format_args!("{source}"), format_args!("{row}")],
+        )))?;
+        ids.push(classified_recipe(source, job, entry)?);
     }
     check_grants(source, &ids)?;
     Ok(ids)

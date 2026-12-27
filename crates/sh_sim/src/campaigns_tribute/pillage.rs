@@ -193,7 +193,7 @@ impl GameWorld {
         }
         leaving.retain(|&(id, at)| {
             if self.sim_time < at { return true; }
-            if let Some(i) = self.hostiles.iter().position(|h| h.id == id) {
+            if let Some(i) = self.hostiles.index_of(id) {
                 if self.awaiting_departure(i, owner) { return true; }
                 let h = self.hostiles.swap_remove(i);
                 let pos = Vec3::from_array(h.pos);

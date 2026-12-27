@@ -84,6 +84,7 @@ impl GameWorld {
             }
         }
         self.herd_rows = rows;
+        if self.tick_count.is_multiple_of(10) { self.open_pasture_feed(); }
         //所有栏位都已推进后再压缩数组，避免本轮后续栏位的下标失效。
         if !deaths.is_empty() {
             self.livestock.retain(|a| a.hp > 0);

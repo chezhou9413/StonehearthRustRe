@@ -72,12 +72,10 @@ impl UiState {
         use sh_sim::work_supplies::PickupTarget;
         self.activate_tool(mode, crate::ui::ToolMode::Select);
         actions.focus_pos = Some(cell.as_vec3() + glam::Vec3::splat(0.5));
-        actions.select_target = match target {
-            PickupTarget::Ground(id) => Some(SelectedTarget::DroppedItem(id)),
-            PickupTarget::Container(id) => Some(SelectedTarget::Furniture(id)),
-            PickupTarget::Camp => None,
-        };
-        actions.clear_selection = actions.select_target.is_none();
+        actions.select_target = Some(match target {
+            PickupTarget::Ground(id) => SelectedTarget::DroppedItem(id),
+            PickupTarget::Container(id) => SelectedTarget::Furniture(id),
+        });
         actions.clicked_ui = true;
         actions.sfx.push(SfxKind::WorkshopHighlight);
     }
@@ -222,8 +220,7 @@ pub fn draw_original_workshop_window(
                     Some(SelectedTarget::Furniture(id)) => world.furniture.iter()
                         .find(|f| f.id == id && f.built && f.owner == owner && workbench_job_for_uri(world, &f.uri).is_some())
                         .map(|f| Some(f.uri.as_str())),
-                    Some(SelectedTarget::Citizen(id)) if world.citizens.iter()
-                        .any(|c| c.id == id && c.owner == owner && c.job == job) => Some(None),
+                    Some(SelectedTarget::Citizen(id)) if world.citizens.by_id(id).is_some_and(|c| c.owner == owner && c.job == job) => Some(None),
                     _ => None,
                 }
             } else { None };
@@ -269,7 +266,7 @@ pub fn draw_original_workshop_window(
                 });
                 let recipes = recipes::matching(&view, page);
                 if teach_bench && !bench_queued && !page.search.is_empty()
-                    && !recipes.iter().any(|rec| rec.placeable_uri.as_deref() == Some(world.tutorial_bench())) {
+                    && !recipes.iter().any(|rec| world.tutorial_bench_recipe(rec)) {
                     crate::ui_tutorial::highlight(ui, at(45.0, 139.0, 689.0, 50.0), lang::tr("ui.workshop.empty_recipe_search_box"), lang::tr("ui.workshop.found_carpenter_workstations_workstations_facili"), 80.0);
                 }
                 let list = at(45.0 + shift, 201.0, 685.0, 500.0);

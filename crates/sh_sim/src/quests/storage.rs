@@ -57,8 +57,8 @@ impl Default for TownPreferences {
             issue_party_commands_when_job_disabled: true,
             auto_remove_mining_zone_ladders: true,
             auto_harvest_tree_stumps: false,
-            show_unreachable_ingredients_notification: false,
-            show_food_unfindable_notification: false,
+            show_unreachable_ingredients_notification: true,
+            show_food_unfindable_notification: true,
             water_signal_update_frequency: 10,
             network_data: NetworkData::Limited,
             merchant_notifications: crate::shop::MarketNotice::All,
@@ -110,7 +110,7 @@ impl QuestStorage {
             crate::scheduler::drop_carried_for(world, self.cell, item, Some(self.owner));
         }
         for (_, key, n) in self.reserve.drain(..) {
-            *world.reserve_entry(self.owner, &key) += n;
+            world.add_reserve(self.owner, key, n);
         }
     }
 }

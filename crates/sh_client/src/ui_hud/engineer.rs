@@ -17,8 +17,7 @@ pub(super) struct Service<'a> {
 impl<'a> Service<'a> {
     //任务、预约和家具必须互相匹配，其他工人的搬迁预约不显示为工程师工作。
     pub(super) fn fixture(world: &'a GameWorld, f: &'a PlacedFurniture) -> Self {
-        let worker = f.reserved_by.and_then(|id| world.citizens.iter().find(|c| c.id == id
-            && matches!(c.task, CitizenTask::RepairSiege { furniture_id, .. } if furniture_id == f.id)));
+        let worker = f.reserved_by.and_then(|id| world.citizens.by_id(id).filter(|c| matches!(c.task, CitizenTask::RepairSiege { furniture_id, .. } if furniture_id == f.id)));
         Self { fixture: f, worker, from_worker: false }
     }
 

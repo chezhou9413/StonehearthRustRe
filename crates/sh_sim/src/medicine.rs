@@ -103,7 +103,7 @@ impl Citizen {
 impl GameWorld {
     //只允许目录中声明的病症影响活体，无法识别的标识不会改动模拟或随机数。
     pub fn inflict_condition(&mut self, citizen_id: u32, uri: &str) -> bool {
-        let Some(index) = self.citizens.iter().position(|c| c.id == citizen_id) else { return false };
+        let Some(index) = self.citizens.index_of(citizen_id) else { return false };
         let Some(id) = self.resources.sleep_rules().health.special.as_ref().and_then(|r| r.condition(uri)) else { return false };
         self.apply_condition(index, id)
     }

@@ -6,7 +6,7 @@ use super::feed_areas::FeedAreas;
 use super::{Action, AnimalWork};
 use crate::ai::JobCapabilities;
 use crate::nav::FailureCooldowns;
-use crate::work_supplies::{PickupTarget, Source, visit_sources};
+use crate::work_supplies::{PickupTarget, visit_sources};
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, JobId, PastureZone, ResourceId};
 
 //只把能领到整袋且能到达牲畜的货源计入这块牧场的可用数量。
@@ -16,6 +16,7 @@ pub struct FeedAccess {
     pub town_bags: u32,
     pub needs_delivery: bool,
     pub stock: u32,
+    pub stock_portions: u32,
     pub reachable: u32,
     pub blocked_supply: Option<IVec3>,
     pub blocked_animal: Option<Vec3>,
@@ -35,7 +36,7 @@ impl GameWorld {
         let mut fields = HashMap::new();
         for p in self.pasture_zones.iter().filter(|p| p.owner == owner) {
             let Some(def) = p.definition(&self.resources).filter(|d| d.feed_resource == Some(feed)) else { continue };
-            fields.insert(p.id, (p, def.feed_servings, Vec::new(), false));
+            fields.insert(p.id, (p, def.feeds[&feed].servings, Vec::new(), false));
         }
         for a in &self.livestock {
             if let Some((p, _, hungry, _)) = fields.get_mut(&a.pasture_id) && p.waiting_for_feed(a, &self.resources) {
@@ -86,8 +87,10 @@ impl GameWorld {
             if !regions.contains(&region) { out.blocked_animal.get_or_insert(pos); }
         }
         if !waiting.is_empty() { regions.retain(|r| waiting.contains(r)); }
-        visit_sources(self, p.owner, false, |kind, _| kind == feed, |offer| {
+        let def = p.definition(&self.resources).unwrap();
+        visit_sources(self, p.owner, false, |kind, _| def.feeds.contains_key(&kind), |offer| {
             out.stock += offer.units;
+            out.stock_portions += offer.units * u32::from(def.feeds[&offer.kind].servings);
             if !offer.stands(self).iter().any(|&cell| regions.contains(&self.topology.region_of(cell))) {
                 out.blocked_supply.get_or_insert(offer.cell);
             } else if self.cooldowns.is_cooling(FailureCooldowns::pack_id(8, offer.id()), self.tick_count) {
@@ -108,11 +111,7 @@ impl AnimalWork {
     //从领料任务取实际的箱柜或实物编号。
     pub fn feed_pickup(self) -> Option<(ResourceId, PickupTarget)> {
         let Action::Fetch { source, feed } = self.action else { return None; };
-        let target = match source {
-            Source::Ground(id) => PickupTarget::Ground(id),
-            Source::Container(id, _) => PickupTarget::Container(id),
-        };
-        Some((feed, target))
+        Some((feed, source.target()))
     }
 }
 

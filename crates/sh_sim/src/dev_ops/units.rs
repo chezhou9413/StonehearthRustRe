@@ -50,7 +50,7 @@ impl GameWorld {
 
     //跳过信物领取和前置等级，保留正常的换装、工坊交接和职业进度。
     pub(super) fn dev_force_job(&mut self, id: u32, job: JobId) -> String {
-        let Some(i) = self.citizens.iter().position(|c| c.id == id) else {
+        let Some(i) = self.citizens.index_of(id) else {
             return lang::trf("sim.dev_ops.citizens_off_site", &[format_args!("{id}")]);
         };
         let c = &self.citizens[i];
@@ -75,7 +75,7 @@ impl GameWorld {
 
     //按执行时的实际数值逐点调整，体魄同时决定基础移速和生命上限。
     pub(super) fn dev_adjust_attribute(&mut self, id: u32, attribute: DevAttribute, step: i8) -> String {
-        let Some(i) = self.citizens.iter().position(|c| c.id == id) else {
+        let Some(i) = self.citizens.index_of(id) else {
             return lang::trf("sim.dev_ops.citizens_off_site", &[format_args!("{id}")]);
         };
         let c = &self.citizens[i];
@@ -99,7 +99,7 @@ impl GameWorld {
 
     //添加时检查当前性格和互斥组，移除时只认目标实际持有的特性。
     pub(super) fn dev_edit_trait(&mut self, id: u32, uri: String, add: bool) -> String {
-        let Some(i) = self.citizens.iter().position(|c| c.id == id) else {
+        let Some(i) = self.citizens.index_of(id) else {
             return lang::trf("sim.dev_ops.citizens_off_site", &[format_args!("{id}")]);
         };
         let Some(data) = self.resources.vanilla.as_ref() else { return lang::tr("sim.dev_ops.feature_directory_loaded").into() };
@@ -147,7 +147,7 @@ impl GameWorld {
         let missing = lang::tr("sim.dev_ops.target_out_dead");
         let (id, pos) = match target {
             DevUnit::Citizen(id) => {
-                let Some(i) = self.citizens.iter().position(|c| c.id == id) else { return missing.into() };
+                let Some(i) = self.citizens.index_of(id) else { return missing.into() };
                 let c = &self.citizens[i];
                 if self.on_expedition(c) { return lang::tr("sim.dev_ops.expeditioners_cannot_executed_city").into(); }
                 if c.golem.is_some() { return lang::tr("sim.dev_ops.stone_assistant_please_use_recycling").into(); }
@@ -155,7 +155,7 @@ impl GameWorld {
                 (id, None)
             }
             DevUnit::Hostile(id) => {
-                let Some(m) = self.hostiles.iter_mut().find(|m| m.id == id && m.hp > 0.0) else {
+                let Some(m) = self.hostiles.by_id_mut(id).filter(|m| m.hp > 0.0) else {
                     return missing.into();
                 };
                 if m.kind == MonsterKind::TitanGary {

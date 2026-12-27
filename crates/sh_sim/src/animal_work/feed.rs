@@ -6,13 +6,66 @@ use crate::{AnimState, CitizenTask, GameWorld, ResourceId, SimEvent};
 use glam::{IVec3, Vec3};
 
 impl GameWorld {
+    //普通散货只在本城、同层且适合该畜种的牧场内投喂，仓储和预约物品另有去向。
+    pub(crate) fn feed_zone(&self, item: &crate::resources::DroppedItem) -> Option<usize> {
+        if item.reserved_by.is_some() || item.loot_requested_by.is_some() || item.clear_requested_by.is_some()
+            || !self.intact_unit(item) { return None; }
+        let owner = self.drop_owner(item)?;
+        self.pasture_zones.iter().position(|p| p.owner == owner && p.contains(item.cell)
+            && p.definition(&self.resources).is_some_and(|def| def.feeds.contains_key(&item.kind)))
+    }
+
+    //每个缺料的连通区域只拆一袋。先记下标再倒序取货，避免一袋被牧人和牲畜同时消耗。
+    pub(super) fn open_pasture_feed(&mut self) {
+        let mut areas = std::collections::HashMap::new();
+        let mut ready = Vec::new();
+        for i in self.loose_feed() {
+            let item = &self.dropped_items[i];
+            let Some(pi) = self.feed_zone(item) else { continue };
+            let p = &self.pasture_zones[pi];
+            let Some(map) = areas.entry(pi).or_insert_with(|| p.has_hungry_animals(&self.livestock, &self.resources)
+                .then(|| FeedAreas::new(p, &self.terrain))) else { continue };
+            if map.needs_bag(p, item.cell, &self.livestock, &self.resources) {
+                let pile = FeedPile::open(item.cell, p.definition(&self.resources).unwrap(), item.kind);
+                map.reserve(pile);
+                ready.push((i, pi, pile));
+            }
+        }
+        for (i, pi, pile) in ready {
+            let item = self.remove_ground_item(i);
+            let p = &mut self.pasture_zones[pi];
+            p.scatter_feed(areas[&pi].as_ref().unwrap(), &mut self.livestock, &self.resources, pile);
+            let owner = p.owner;
+            self.ledger.mark_dirty();
+            self.workshop_item_used(owner, item.kind);
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
+    }
+
     //箱内整袋按品质和其他居民的预约扣除，地面饲料则核对实物编号与领料人。
     fn reserved_feed(&self, i: usize, source: Source, feed: ResourceId) -> bool {
         let c = &self.citizens[i];
         match source {
-            Source::Ground(id) => self.dropped_items.iter().any(|d| d.id == id && d.kind == feed
+            Source::Ground(id) => self.dropped_items.by_id(id).is_some_and(|d| d.kind == feed
                 && d.reserved_by == Some(c.id) && self.drop_owner(d) == Some(c.owner) && self.intact_unit(d)),
             Source::Container(id, grade) => self.reserved_unit_in_box(c, id, feed, grade),
+        }
+    }
+}
+
+impl PastureZone {
+    //两种投喂方式共用实物份数，招呼同区将饿的牲畜，不提前给负热量的牲畜补餐。
+    fn scatter_feed(&mut self, areas: &FeedAreas, herd: &mut [super::LivestockAnimal],
+                    resources: &sh_assets::defs::ResourceCatalog, pile: FeedPile) {
+        self.feed_piles.push(pile);
+        let area = areas.area(pile.cell);
+        for a in herd.iter_mut().filter(|a| a.pasture_id == self.id && !a.stray && !a.following()) {
+            let at = Vec3::from_array(a.pos).floor().as_ivec3();
+            if a.calories < resources.animal_work.feed_gather_below && self.contains(at) && areas.area(at) == area
+                && let Some(stats) = &a.stage(resources).animal {
+                a.calories = a.calories.min(stats.hungry);
+                a.idle_timer = 0.0;
+            }
         }
     }
 }
@@ -28,8 +81,7 @@ pub(crate) fn reroute_feed(world: &mut GameWorld, i: usize, budget: &mut usize) 
         }
         CitizenTask::TendPasture { pasture_id, .. } => {
             let path = world.pasture_zones.iter().find(|p| p.id == pasture_id && p.owner == c.owner
-                && c.carrying.is_some()
-                && p.definition(&world.resources).and_then(|d| d.feed_resource) == c.carrying)
+                && p.definition(&world.resources).is_some_and(|d| c.carrying.is_some_and(|k| d.feeds.contains_key(&k))))
                 .and_then(|p| feed_route(world, p, c.cell_pos(), budget));
             if let Some(path) = path {
                 let c = &mut world.citizens[i];
@@ -74,7 +126,7 @@ pub(super) fn collect_feed(world: &mut GameWorld, i: usize, source: Source, feed
     if picking && (world.citizens[i].anim_time < world.resources.animal_work.pickup_seconds || *budget == 0) {
         return;
     }
-    if p.definition(&world.resources).and_then(|d| d.feed_resource) != Some(feed)
+    if !p.definition(&world.resources).is_some_and(|d| d.feeds.contains_key(&feed))
         || !p.has_hungry_animals(&world.livestock, &world.resources)
     {
         interrupt_citizen_task(world, i, false);
@@ -122,7 +174,7 @@ pub(crate) fn tend(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usize)
         && p.contains(cell))
         else { interrupt_citizen_task(world, i, false); return };
     let Some(def) = p.definition(&world.resources) else { interrupt_citizen_task(world, i, false); return };
-    let Some(kind) = c.carrying.filter(|&kind| Some(kind) == def.feed_resource && !c.carrying_food.expired(world.tick_count))
+    let Some(kind) = c.carrying.filter(|&kind| def.feeds.contains_key(&kind) && !c.carrying_food.expired(world.tick_count))
         else { interrupt_citizen_task(world, i, false); return };
     c.set_anim(AnimState::Fiddle, remaining == c.fiddle_seconds(&world.resources));
     if remaining > dt {
@@ -132,20 +184,11 @@ pub(crate) fn tend(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usize)
     //临时封路可能使牧羊人仍能绕行栏外，但饥饿的牲畜到不了原落点。
     let areas = FeedAreas::new(p, &world.terrain);
     let area = areas.area(cell);
-    if area == 0 || areas.supplied(cell) || !world.livestock.iter().any(|a| p.waiting_for_feed(a, &world.resources)
-        && areas.area(Vec3::from_array(a.pos).floor().as_ivec3()) == area) {
+    if !areas.needs_bag(p, cell, &world.livestock, &world.resources) {
         reroute_feed(world, i, budget);
         return;
     }
-    p.feed_piles.push(FeedPile { cell, servings: def.feed_servings });
-    //投料时把本区低于围食阈值的牲畜热量调到零，负热量也一并结算。
-    for animal in world.livestock.iter_mut().filter(|a| a.pasture_id == pasture_id && !a.stray && !a.following()) {
-        let at = Vec3::from_array(animal.pos).floor().as_ivec3();
-        if animal.calories < world.resources.animal_work.feed_gather_below && !animal.is_egg(&world.resources)
-            && p.contains(at) && areas.area(at) == area {
-            animal.calories = 0.0;
-        }
-    }
+    p.scatter_feed(&areas, &mut world.livestock, &world.resources, FeedPile::open(cell, def, kind));
     c.take_hand_cargo();
     world.ledger.mark_dirty();
     c.task = CitizenTask::Idle;

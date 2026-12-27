@@ -108,10 +108,7 @@ impl GameWorld {
         }
         let cost = sold.len() as u32 * first.price;
         if let Some((buyer, ..)) = order {
-            let cells = self.landing_cells(buyer, self.resources.shop_rules().settings.shelf_delivery_radius);
-            for (item, cell) in sold.into_iter().zip(cells.into_iter().cycle()) {
-                self.place_trade_item(buyer, cell, item);
-            }
+            self.receive_trade(buyer, sold, self.resources.shop_rules().settings.shelf_delivery_radius);
             self.set_player_gold(buyer, budget - cost);
         }
         self.set_player_gold(owner, seller_gold + cost);

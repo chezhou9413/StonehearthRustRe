@@ -119,7 +119,10 @@ pub(crate) fn rotate(p: Vec3, degrees: i32) -> Vec3 {
 impl ResourceCatalog {
     //偶数宽度的配件以格线为轴，奇数宽度以格心为轴。物品和蓝图共用相同偏移。
     pub fn fixture_position(&self, uri: &str, center: Vec3, yaw: f32) -> Vec3 {
-        let Some(meta) = self.find(uri).map(|id| &self.get(id).meta) else { return center };
+        let Some(id) = self.find(uri) else { return center };
+        //栽下的幼株以目标格心为根部，预览和待安装模型也不随枝叶的占地偏移。
+        if self.vanilla.as_ref().is_some_and(|v| v.landmarks.saplings.contains_key(&id)) { return center; }
+        let meta = &self.get(id).meta;
         let Some(spec) = &meta.furniture else { return center };
         //静态网格的原点在底面中央，按旋转后的实际占地对齐。带骨架和门轴的模型保留原始枢轴。
         if !spec.static_pivot && spec.workshop.is_none() && !spec.is_portal && spec.door.is_none() && meta.siege_gizmo.is_none()

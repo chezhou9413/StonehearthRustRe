@@ -104,7 +104,7 @@ impl GameWorld {
 
     //单机与联机统一按所属城镇处理委任和撤回，换装完成后不再退还已装备的信物。
     pub fn request_promotion(&mut self, owner: u8, citizen_id: u32, request: PromotionRequest) -> Result<(), String> {
-        let i = self.citizens.iter().position(|c| c.id == citizen_id && c.owner == owner)
+        let i = self.owned_citizen_index(owner, citizen_id)
             .ok_or(lang::tr("sim.promotion_rules.only_hearthlings_city_appointed"))?;
         let c = &self.citizens[i];
         match request {
@@ -113,7 +113,6 @@ impl GameWorld {
                     return Err(lang::tr("sim.promotion_rules.original_assignment_terminated_reassigned_cannot").into());
                 }
                 self.withdraw_promotion(i);
-                Ok(())
             }
             PromotionRequest::Appoint(job) => {
                 if JobId::from_index(&self.resources, job.index()) != Some(job) { return Err(lang::tr("sim.promotion_rules.occupational_number_does_match_current").into()); }
@@ -126,9 +125,9 @@ impl GameWorld {
                 } else {
                     self.change_job_immediately(i, job)?;
                 }
-                Ok(())
             }
         }
+        Ok(())
     }
 
     //无需领取工具时，在原地结束旧任务并换装。

@@ -48,7 +48,7 @@ impl GameWorld {
 
     //部署和收起由所属玩家指挥，战斗结束时收起实物。
     pub(crate) fn deploy_pavise(&mut self, owner: u8, id: u32, deploy: bool) {
-        let Some(index) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) else { return };
+        let Some(index) = self.owned_citizen_index(owner, id) else { return };
         let c = &self.citizens[index];
         if deploy && (c.is_incapacitated() || !matches!(c.task, CitizenTask::Fight { target: Some(_), .. })
             || c.attachments(self, GearSlot::Pavise).is_none_or(|a| a.pavise.is_none())) { return; }

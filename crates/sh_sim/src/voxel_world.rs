@@ -610,32 +610,8 @@ impl VoxelWorld {
                 chunk
             });
 
-        Self {
-            layers: None,
-            rock_layers: bp.rock_layers,
-            water_level,
-            sea_gates,
-            updrafts,
-            ceiling_y,
-            chunks,
-            surface_cache: solid_heights.into_iter().map(|h| [h as u16; 2]).collect(),
-            skyline_dirty: 0..cell_count,
-            interior_cells: HashSet::new(),
-            interior_revision: 0,
-            scenery_footprints: Vec::new(),
-            reveal_shapes: HashMap::new(),
-            deposits: Vec::new(),
-            known_ores: Vec::new(),
-            entity_occupancy: HashMap::new(),
-            door_cells: HashMap::new(),
-            hostile_barriers: HashMap::new(),
-            pasture_barriers: HashSet::new(),
-            window_cells: HashMap::new(),
-            nav_revision: 1,
-            nav_columns: vec![1; chunks_x * chunks_z],
-            nav_changes: Vec::new(),
-            road_cells: 0,
-        }
+        let heights = solid_heights.into_iter().map(|h| [h as u16; 2]).collect();
+        Self::from_chunks(chunks, heights, bp.rock_layers, water_level, ceiling_y, sea_gates, updrafts)
     }
 
     //生成供居民压力测试使用的超平坦草原。
@@ -694,16 +670,17 @@ impl VoxelWorld {
                 chunk
             });
 
+        Self::from_chunks(chunks, heights, RockLayers::default(), water_level, size_y, Vec::new(), Vec::new())
+    }
+
+    //普通地图与平地共用占地和导航索引，首帧按生成的地表列刷新天际线。
+    fn from_chunks(chunks: World<VoxelChunk>, surface_cache: Vec<[u16; 2]>, rock_layers: RockLayers,
+        water_level: i32, ceiling_y: i32, sea_gates: Vec<IVec2>, updrafts: Vec<IVec2>) -> Self {
+        let grid = chunks.grid();
         Self {
-            water_level,
-            sea_gates: Vec::new(),
-            updrafts: Vec::new(),
-            ceiling_y: (chunks_y * CHUNK_SIZE) as i32,
-            chunks,
-            layers: None,
-            rock_layers: RockLayers::default(),
-            surface_cache: heights,
-            skyline_dirty: 0..size_x * size_z,
+            layers: None, rock_layers, water_level, sea_gates, updrafts, ceiling_y, chunks,
+            skyline_dirty: 0..surface_cache.len(),
+            surface_cache,
             interior_cells: HashSet::new(),
             interior_revision: 0,
             scenery_footprints: Vec::new(),
@@ -716,7 +693,7 @@ impl VoxelWorld {
             pasture_barriers: HashSet::new(),
             window_cells: HashMap::new(),
             nav_revision: 1,
-            nav_columns: vec![1; chunks_x * chunks_z],
+            nav_columns: vec![1; grid.x * grid.z],
             nav_changes: Vec::new(),
             road_cells: 0,
         }

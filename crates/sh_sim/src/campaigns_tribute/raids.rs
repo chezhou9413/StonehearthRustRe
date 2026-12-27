@@ -22,6 +22,10 @@ impl GameWorld {
             self.stop_tribute(owner);
             return;
         };
+        if done > 0 && self.tick_count < self.town(owner).raid_rest_until {
+            self.wait_tribute(owner, Stage::Raids(done), rules.check_hours);
+            return;
+        }
         let (id, center) = (camp.id, camp.center);
         let has_space = camp.free_stores().next().is_some();
         let available: Vec<_> = rules.raids.iter().enumerate().filter(|(_, r)| {
@@ -38,6 +42,7 @@ impl GameWorld {
             self.wait_tribute(owner, Stage::Raids(done), rules.check_hours);
             return;
         }
+        self.mark_raid(owner);
         self.towns[owner as usize].story.tribute.raid_runs[index] = run;
         self.new_raid_party(owner, id, Source::Chief(index, done + 1), rules.cleanup_hours);
         if done + 1 >= rules.raid_count {
@@ -52,10 +57,12 @@ impl GameWorld {
     //谈判期间停止派遣，回营时仍按出发营地存入赃物。
     pub(crate) fn send_wild_raid(&mut self, owner: u8, id: u32, kind: Kind, index: usize, rules: &Sorties, waves: &mut Vec<CampRaider>) {
         let Some(camp) = self.enemy_camps.iter().find(|c| c.id == id) else { return };
+        if self.tick_count < self.town(owner).raid_rest_until { return; }
         let raid = &rules.missions[index].1;
         if self.towns[owner as usize].story.tribute.invasion.parley || camp.peaceful_truce || camp.alive_props() == 0
             || raid.mission.require_free_stockpile_space && camp.free_stores().next().is_none() { return; }
         if self.queue_raid_members(id, camp.center, raid, 1, waves) {
+            self.mark_raid(owner);
             self.new_raid_party(owner, id, Source::Wild(kind, index), [rules.cleanup, 0.0]);
         }
     }

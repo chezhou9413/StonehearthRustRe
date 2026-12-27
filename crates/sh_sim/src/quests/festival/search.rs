@@ -87,7 +87,7 @@ impl GameWorld {
         search.items.retain_mut(|item| {
             if !item.requested { return true; }
             let Some(pos) = ground(self, item.cell) else { return true };
-            if let Some(id) = item.collector && let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) {
+            if let Some(id) = item.collector && let Some(i) = self.owned_citizen_index(owner, id) {
                 let c = &self.citizens[i];
                 if (c.pos.floor().as_ivec3() - pos).length_squared() <= 1 && !c.is_incapacitated() {
                     if let Some(key) = &hunt.statistic { self.record_stat(i, key, 1); }

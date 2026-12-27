@@ -32,6 +32,9 @@ pub(super) struct Walker {
     pos: [f32; 3],
     yaw: f32,
     facing: Vec3,
+    //只有房主推进短暂的转身，存档与客机只需实际朝向。
+    #[serde(skip)]
+    shop_turn: f32,
     speed: f32,
     population: String,
     climate: crate::weather_events::NpcClimate,
@@ -86,19 +89,24 @@ impl Walker {
         let id = world.alloc_entity_id();
         let def = &world.resources.encounters.visitors[model];
         let pos = foot(start);
-        Self { id, model: model.into(), meeting, pos: pos.to_array(), yaw: 0.0, facing: pos, outfit: None,
+        Self { id, model: model.into(), meeting, pos: pos.to_array(), yaw: 0.0, facing: pos, shop_turn: 0.0, outfit: None,
             population: def.population.clone(), climate: Default::default(),
             speed: f32::from(def.speed) * crate::animal_work::SPEED_UNIT, scale: f32::from(def.scale_millis) * 0.001,
             goal: start, path: VecDeque::new(), time: 0.0, lead: false, refusal: None, stay: None }
     }
 
-    //商人面向摊位，营地成员面向营火。
+    //只更新可行路线。途中遇到施工改道时保留当前姿势和动作时钟。
+    fn plan_route(&mut self, world: &GameWorld, start: IVec3) {
+        self.path = find_path(&world.terrain, start, self.goal).unwrap_or_default().into();
+    }
+
+    //行走时看向下一格，抵达后再转向接待点。
     pub(super) fn walk_to(&mut self, world: &GameWorld, goal: IVec3, facing: Vec3) {
         self.goal = goal;
         self.facing = facing;
         self.time = 0.0;
         let start = Vec3::from_array(self.pos);
-        self.path = find_path(&world.terrain, start.floor().as_ivec3(), goal).unwrap_or_default().into();
+        self.plan_route(world, start.floor().as_ivec3());
         let look = self.path.front().copied().map_or(facing, foot) - start;
         self.yaw = look.x.atan2(look.z);
     }
@@ -113,6 +121,23 @@ impl Walker {
         self.path = route.into();
         self.time = 0.0;
         self.meeting = Meeting::Leaving(f32::from(minutes) * SIM_SECONDS_PER_HOUR / 60.0);
+    }
+
+    //招呼与待机动作分别计时，小角度变化不用转动整个身体。
+    fn attend_shop(&mut self, world: &mut GameWorld, owner: u8, previous: f32, dt: f32) {
+        const INTERVAL: f32 = 10.0;
+        if let Meeting::Shop(id) = self.meeting
+            && (previous / INTERVAL) as u32 != (self.time / INTERVAL) as u32
+            && let Some(yaw) = world.merchant_facing(owner, id, Vec3::from_array(self.pos), self.facing) {
+            let delta = crate::walk::yaw_delta(self.yaw, yaw);
+            if delta.abs() >= 12.0_f32.to_radians() { self.shop_turn = delta; }
+        }
+        if self.shop_turn == 0.0 { return; }
+        //每秒最多转九十度，接近目标时减速停稳。
+        let limit = (self.shop_turn.abs() * 5.0).clamp(0.2, std::f32::consts::FRAC_PI_2) * dt;
+        let step = self.shop_turn.clamp(-limit, limit);
+        self.yaw += step;
+        self.shop_turn -= step;
     }
 
     //步行、问候和逗留共用模拟时钟，暂停时保持原姿势。
@@ -146,6 +171,7 @@ impl Walker {
 
     //原路被施工截断时只重算这次失效的路径，避免在不可达处反复寻路。
     fn advance(&mut self, world: &mut GameWorld, owner: u8, dt: f32) -> bool {
+        let previous = self.time;
         self.time += dt;
         let speed = self.speed * self.climate.update(world, &self.population, self.pos, self.outfit.as_ref());
         if let Some(mut stay) = self.stay.take() {
@@ -165,11 +191,8 @@ impl Walker {
         }
         if self.path.is_empty() {
             let p = Vec3::from_array(self.pos).floor().as_ivec3();
-            if let Meeting::Shop(id) = self.meeting && self.time >= 5.0 {
-                if let Some(yaw) = world.merchant_facing(owner, id, Vec3::from_array(self.pos), self.facing) {
-                    self.yaw = yaw;
-                }
-                self.time = 1.5;
+            if matches!(self.meeting, Meeting::Shop(_) | Meeting::Offer(_)) {
+                self.attend_shop(world, owner, previous, dt);
             }
             let y = world.terrain.landing_y(p);
             if y > 0 && y < p.y {
@@ -178,7 +201,11 @@ impl Walker {
             }
             return true;
         }
-        step_along_voxel_path(&world.terrain, &mut self.pos, &mut self.yaw, &mut self.path, speed, dt);
+        let mut heading = self.yaw;
+        step_along_voxel_path(&world.terrain, &mut self.pos, &mut heading, &mut self.path, speed, dt);
+        //来客过弯和离场时沿短弧转身，转速高于站定招呼客人时的转速。
+        let limit = std::f32::consts::TAU * dt;
+        self.yaw += crate::walk::yaw_delta(self.yaw, heading).clamp(-limit, limit);
         self.focus(world);
         if self.path.is_empty() {
             let p = Vec3::from_array(self.pos);
@@ -189,12 +216,17 @@ impl Walker {
                 self.goal = exit;
                 self.path = path.into();
             } else if start != self.goal {
-                self.walk_to(world, self.goal, self.facing);
+                self.plan_route(world, start);
             } else {
                 self.time = 0.0;
                 let look = self.facing - p;
-                self.yaw = look.x.atan2(look.z);
-                if let Meeting::Shop(id) = self.meeting { world.open_stall(id); }
+                let yaw = look.x.atan2(look.z);
+                if matches!(self.meeting, Meeting::Shop(_) | Meeting::Offer(_)) {
+                    self.shop_turn = crate::walk::yaw_delta(self.yaw, yaw);
+                    if let Meeting::Shop(id) = self.meeting { world.open_stall(id); }
+                } else {
+                    self.yaw = yaw;
+                }
             }
         }
         true
@@ -330,7 +362,8 @@ impl GameWorld {
                     self.camp_ground(q.x, q.z, q.y, |r| r == region).map(|(pos, _)| pos)
                 }) {
                     goal = Vec3::from_array(pos).floor().as_ivec3();
-                    facing = foot(p);
+                    //摊位在身后，开张和无人驻足时都朝过道。
+                    facing = foot(goal) + (goal - p).as_vec3();
                     break;
                 }
             }

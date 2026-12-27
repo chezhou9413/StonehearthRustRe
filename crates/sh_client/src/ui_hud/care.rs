@@ -39,10 +39,14 @@ pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &'a Citizen)
         let label = lang::trf("ui.hud.social_consumption_normal", &[format_args!("{}", buff.label()), format_args!("{:.0}", rate * 100.0)]);
         states.push((super::status_icons::icon(buff, resources), label, 0.0));
     }
-    //职业被动与结算共用替换等级，换职后不再显示原职业的训练。
-    if c.golem.is_none() && let Some(job) = world.job_definition(c.owner, c.job) {
+    //与属性结算共用职业历史和替换等级，离职后只显示保留的训练。
+    for id in JobId::all(resources).filter(|_| c.golem.is_none()) {
+        let level = c.highest_level_for(id);
+        if id != c.job && level == 0 { continue; }
+        let Some(job) = world.job_definition(c.owner, id) else { continue };
         for perk in &job.perks {
-            if !perk.show_status || perk.level > c.job_level || perk.replaced_at.is_some_and(|lv| c.job_level >= lv) {
+            if !perk.show_status || id != c.job && perk.retained.is_none()
+                || perk.level > level || perk.replaced_at.is_some_and(|lv| level >= lv) {
                 continue;
             }
             if let Some(icon) = perk.icon_path.as_deref() {
@@ -58,13 +62,8 @@ pub(crate) fn derived_states<'a>(world: &'a GameWorld, c: &'a Citizen)
 //按钮计数和绘制共用同一判断，已经卧床的伤员不再接受救援命令。
 pub(crate) fn rescue_command(c: &Citizen, owner: u8) -> Option<&'static str> {
     if c.owner != owner || !c.is_incapacitated() || c.anim_state == AnimState::SleepFlat { return None; }
-    Some(match (c.rescue_requested, c.recuperating_on_ground, c.anim_state == AnimState::Carried) {
-        (true, _, true) => lang::tr("ui.hud.cancel_escort_team_will_drop"),
-        (true, true, _) => lang::tr("ui.hud.cancel_transfer_continue_rest_ground"),
-        (true, false, _) => lang::tr("ui.hud.cancel_rescue_wounded_will_continue"),
-        (false, true, _) => lang::tr("ui.hud.call_mates_transfer_empty_bed"),
-        (false, false, _) => lang::tr("ui.hud.emergency_rescue_call_escort_bed"),
-    })
+    Some(if c.recuperating_on_ground { lang::tr("ui.hud.call_mates_transfer_empty_bed") }
+        else { lang::tr("ui.hud.emergency_rescue_call_escort_bed") })
 }
 
 //居民健康与护理状态展示文本
@@ -287,7 +286,7 @@ pub(super) fn patient<'a>(world: &'a GameWorld, c: &Citizen) -> Option<&'a Citiz
         CitizenTask::Rescue { target_citizen_id, .. } => target_citizen_id,
         _ => return None,
     };
-    world.citizens.iter().find(|p| p.id == id && (p.owner == c.owner || matches!(c.task, CitizenTask::ClericCare { .. })))
+    world.citizens.by_id(id).filter(|p| p.owner == c.owner || matches!(c.task, CitizenTask::ClericCare { .. }))
 }
 
 //点伤员查看救助者，点救助者查看当前取药点或安置位置。按住 Shift 可以直接回到伤员。
@@ -308,10 +307,8 @@ pub(super) fn destination(world: &GameWorld, c: &Citizen, helper: Option<&Citize
     match c.task {
         CitizenTask::HealPatient { pickup: Some(p), .. } => match p.target() {
             PickupTarget::Container(id) => fixture(id, false),
-            PickupTarget::Ground(id) => world.dropped_items.iter().find(|d| d.id == id
-                && d.reserved_by == Some(c.id) && Some(d.kind) == c.treatment_item() && !d.food.expired(world.tick_count))
+            PickupTarget::Ground(id) => world.dropped_items.by_id(id).filter(|d| d.reserved_by == Some(c.id) && Some(d.kind) == c.treatment_item() && !d.food.expired(world.tick_count))
                 .map(|d| (d.pos, Some(SelectedTarget::DroppedItem(id)), lang::tr("ui.hud.click_locator"))),
-            PickupTarget::Camp => None,
         },
         CitizenTask::Rescue { stage: 0, .. } | CitizenTask::ClericCare { .. } => injured(),
         CitizenTask::SeekBed { bed_id: id, .. } | CitizenTask::Sleep { bed_id: Some(id), .. }

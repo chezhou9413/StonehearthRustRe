@@ -15,6 +15,20 @@ use crate::voxel_world::VoxelWorld;
 pub struct FeedPile {
     pub cell: IVec3,
     pub servings: u8,
+    #[serde(default)]
+    pub alternate: Option<crate::ResourceId>,
+}
+
+impl FeedPile {
+    //默认饲料由牧场指定，替代饲料保留原袋的资源编号。
+    pub(super) fn open(cell: IVec3, def: &PastureAnimalDef, kind: crate::ResourceId) -> Self {
+        Self { cell, servings: def.feeds[&kind].servings, alternate: (Some(kind) != def.feed_resource).then_some(kind) }
+    }
+
+    //取食和渲染共用本堆饲料的定义。
+    pub fn food(self, def: &PastureAnimalDef) -> &sh_assets::vanilla::PastureFeed {
+        &def.feeds[&self.alternate.or(def.feed_resource).unwrap()]
+    }
 }
 
 //被牧羊人接管的动物不会同时执行觅食和闲逛。

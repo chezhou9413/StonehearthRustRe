@@ -15,6 +15,9 @@ use crate::ui_game_skin::{
 };
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, ui_icon_contain};
 
+mod categories;
+use categories::Group;
+pub(crate) use categories::NOTICE_CATEGORIES;
 mod controls;
 mod list;
 pub(super) use controls::*;
@@ -35,8 +38,8 @@ pub(crate) fn pulse(age: f32) -> f32 {
 pub(crate) struct Notifications {
     slots: [Option<(u32, f64)>; 2],
     pending: Vec<u32>,
-    filter: list::BulletinFilter,
-    search: String,
+    filter: [Group; 2],
+    search: [String; 2],
     last_rendered: Option<u32>,
 }
 
@@ -47,13 +50,19 @@ impl Notifications {
     }
 
     //只确认本人的横幅展示，保留公告正文。切回完整通知时不会补弹积压的消息。
-    pub(crate) fn silence_routine(&mut self, world: &GameWorld, owner: u8, actions: &mut UiActions) {
+    pub(crate) fn silence_routine(&mut self, world: &GameWorld, owner: u8, settings: &crate::settings::GameSettings, actions: &mut UiActions) {
         for b in &world.bulletins {
             if !b.unshown_for(owner) && !self.slots.iter().flatten().any(|&(id, _)| id == b.id) { continue; }
-            if b.sticky() || b.raid_wave.is_some() || !b.choices.is_empty() || b.quest_id.is_some() { continue; }
+            if !Group::of(b).enabled(&settings.notification_categories) {
+                self.hide(b.id);
+                self.mark_shown(b, owner, actions);
+                continue;
+            }
+            if !settings.reduced_notifications || b.sticky() || b.raid_wave.is_some()
+                || b.kind == BulletinKind::Combat || !b.choices.is_empty() || b.quest_id.is_some() { continue; }
             //倒地求救和低血量共用居民警报，倒地时仍需提醒玩家安排救援。
             if b.is_alert() && let Some(id) = b.zoom_to_citizen
-                && world.citizens.iter().any(|c| c.id == id && c.is_incapacitated()) { continue; }
+                && world.citizens.by_id(id).is_some_and(|c| c.is_incapacitated()) { continue; }
             self.hide(b.id);
             self.mark_shown(b, owner, actions);
         }
@@ -126,7 +135,7 @@ fn raid_target(world: &GameWorld, b: &BulletinItem) -> Option<(u32, glam::Vec3)>
 pub(super) fn bulletin_focus_pos(world: &GameWorld, b: &BulletinItem) -> Option<glam::Vec3> {
     if let Some((_, pos)) = raid_target(world, b) { return Some(pos); }
     if let Some(id) = b.zoom_to_citizen
-        && let Some(c) = world.citizens.iter().find(|c| c.id == id)
+        && let Some(c) = world.citizens.by_id(id)
     {
         return Some(c.pos);
     }
@@ -137,7 +146,7 @@ pub(super) fn bulletin_focus_pos(world: &GameWorld, b: &BulletinItem) -> Option<
 //将镜头定位到公告对应的居民、营地或任务目标。
 pub(super) fn focus_bulletin(world: &GameWorld, b: &BulletinItem, actions: &mut UiActions) -> bool {
     if let Some(id) = b.zoom_to_citizen
-        && world.citizens.iter().any(|c| c.id == id)
+        && world.citizens.by_id(id).is_some()
     {
         actions.focus_citizen(world, id);
         return true;
@@ -245,7 +254,7 @@ impl UiState {
 impl UiActions {
     //通知引用居民本人，行走后仍能定位到最新位置。
     pub(crate) fn focus_citizen(&mut self, world: &GameWorld, id: u32) {
-        if let Some(c) = world.citizens.iter().find(|c| c.id == id) {
+        if let Some(c) = world.citizens.by_id(id) {
             self.focus_pos = Some(c.pos);
             self.select_target = Some(SelectedTarget::Citizen(id));
             self.extra_sfx.push(SfxKind::UiFocus);
@@ -258,8 +267,8 @@ fn icon(b: &BulletinItem) -> &'static str {
     if b.is_alert() { return "alert"; }
     match b.kind {
         BulletinKind::LevelUp | BulletinKind::Profession { promotion: false, .. } => "lvlup",
-        BulletinKind::Profession { promotion: true, .. } => "info",
-        BulletinKind::Shop | BulletinKind::Immigration | BulletinKind::Info => "info",
+        BulletinKind::Profession { promotion: true, .. } | BulletinKind::Shop | BulletinKind::Immigration
+        | BulletinKind::Info => "info",
         _ => "quest",
     }
 }

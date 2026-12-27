@@ -47,7 +47,7 @@ impl RunningState {
         }
         let entity = match (mode, target) {
             (ToolMode::PartyAttack, Some(SelectedTarget::Hostile(id))) => {
-                let Some(enemy) = self.world.hostiles.iter().find(|m| m.id == id && self.world.can_target_enemy(m)) else {
+                let Some(enemy) = self.world.hostiles.by_id(id).filter(|m| self.world.can_target_enemy(m)) else {
                     self.audio.play_ui(SfxKind::UiCancel);
                     return;
                 };
@@ -61,8 +61,7 @@ impl RunningState {
                 };
                 Some((id, prey.pos))
             }
-            (ToolMode::PartyDefend, Some(SelectedTarget::Citizen(id))) => self.world.citizens.iter()
-                .find(|c| c.id == id && c.owner == self.world.viewer).map(|c| (id, c.pos.to_array())),
+            (ToolMode::PartyDefend, Some(SelectedTarget::Citizen(id))) => self.world.citizens.by_id(id).filter(|c| c.owner == self.world.viewer).map(|c| (id, c.pos.to_array())),
             _ => None,
         };
         let ground = self.hover_hit.map(|hit| {

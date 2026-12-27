@@ -16,11 +16,19 @@ pub(crate) enum Source {
 }
 
 impl Source {
+    //按箱柜、物品和品质扣除预约，地面物品由实体本身记录预约人。
+    pub(crate) fn box_pickup(self, kind: ResourceId) -> Option<(u32, ResourceId, ItemQuality)> {
+        match self {
+            Self::Container(id, quality) => Some((id, kind, quality)),
+            Self::Ground(_) => None,
+        }
+    }
+
     //交接前按现有货源的实际占地复核站位，搬迁前的旧坐标不能继续取件。
     pub(crate) fn contact(self, world: &GameWorld, owner: u8, feet: IVec3) -> Option<glam::Vec3> {
         match self {
-            Self::Ground(id) => world.dropped_items.iter()
-                .find(|d| d.id == id && world.drop_owner(d) == Some(owner) && crate::hauling::within_haul_reach(feet, d.cell))
+            Self::Ground(id) => world.dropped_items.by_id(id)
+                .filter(|d| world.drop_owner(d) == Some(owner) && crate::scheduler::within_reach(feet, d.cell))
                 .map(|d| d.pos),
             Self::Container(id, _) => world.furniture.iter()
                 .find(|f| f.id == id && f.built && f.owner == owner && !f.should_restock
@@ -50,11 +58,12 @@ pub(super) fn move_unit(
 ) -> Option<CarriedItem> {
     let item = match source {
         Source::Ground(id) => {
-            let at = world
-                .dropped_items
-                .iter()
-                .position(|d| d.id == id && d.kind == kind && d.reserved_by == Some(who) && quality.is_none_or(|q| q == d.quality)
-                    && d.build_voxels == build_voxels && (build_voxels > 0 || world.intact_unit(d)))?;
+            let at = world.dropped_items.index_of(id)?;
+            let d = &world.dropped_items[at];
+            if d.kind != kind || d.reserved_by != Some(who) || quality.is_some_and(|q| q != d.quality)
+                || d.build_voxels != build_voxels || (build_voxels == 0 && !world.intact_unit(d)) {
+                return None;
+            }
             world.remove_ground_item(at).as_carried()
         }
         Source::Container(id, grade) => {
@@ -152,7 +161,7 @@ fn route_matching(
         return None;
     };
     if let Source::Ground(id) = source {
-        world.dropped_items.iter_mut().find(|d| d.id == id)?.reserved_by = Some(who);
+        world.dropped_items.by_id_mut(id)?.reserved_by = Some(who);
     }
     Some((source, kind, voxels, grade, path))
 }

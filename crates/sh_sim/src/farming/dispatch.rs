@@ -186,7 +186,7 @@ pub(crate) fn pick_field(
 
 //已经够得到就留在原地，否则只选择连通的作业站位。
 pub(super) fn reachable_stands(world: &GameWorld, start: IVec3, target: IVec3) -> Vec<IVec3> {
-    if super::work::within_reach(start, target) && world.terrain.is_walkable(start.x, start.y, start.z) {
+    if crate::scheduler::within_reach(start, target) && world.terrain.is_walkable(start.x, start.y, start.z) {
         return vec![start];
     }
     let mut goals = adjacent_preferred_cells(&world.terrain, target);

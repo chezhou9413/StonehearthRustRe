@@ -466,7 +466,7 @@ impl GameWorld {
             if let Some(rid) = self.resources.find(item_key) {
                 lots.push((rid, *qty as usize, ItemQuality::Normal));
             } else {
-                *self.reserve_entry(owner, item_key) += *qty;
+                self.add_reserve(owner, item_key.clone(), *qty);
             }
         }
         self.land_supplies(owner, self.resources.vanilla.as_ref().unwrap().embark.gift_radius, &lots);
@@ -657,15 +657,15 @@ impl GameWorld {
 
     //建旗、炉火和纪念碑分别由城镇发展想法提供四天幸福度。
     pub(crate) fn grant_town_progression_thought(&mut self, owner: u8, tier: u8) {
-        let (key, label, bonus) = match tier {
-            1 => ("stonehearth:thoughts:town:progression:outpost", "i18n(sim.quests.establishment_outposts)", 10),
-            2 => ("stonehearth:thoughts:town:progression:settlement", "i18n(sim.quests.village_establishment)", 15),
-            3 => ("stonehearth:thoughts:town:progression:town", "i18n(sim.quests.establishment_towns)", 20),
+        let key = match tier {
+            1 => "stonehearth:thoughts:town:progression:outpost",
+            2 => "stonehearth:thoughts:town:progression:settlement",
+            3 => "stonehearth:thoughts:town:progression:town",
             _ => return,
         };
-        let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
+        let catalog = self.resources.thoughts();
         for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != CitizenRace::Construct) {
-            crate::survival::add_vanilla_thought(c, catalog, key, label, bonus, 96.0);
+            crate::survival::add_vanilla_thought(c, catalog, key, 96.0);
         }
     }
 

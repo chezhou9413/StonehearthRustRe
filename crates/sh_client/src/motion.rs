@@ -203,7 +203,7 @@ impl RenderMotion {
             self.citizens.insert(c.id, index);
             let Some((job, _, order)) = craft_action(world, c, None) else { continue };
             if world.walk_response(c).is_some() { continue; }
-            let recipe = world.workshop_recipe(c.owner, job, &order.recipe_id).and_then(|r| r.source_id);
+            let recipe = world.workshop_recipe(c.owner, job, &order.recipe_id).map(|r| r.source_id);
             self.crafts.insert(c.id, ((order.id, order.completed), recipe.map(|r| r.0 as usize)));
             let Some(bench) = order.bench_id.filter(|_| order.on_bench()) else { continue };
             let age = craft_age(c, self.sample(c.id, Pose::citizen(c)).anim_time);
@@ -316,8 +316,7 @@ impl RenderMotion {
         let max_distance_sq = if catching_up { 256.0 } else { 64.0 };
         if old.pos.distance_squared(now.pos) > max_distance_sq { return now; }
         now.pos = old.pos.lerp(now.pos, t);
-        let turn = (now.yaw - old.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        now.yaw = old.yaw + turn * t;
+        now.yaw = sh_sim::walk::lerp_yaw(old.yaw, now.yaw, t);
         //同一动作重新起手时，上一段的末帧才是过渡起点，不能沿用更早的混合进度。
         let restarted = now.anim_time < old.anim_time && now.prev_anim_state == old.anim_state && now.anim_blend < 1.0;
         let same = old.anim_state == now.anim_state && !restarted;

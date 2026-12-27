@@ -112,8 +112,7 @@ impl GameWorld {
         };
         if cells.len() != stock.len() { return Err(lang::tr("sim.stress_world.test_site_did_have_enough").to_owned()); }
         for ((kind, quality), cell) in stock.into_iter().zip(cells) {
-            let i = place_owned_resource(self, kind, cell, None, Some(0));
-            self.dropped_items[i].quality = quality;
+            place_owned_resource(self, kind, cell, quality, Some(0));
         }
         Ok(())
     }

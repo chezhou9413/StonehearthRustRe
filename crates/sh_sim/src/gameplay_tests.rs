@@ -11,7 +11,7 @@ fn settlement(count: usize) -> GameWorld {
     let config = ModConfig { active_order: CORE_ORDER.map(str::to_owned).into(), ..Default::default() };
     let (db, locales) = AssetDatabase::load(&paths, "zh-CN", Some(&config), None, &mut Progress::new(&mut |_, _| {})).unwrap();
     locales.commit();
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources, db.crops);
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources, db.crops);
     world.is_camp_placed = true;
     for i in 0..count {
         world.spawn_single_citizen(0, format!("居民{i}"), "工人".into()).unwrap();
@@ -100,7 +100,7 @@ fn ore_to_stockpile() {
     for x in 5..11 {
         for z in 5..11 {
             let p = IVec3::new(x, top, z);
-            crate::scheduler::place_owned_resource(&mut world, ore, p, None, Some(0));
+            crate::scheduler::place_owned_resource(&mut world, ore, p, Default::default(), Some(0));
             for y in base.y..top { world.set_terrain_voxel(p.with_y(y), VoxelMaterial::Air); }
         }
     }

@@ -50,12 +50,15 @@ impl GameWorld {
         if c.hp <= 0.0 || matches!(c.task, CitizenTask::Panic { .. })
             || c.conditions(&self.resources).any(|(d, _, _)| d.cannot_panic) { return; }
         let job = self.job_work(c);
-        let Some(actions) = job.panic else { return };
+        let mining = matches!(c.task, CitizenTask::MineWork { .. });
+        let actions = if mining {
+            JobPanic { avoid: true, flee: true, cower: true, threshold: None }
+        } else if let Some(actions) = job.panic { actions } else { return };
         let Some(j) = self.hostiles.index_of(attacker) else { return };
         let enemy = &self.hostiles[j];
         if enemy.hp <= 0.0 || self.hostile_at_truce(enemy) { return; }
         let rules = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.we_need_rules_engagement_when").constants.battle.panic;
-        if !job.is_combat || c.hp <= c.max_hp * actions.threshold.unwrap_or(rules.threshold)
+        if mining || !job.is_combat || c.hp <= c.max_hp * actions.threshold.unwrap_or(rules.threshold)
             || self.spatial.battle_menace[j] > c.courage(self)
         {
             self.begin_panic(i, j, actions, rules);
@@ -132,6 +135,17 @@ impl GameWorld {
             .find_map(|dir| direct_route(&self.terrain, start, dir * rules.flee_distance, rules.min_path_sq))
     }
 
+    //直线退路被矿壁截断时沿弯道、台阶和梯子脱离，避开攻击者脚下的格子。
+    fn tunnel_escape(&self, start: IVec3, at: Vec3, rules: PanicRules) -> Option<VecDeque<IVec3>> {
+        let enemy = at.floor().as_ivec3();
+        let distance = (start - enemy).length_squared();
+        let radius = rules.flee_distance.ceil() as i32;
+        crate::pathfinder::nearby_path(&self.terrain, start,
+            |_, p| p != enemy && (p - start).abs().max_element() <= radius,
+            |p| (p - start).length_squared() as f32 > rules.min_path_sq && (p - enemy).length_squared() > distance
+                && !self.terrain.is_ladder(p.x, p.y, p.z)).map(Into::into)
+    }
+
     //空路径代表原地蜷缩，两个动作都不可用时继续当前任务。
     fn panic_path(&mut self, start: IVec3, at: Vec3, actions: JobPanic, rules: PanicRules) -> Option<VecDeque<IVec3>> {
         let can_cower = actions.cower && !self.terrain.is_ladder(start.x, start.y, start.z);
@@ -147,13 +161,16 @@ impl GameWorld {
         let c = &self.citizens[i];
         if c.is_incapacitated() || c.golem.is_some() || self.campaigns.titan.snared(c.id) || self.on_expedition(c)
             || c.buffs.has(BuffKind::Furious) || c.buffs.has(BuffKind::Lightning)
-            || matches!(c.task, CitizenTask::Panic { .. } | CitizenTask::Teleport { .. }
+            || matches!(c.task, CitizenTask::Panic { .. } | CitizenTask::Rescue { .. } | CitizenTask::Teleport { .. }
                 | CitizenTask::DepartTown { .. } | CitizenTask::Promoting { .. } | CitizenTask::CollectTool(_))
         { return; }
         let Some(start) = self.departure_cell(i) else { return };
         let threat = self.hostiles[j].id;
         let at = Vec3::from_array(self.hostiles[j].pos);
-        let Some(route) = self.panic_path(start, at, actions, rules) else { return };
+        let route = if matches!(c.task, CitizenTask::MineWork { .. }) {
+            //挖掘遇袭优先撤离，确实无路时也先停下挖掘。
+            self.escape_route(start, at, rules).or_else(|| self.tunnel_escape(start, at, rules)).unwrap_or_default()
+        } else if let Some(route) = self.panic_path(start, at, actions, rules) { route } else { return };
         let cower = route.is_empty();
 
         //仇恨表只保存威慑之外的增量。开始惊逃时只降低这名敌人对该居民的总仇恨。

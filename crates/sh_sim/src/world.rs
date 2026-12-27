@@ -7,13 +7,13 @@ use glam::{IVec2, IVec3, Vec3};
 use sh_assets::building_template::CompiledBlueprint;
 use sh_assets::defs::{CropCatalog, CropId, ResourceCatalog, ResourceId};
 use sh_assets::event_rules::Trigger;
-use sh_assets::palette::{BiomeKind, Climate, Season};
+use sh_assets::palette::{BiomeKind, Season};
 
 use crate::building::{ConstructionPhase, ConstructionSite, PlacedFurniture};
 use crate::calendar::{FIXED_TICK_DT, GameCalendar};
 use crate::campaigns::{CampaignState, EnemyCamp};
 use crate::combat::{
-    CombatProjectile, EquippedGear, HostileUnit, citizen_max_hp,
+    CombatProjectile, HostileUnit,
 };
 use crate::crafting::WorkshopQueue;
 use crate::ecology::{
@@ -21,7 +21,7 @@ use crate::ecology::{
     WildCritter,
 };
 use crate::embark::{
-    CitizenGender, EmbarkConfig, GameModeKind, KingdomKind, LoadoutKind, RosterMember, TraitId,
+    CitizenGender, EmbarkConfig, GameModeKind, KingdomKind, RosterMember, TraitId,
 };
 use crate::reembark::ReEmbarkCrew;
 use crate::entity::{
@@ -29,7 +29,7 @@ use crate::entity::{
     WorldProp,
 };
 use crate::farming::{FarmPlotCell, FarmPlotState, FarmZone, GrowthIndex};
-use crate::jobs::{JobId, WorkOrderFlags};
+use crate::jobs::JobId;
 use crate::mining::{MiningZone, StandaloneLadder, TrappingZone};
 use crate::multiplayer::{
     ChatMessage, ConnectedPlayer, MapSignalPing, MultiplayerSettings, PlayerTradeOffer,
@@ -58,8 +58,6 @@ mod vegetation;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PendingEmbarkData {
     pub roster: Vec<RosterMember>,
-    pub loadout: LoadoutKind,
-    #[serde(default)]
     pub loadout_key: String,
     pub supplies: Option<crate::embark::Supplies>,
     pub banner_buff_idx: u8,
@@ -104,7 +102,7 @@ pub struct GameWorld {
     pub calendar: GameCalendar,
     //仅供客户端显示本地城镇，服务端归属始终取命令发送人。
     pub viewer: u8,
-    pub crafted_items: HashMap<String, u32>,
+    pub(crate) crafted_items: std::collections::BTreeMap<String, u32>,
     //署名只追加不覆盖，居民改名、离开或去世不会改变旧物品。
     pub(crate) maker_names: Vec<crate::storage::ItemAuthor>,
     pub workshops: Vec<WorkshopQueue>,
@@ -188,6 +186,8 @@ pub struct GameWorld {
     pub(crate) stockpile_lookup: crate::pathfinder::FastMap<IVec3, usize>,
     pub(crate) farm_lookup: crate::pathfinder::FastMap<IVec3, u32>,
     pub dispatch_cursor: usize,
+    //无人能接货时短暂合并重复查仓，新散货或空位会立即唤醒搬运。
+    pub(crate) next_haul_review: u64,
     //每座城只保留一份等待重新派工的职业集合，由下一轮派工取走。
     pub(crate) job_requests: Vec<crate::jobs::JobSet>,
     //本轮额外通知的闲工人数。实际工作与预约仍由采集点、矿区和货物保存。
@@ -236,8 +236,29 @@ impl GameWorld {
         Self::with_terrain(cfg, resources, crops, VoxelWorld::generate_superflat(2, 1, 2))
     }
 
-    //初始化与地形尺寸无关的城镇状态。
+    //正常开局按王国物资、日历和种子生成预报。
     pub(crate) fn with_terrain(cfg: &EmbarkConfig, resources: Arc<ResourceCatalog>, crops: Arc<CropCatalog>, terrain: VoxelWorld) -> Self {
+        let data = resources.vanilla.as_ref().expect_text("sim.embark.camping_needs_kingdom_package_catalogue");
+        let pack = cfg.selected_loadout(data);
+        let gold = cfg.supplies.as_ref().map_or_else(|| pack.starting_gold(), |s| s.gold);
+        let mut world = Self::empty_town(cfg, resources, crops, terrain, gold);
+        world.rng_state = cfg.world_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        world.towns[0].init_kingdom_crops(&world.resources, cfg.kingdom, cfg.kingdom_profile);
+        if cfg.kingdom_profile.is_none() { world.tutorial = crate::tutorial::IntroTutorial::new(cfg.kingdom); }
+        let starts = world.season_starts();
+        for day in 1..=3 {
+            let (kind, variant) = world.forecast_for_day(day, starts);
+            world.weather_forecast[day as usize - 1] = kind;
+            world.weather_events.variants[day as usize] = variant;
+        }
+        world
+    }
+
+    //城镇、派工索引和实体容器在正常地图与压力测试中共用同一份初始状态。
+    pub(crate) fn empty_town(cfg: &EmbarkConfig, resources: Arc<ResourceCatalog>, crops: Arc<CropCatalog>,
+        terrain: VoxelWorld, starting_gold: u32) -> Self {
+        let data = resources.vanilla.as_ref().expect_text("sim.world.production_forecasts_requires_eco_catalogue");
+        let calendar = GameCalendar::starting_on(data.ecology.biome(cfg.biome).season_config(cfg.starting_season).start_day);
         let cx = terrain.size_x() / 2;
         let cz = terrain.size_z() / 2;
         let camp_y = terrain.surface_y(cx, cz).unwrap_or(13) + 1;
@@ -248,20 +269,6 @@ impl GameWorld {
         } else {
             cfg.town_name.clone()
         };
-        let starting_gold = resources
-            .vanilla
-            .as_ref()
-            .and_then(|v| {
-                let packs = v.loadouts(cfg.kingdom as u8, cfg.kingdom_profile);
-                packs
-                    .iter()
-                    .find(|p| p.key == cfg.loadout_key)
-                    .or_else(|| packs.iter().find(|p| p.key == cfg.loadout.key()))
-                    .or_else(|| packs.first())
-            })
-            .map(|pack| pack.starting_gold())
-            .unwrap_or_else(|| cfg.loadout.starting_gold());
-
         let mut host_player = ConnectedPlayer::host_default(
             resolved_town.clone(),
             cfg.kingdom,
@@ -270,18 +277,13 @@ impl GameWorld {
         );
 
         host_player.kingdom_profile = cfg.kingdom_profile;
-        let rng_state = cfg.world_seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let mut towns = vec![TownState::new(0)];
-        towns[0].init_kingdom_crops(&resources, cfg.kingdom, cfg.kingdom_profile);
-
-        let mut world = Self {
+        Self {
             recipe_book: crate::crafting::RecipeBook::compile(&resources),
             job_levels: crate::job_benefits::JobLevels::compile(&resources, &crops),
             resources: resources.clone(),
             crops,
             kingdom: cfg.kingdom,
-            tutorial: if cfg.kingdom_profile.is_some() { crate::tutorial::IntroTutorial::Inactive }
-                else { crate::tutorial::IntroTutorial::new(cfg.kingdom) },
+            tutorial: crate::tutorial::IntroTutorial::Inactive,
             biome: cfg.biome,
             game_mode: cfg.game_mode,
             town_name: resolved_town,
@@ -308,17 +310,15 @@ impl GameWorld {
             mod_counters: HashMap::new(),
             mod_state: Default::default(),
             pending_mod_events: Vec::new(),
-            calendar: resources.vanilla.as_ref().map_or_else(
-                || GameCalendar::new_for_biome(cfg.biome, cfg.starting_season),
-                |v| GameCalendar::starting_on(v.ecology.biome(cfg.biome).season_config(cfg.starting_season).start_day)),
+            calendar,
             viewer: 0,
-            crafted_items: HashMap::new(),
+            crafted_items: Default::default(),
             maker_names: Vec::new(),
             workshops: vec![WorkshopQueue::default(); JobId::count(&resources)],
             mining_zones: Vec::new(),
             standalone_ladders: Vec::new(),
             trapping_zones: Vec::new(),
-            towns,
+            towns: vec![TownState::new(0)],
             remote_crews: HashMap::new(),
             journal_deck: Default::default(),
             mp_settings: MultiplayerSettings::default(),
@@ -387,19 +387,13 @@ impl GameWorld {
             stockpile_lookup: Default::default(),
             farm_lookup: Default::default(),
             dispatch_cursor: 0,
+            next_haul_review: 0,
             job_requests: vec![Default::default()],
             labor_requests: vec![Default::default()],
             next_entity_id: 1,
             next_order_id: 1,
-            rng_state,
-        };
-        let starts = world.season_starts();
-        for day in 1..=3 {
-            let (kind, variant) = world.forecast_for_day(day, starts);
-            world.weather_forecast[day as usize - 1] = kind;
-            world.weather_events.variants[day as usize] = variant;
+            rng_state: cfg.world_seed,
         }
-        world
     }
 
     //抽取预报日所在季节的天气，跨年由日历处理。
@@ -419,19 +413,8 @@ impl GameWorld {
 
     //开局预报和每日换季使用同一份群系日历。
     pub(crate) fn season_starts(&self) -> [u32; 4] {
-        self
-            .resources
-            .vanilla
-            .as_ref()
-            .map(|v| {
-                let s = &v.ecology.biome(self.biome).seasons;
-                [s[0].start_day, s[1].start_day, s[2].start_day, s[3].start_day]
-            })
-            .unwrap_or(match self.biome.climate {
-                Climate::Temperate => [0, 21, 42, 63],
-                Climate::Desert => [0, 14, 42, 70],
-                Climate::Arctic => [0, 7, 28, 35],
-            })
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world.production_forecasts_requires_eco_catalogue");
+        data.ecology.biome(self.biome).seasons.each_ref().map(|s| s.start_day)
     }
 
     //生成落地区地形，等待玩家放置营地旗帜。
@@ -441,7 +424,9 @@ impl GameWorld {
         crops: Arc<CropCatalog>,
         on_progress: impl Fn(f32, &'static str),
     ) -> Result<Self, String> {
-        if cfg.supplies.as_ref().is_some_and(|s| !s.valid(&resources)) {
+        let data = resources.vanilla.as_ref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
+        if data.loadout(cfg.kingdom as u8, cfg.kingdom_profile, &cfg.loadout_key).is_none()
+            || cfg.supplies.as_ref().is_some_and(|s| !s.valid(&resources)) {
             return Err(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current").into());
         }
         on_progress(0.08, lang::tr("sim.world.s_producing_hulls_water_systems"));
@@ -456,7 +441,6 @@ impl GameWorld {
         world.mp_settings.starting_population = cfg.roster.len();
         world.pending_embark = Some(PendingEmbarkData {
             roster: cfg.roster.clone(),
-            loadout: cfg.loadout,
             loadout_key: cfg.loadout_key.clone(),
             supplies: cfg.supplies.clone(),
             banner_buff_idx: cfg.banner_buff_idx,
@@ -499,26 +483,17 @@ impl GameWorld {
 
     //使用王国基础属性和可分配点数生成居民属性。
     pub fn roll_kingdom_attributes(&mut self, kingdom: KingdomKind) -> (u8, u8, u8) {
-        let dist = crate::embark::distribution(kingdom, self.resources.vanilla.as_deref());
+        let dist = self.resources.vanilla.as_ref().expect_text("sim.world.kingdom_population_required")
+            .ecology.kingdoms[kingdom as usize].attr_dist;
         crate::embark::roll_attributes(dist, || self.next_rand_u32())
     }
 
     //按当前王国姓名池生成居民姓名
     pub fn roll_kingdom_citizen_name(&mut self, kingdom: KingdomKind, gender: CitizenGender) -> String {
-        let kidx = KingdomKind::ALL.iter().position(|k| *k == kingdom).unwrap_or(0);
         let r = self.next_rand_u32() as usize;
-        if let Some(vanilla) = self.resources.vanilla.as_ref() {
-            let k = &vanilla.ecology.kingdoms[kidx];
-            let pool = match gender {
-                CitizenGender::Male => &k.male_names,
-                CitizenGender::Female => &k.female_names,
-            };
-            if !pool.is_empty() {
-                return pool[r % pool.len()].clone();
-            }
-        }
-        const FALLBACK: [&str; 10] = ["sim.world.morning", "sim.world.zephyr", "sim.world.anvil", "sim.world.mak_ho", "sim.world.white_feather", "sim.world.oaks", "sim.world.starfire", "sim.world.forest_creek", "sim.world.amber", "sim.world.frost_leaves"];
-        lang::tr(FALLBACK[r % FALLBACK.len()]).to_string()
+        let data = self.resources.vanilla.as_ref().expect_text("sim.world.kingdom_population_required");
+        let names = gender.given_names(&data.ecology.kingdoms[kingdom as usize]);
+        names[r % names.len()].clone()
     }
 }
 
@@ -622,104 +597,25 @@ impl GameWorld {
         let anim_time = self.next_rand_f32() * 4.0;
         let idle_timer = 0.2 + self.next_rand_f32() * 1.5;
         let outfit_style = if member.outfit_style == OutfitStyle::JobDefault {
-            Self::default_kingdom_outfit(self.player_kingdom(owner))
+            self.player_kingdom(owner).default_outfit_style()
         } else {
             member.outfit_style
         };
-        let mut hist = vec![0u8; self.workshops.len()];
-        hist[JobId::Worker.index()] = 1;
         let attributes = self.roll_attributes();
         let [mind, body, spirit] = member.initial_attributes(&self.resources);
-        let max_hp = citizen_max_hp(body, &hist, attributes, 0.0) * Citizen::appetite(&member.extra_traits);
-        self.add_pioneer(Citizen {
-            id,
-            owner,
-            name: member.name.clone(),
-            role: JobId::Worker.label().to_string(),
-            race: member.race,
-            outfit_style,
-            job: JobId::Worker,
-            job_level: 1,
-            job_xp: 0.0,
-            attributes,
-            protection_ticks: vec![0; hist.len()],
-            job_levels_history: hist,
-            job_xp_history: Default::default(),
-            allowed_jobs: None,
-            work_orders: WorkOrderFlags::default(),
-            working_for: None,
-            saved_work_orders: Default::default(),
-            avoid_taming: false,
-            avoid_training: false,
-            promotion_order: None,
-            gender: member.gender,
-            mind, body, spirit,
-            trait_effects: crate::entity::TraitEffects::collect(&self.resources, &member.traits, &member.extra_traits),
-            traits: member.traits.clone(),
-            work_speed: 1.0,
-            appearance_id: member.appearance_id(),
-            golem: None,
-            home_cell: cell,
-            pos: cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
-            yaw,
-            anim_state: AnimState::Idle,
-            anim_time,
-            prev_anim_state: AnimState::Idle,
-            prev_anim_time: anim_time,
-            anim_blend: 1.0,
-            path: Default::default(),
-            move_speed: self.resources.careers.hearthling_move_speed,
-            idle_timer,
-            path_fail_streak: 0,
-            idle_rounds: 0,
-            carrying: None,
-            carrying_quality: Default::default(),
-            carrying_maker: None,
-            carrying_component: None,
-            carrying_food: Default::default(),
-            carrying_voxels: 0,
-            fertilizer_bags: Vec::new(),
-            carrying_reserve: None,
-            backpack: Vec::new(),
-            craft_pack: Vec::new(),
-            haul_stops: Vec::new(),
-            held_tool: None,
-            task: CitizenTask::Idle,
-            party: None,
-            hp: max_hp,
-            max_hp,
-            guts_ticks: 0,
-            guts: self.resources.max_guts(),
-            rescue_reserved_by: None,
-            rescue_requested: false,
-            recuperating_on_ground: false,
-            gear: EquippedGear::default(),
-            attack_cd: 0.0,
-            cleric: Default::default(),
-            food_energy: self.resources.meal_rules().initial,
-            sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
-            happiness: baseline,
-            morale_target: baseline,
-            journal: Default::default(),
-            environment: Default::default(),
-            teleport_day: None,
-            thoughts: Vec::new(),
-            bubble: None,
-            extra_traits: member.extra_traits.clone(),
-            social_satisfaction: self.resources.social_rules().human.initial(id),
-            prayer_need: 0,
-            social_timer: 0.0,
-            prayer_timer: 1.0,
-            preferences: crate::survival::ItemPreferences::generate(&self.resources, self.world_seed ^ id.wrapping_mul(2654435761)),
-            last_appeal_pos: [0.0; 3],
-            last_appeal_score: 0.0,
-            conversation: None,
-            buffs: Default::default(),
-            melee: Default::default(),
-            attack_recovery: 0.0,
-            courage_pulse: None,
-            tonic_cd_hours: 0.0,
-        });
+        self.add_pioneer(self.new_citizen(crate::entity::CitizenStart {
+            id, owner, name: member.name.clone(),
+            role: JobId::Worker.label().to_string(), race: member.race, outfit_style,
+            gender: member.gender, appearance_id: member.appearance_id(),
+            job: JobId::Worker, job_level: 1, history: self.initial_job_levels(JobId::Worker, 1),
+            attributes, stats: [mind, body, spirit],
+            traits: member.traits.clone(), extra_traits: member.extra_traits.clone(),
+            gear: Default::default(), golem: None,
+            home_cell: cell, pos: cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
+            yaw, animation: (AnimState::Idle, anim_time),
+            idle_timer, happiness: baseline,
+            preferences: self.initial_preferences(id),
+        }));
     }
 
     //给指定的可用采集点派发任务。
@@ -1061,7 +957,8 @@ impl GameWorld {
     //移民也只抽一至两项特质，允许移民专属条目且不占用开拓者的首选特质。
     pub(crate) fn immigrant_traits(&mut self, gender: CitizenGender) -> (Vec<crate::embark::TraitId>, Vec<String>) {
         let vanilla = self.resources.vanilla.clone();
-        crate::embark::roll_traits(gender, vanilla.as_deref(), None, || self.next_rand_u32())
+        crate::embark::roll_traits(gender, vanilla.as_deref().expect_text("sim.world.kingdom_population_required"),
+            None, || self.next_rand_u32())
     }
 
     //记录地形差分，挖开的承重格留到本步结束后统一处理。
@@ -1246,8 +1143,10 @@ impl GameWorld {
             }
             //防御设施被摧毁时，立即取消在途和已经开工的维修。
             if matches!(c.task, CitizenTask::RepairSiege { furniture_id, .. } if furniture_id == id)
-                || matches!(c.task, CitizenTask::Activity(work) if work.id == id)
-                || matches!(c.task, CitizenTask::Alter(work) if work.id == id || work.box_pickup().is_some_and(|(k, _, _)| k == id)) {
+                || matches!(c.task, CitizenTask::Activity(crate::activities::Work { id: site, pickup, .. })
+                    | CitizenTask::Planter(crate::planters::PlanterWork { id: site, pickup, .. })
+                    | CitizenTask::Alter(crate::alterations::Work { id: site, pickup, .. })
+                    if site == id || matches!(pickup, Some((crate::work_supplies::Source::Container(k, _), _)) if k == id)) {
                 to_interrupt.push(ci);
                 continue;
             }
@@ -1309,7 +1208,7 @@ impl GameWorld {
         }
         //床位腾空后再检查落脚点，避免伤员被留在半空或床的占地内。
         if removed.is_bed && let Some(id) = removed.occupant_citizen
-            && let Some(i) = self.citizens.iter().position(|c| c.id == id && c.is_incapacitated()) {
+            && let Some(i) = self.citizen_index_if(id, |c| c.is_incapacitated()) {
             crate::survival_tasks::evacuate_patient(self, i, &removed);
         }
         if removed.built {
@@ -1344,13 +1243,10 @@ impl GameWorld {
                 self.cancel_installation(f.id, source);
             } else if let Some(id) = self.resources.find(&f.uri) {
                 let cell = self.fixture_drop_cell(f.cell);
-                let at = crate::scheduler::place_owned_resource(self, id, cell, None, Some(f.owner));
-                let item = &mut self.dropped_items[at];
-                item.quality = f.quality;
-                item.maker = f.maker;
-                item.component_id = f.component_id.or(item.component_id);
+                let item = f.as_carried(id, &self.resources);
+                crate::scheduler::place_owned_item(self, item, cell, None, Some(f.owner));
             } else {
-                *self.reserve_entry(f.owner, &f.uri) += 1;
+                self.add_reserve(f.owner, f.uri.clone(), 1);
             }
             self.empty_removed_storage(f);
             self.ledger.mark_dirty();
@@ -1390,101 +1286,23 @@ impl GameWorld {
                         };
                         let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
                         let yaw = self.next_rand_f32() * std::f32::consts::TAU;
-                        let mut hist = vec![0u8; self.workshops.len()];
-                        hist[JobId::Worker.index()] = 1;
                         let attributes = self.roll_attributes();
-                        let max_hp = citizen_max_hp(4, &hist, attributes, 0.0);
-                        self.add_pioneer(Citizen {
-                            id,
-                            owner,
-                            name,
+                        self.add_pioneer(self.new_citizen(crate::entity::CitizenStart {
+                            id, owner, name,
                             role,
                             race: CitizenRace::Human,
-                            outfit_style: Self::default_kingdom_outfit(self.player_kingdom(owner)),
-                            job: JobId::Worker,
-                            job_level: 1,
-                            job_xp: 0.0,
-                            attributes,
-                            protection_ticks: vec![0; hist.len()],
-                            job_levels_history: hist,
-                            job_xp_history: Default::default(),
-                            allowed_jobs: None,
-                            work_orders: WorkOrderFlags::default(),
-                            working_for: None,
-                            saved_work_orders: Default::default(),
-                            avoid_taming: false,
-                            avoid_training: false,
-                            promotion_order: None,
-                            gender,
-                            mind: 4,
-                            body: 4,
-                            spirit: 4,
-                            trait_effects: crate::entity::TraitEffects::collect(&self.resources, &[tr], &[]),
-                            traits: vec![tr],
-                            work_speed: 1.0,
-                            appearance_id,
-                            golem: None,
+                            outfit_style: self.player_kingdom(owner).default_outfit_style(),
+                            gender, appearance_id,
+                            job: JobId::Worker, job_level: 1, history: self.initial_job_levels(JobId::Worker, 1),
+                            attributes, stats: [4, 4, 4],
+                            traits: vec![tr], extra_traits: Vec::new(),
+                            gear: Default::default(), golem: None,
                             home_cell: IVec3::new(cx, sy + 1, cz),
                             pos: Vec3::new(x as f32 + 0.5, (sy + 1) as f32, z as f32 + 0.5),
-                            yaw,
-                            anim_state: AnimState::Idle,
-                            anim_time: 0.0,
-                            prev_anim_state: AnimState::Idle,
-                            prev_anim_time: 0.0,
-                            anim_blend: 1.0,
-                            path: Default::default(),
-                            move_speed: self.resources.careers.hearthling_move_speed,
-                            idle_timer: 0.2,
-                            path_fail_streak: 0,
-                            idle_rounds: 0,
-                            carrying: None,
-                            carrying_quality: Default::default(),
-                            carrying_maker: None,
-                            carrying_component: None,
-                            carrying_food: Default::default(),
-                            carrying_voxels: 0,
-                            fertilizer_bags: Vec::new(),
-                            carrying_reserve: None,
-                            backpack: Vec::new(),
-                            craft_pack: Vec::new(),
-                            haul_stops: Vec::new(),
-                            held_tool: None,
-                            task: CitizenTask::Idle,
-                            party: None,
-                            hp: max_hp,
-                            max_hp,
-                            guts_ticks: 0,
-                            guts: self.resources.max_guts(),
-                            rescue_reserved_by: None,
-                            rescue_requested: false,
-                            recuperating_on_ground: false,
-                            gear: EquippedGear::default(),
-                            attack_cd: 0.0,
-                            cleric: Default::default(),
-                            food_energy: self.resources.meal_rules().initial,
-                            sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
-                            happiness: baseline,
-                            morale_target: baseline,
-                            journal: Default::default(),
-                            environment: Default::default(),
-                            teleport_day: None,
-                            thoughts: Vec::new(),
-                            bubble: None,
-                            extra_traits: Vec::new(),
-                            social_satisfaction: self.resources.social_rules().human.initial(id),
-                            prayer_need: 0,
-                            social_timer: 0.0,
-                            prayer_timer: 1.0,
-                            preferences: crate::survival::ItemPreferences::generate(&self.resources, self.world_seed ^ id.wrapping_mul(2654435761)),
-                            last_appeal_pos: [0.0; 3],
-                            last_appeal_score: 0.0,
-                            conversation: None,
-                            buffs: Default::default(),
-                            melee: Default::default(),
-                            attack_recovery: 0.0,
-                            courage_pulse: None,
-                            tonic_cd_hours: 0.0,
-                        });
+                            yaw, animation: (AnimState::Idle, 0.0),
+                            idle_timer: 0.2, happiness: baseline,
+                            preferences: self.initial_preferences(id),
+                        }));
                         return Some(id);
                     }
                 }
@@ -1500,6 +1318,16 @@ impl GameWorld {
             self.change_fruiting_season(old);
             self.events.push(SimEvent::SeasonChanged { season });
         }
+    }
+
+    //按唯一编号找到居民，只对目标本人检查任务条件。
+    pub(crate) fn citizen_index_if(&self, id: u32, accepts: impl FnOnce(&Citizen) -> bool) -> Option<usize> {
+        self.citizens.index_of(id).filter(|&i| accepts(&self.citizens[i]))
+    }
+
+    //玩家指令只允许操作本城居民。
+    pub(crate) fn owned_citizen_index(&self, owner: u8, id: u32) -> Option<usize> {
+        self.citizen_index_if(id, |c| c.owner == owner)
     }
 
     //确认目标可达后释放旧工作的预约，再执行玩家的移动指令。
@@ -1645,7 +1473,7 @@ impl GameWorld {
                 log::warn!("{}", lang::trf("sim.world.awards_s_only_one_around", &[format_args!("{}", rule.key), format_args!("{}", cells.len()), format_args!("{}", rule.count)]));
             }
             for cell in cells {
-                crate::scheduler::place_owned_resource(self, rule.resource, cell, None, Some(owner));
+                crate::scheduler::place_owned_resource(self, rule.resource, cell, Default::default(), Some(owner));
             }
         }
     }

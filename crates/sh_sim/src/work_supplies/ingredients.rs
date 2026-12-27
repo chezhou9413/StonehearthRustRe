@@ -1,12 +1,10 @@
 use crate::{CraftOrder, GameWorld, ResolvedIngredient, ResourceId};
-use super::reservations::{ClaimSource, IngredientClaim};
 use super::priority::PlanInputs;
 use std::collections::HashMap;
 
 //只计算从货源实际领走的件数，仍在路上的预约不算到货。
 pub(super) fn delivered(order: &CraftOrder, row: usize) -> u32 {
-    (order.supplies.iter().filter(|(r, _)| *r == row).count()
-        + order.reserve_supplies.iter().filter(|(r, _)| *r == row).count()) as u32
+    order.supplies.iter().filter(|(r, _)| *r == row).count() as u32
 }
 
 impl CraftOrder {
@@ -14,11 +12,6 @@ impl CraftOrder {
     pub fn committed_input(&self, row: usize) -> u32 {
         delivered(self, row) + self.promised(row)
     }
-}
-
-//指定品种也作为单元素候选处理，账本条目没有物理编号。
-pub(super) fn choices(ing: &ResolvedIngredient) -> &[ResourceId] {
-    ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice())
 }
 
 //多行材质要求可能重叠。记录每行实际分到的品种，不按原料件数展开。
@@ -32,7 +25,6 @@ struct Allocation<'a> {
 pub(super) struct Batch {
     pub used: HashMap<ResourceId, u32>,
     pub rows: Vec<Vec<(ResourceId, u32)>>,
-    pub accounts: Vec<IngredientClaim>,
 }
 
 impl Allocation<'_> {
@@ -58,7 +50,7 @@ impl Allocation<'_> {
         while cursor < queue.len() {
             let (current, limit) = queue[cursor];
             cursor += 1;
-            for &kind in choices(&ings[current]) {
+            for &kind in ings[current].choices() {
                 let add = self.free(kind).min(limit);
                 if add > 0 {
                     *self.used.entry(kind).or_default() += add;
@@ -92,7 +84,7 @@ impl Allocation<'_> {
         let mut rows = vec![row];
         let mut cursor = 0;
         while cursor < rows.len() {
-            for &kind in choices(&ings[rows[cursor]]) {
+            for &kind in ings[rows[cursor]].choices() {
                 if let Some(&offer) = blocked.get(&kind) { return Some(offer); }
                 for (other, used) in self.rows.iter().enumerate() {
                     if !rows.contains(&other) && used.iter().any(|&(id, n)| id == kind && n > 0) {
@@ -117,9 +109,7 @@ impl GameWorld {
     //规划时抵扣整单已领用的原料，执行时每个工匠只能使用自己这一批的材料。
     fn credit_inputs(&self, order: &CraftOrder, scope: Scope, missing: &mut [u32]) {
         let mut apply = |batch: &CraftOrder| {
-            let mut credit = |row: usize| missing[row] = missing[row].saturating_sub(1);
-            for &(row, _) in &batch.supplies { credit(row); }
-            for &(row, _) in &batch.reserve_supplies { credit(row); }
+            for &(row, _) in &batch.supplies { missing[row] = missing[row].saturating_sub(1); }
             for claim in &batch.claims {
                 missing[claim.row] = missing[claim.row].saturating_sub(claim.units);
             }
@@ -134,10 +124,10 @@ impl GameWorld {
 
     //自产自耗时仅抵扣仍需从库存领取的指定物品。
     pub fn outstanding_input(&self, o: &CraftOrder, ings: &[ResolvedIngredient], id: ResourceId, batches: u32) -> u32 {
-        if !ings.iter().any(|ing| choices(ing) == [id]) { return 0; }
+        if !ings.iter().any(|ing| ing.choices() == [id]) { return 0; }
         let mut missing: Vec<_> = ings.iter().map(|ing| ing.amount.saturating_mul(batches)).collect();
         self.credit_inputs(o, Scope::Order, &mut missing);
-        ings.iter().zip(missing).filter_map(|(ing, need)| (choices(ing) == [id]).then_some(need))
+        ings.iter().zip(missing).filter_map(|(ing, need)| (ing.choices() == [id]).then_some(need))
             .fold(0, u32::saturating_add)
     }
 
@@ -157,10 +147,8 @@ impl GameWorld {
     pub fn ingredient_count(&self, owner: u8, ing: &ResolvedIngredient, stock: &[u32]) -> u32 {
         if ing.currency {
             self.player_gold(owner)
-        } else if ing.exact_res.is_none() && ing.candidates.is_none() {
-            self.free_ingredient_account(owner, &ing.legacy_key)
         } else {
-            choices(ing).iter().map(|id| stock[id.0 as usize]).sum()
+            ing.choices().iter().map(|id| stock[id.0 as usize]).sum()
         }
     }
 
@@ -181,7 +169,7 @@ impl GameWorld {
         low
     }
 
-    //从工匠实际能到达的货位配齐本批，营地只在还有账面原料待领时才需要可达。
+    //从工匠实际能到达的货位配齐本批。
     pub(super) fn local_inputs(
         &self, stock: &super::WorkshopStock, start: glam::IVec3, ings: &[ResolvedIngredient],
         order: Option<&CraftOrder>,
@@ -191,29 +179,16 @@ impl GameWorld {
         let (missing, allocation) = self.distribute_inputs(stock.owner, ings, order, &area.units,
             Scope::Batch, 1, &mut PlanInputs::default());
         if let Some(row) = missing.iter().position(|&n| n > 0) {
-            let source = allocation.blocked_source(ings, row, &area.blocked);
-            return Err(super::pickup::Shortage::physical(row, missing[row], source));
+            let offer = allocation.blocked_source(ings, row, &area.blocked);
+            return Err(super::pickup::Shortage { row, shortage: missing[row], offer });
         }
-        let mut accounts = Vec::new();
-        for (row, ing) in ings.iter().enumerate() {
-            if ing.currency || ing.exact_res.is_some() || ing.candidates.is_some() { continue; }
-            let units = ing.amount.saturating_sub(order.map_or(0, |o| o.committed_input(row)));
-            if units == 0 { continue; }
-            if accounts.is_empty() {
-                let camp = super::camp_pickup(self, stock.owner);
-                if !camp.as_ref().is_some_and(|(_, goals)| self.topology.any_connected(start, goals)) {
-                    return Err(super::pickup::Shortage::camp(row, units, camp.map(|(cell, _)| cell)));
-                }
-            }
-            accounts.push(IngredientClaim { row, source: ClaimSource::Account(ing.legacy_key.clone()), units });
-        }
-        Ok(Batch { used: allocation.used, rows: allocation.rows, accounts })
+        Ok(Batch { used: allocation.used, rows: allocation.rows })
     }
 
-    //仅扣减计划的库存副本，后续配方不能再次使用已分配的实物或账本原料。
-    pub(crate) fn claim_plan_inputs<'r>(
-        &self, owner: u8, ings: &'r [ResolvedIngredient], order: Option<&CraftOrder>,
-        stock: &mut [u32], reserves: &mut PlanInputs<'r>, batches: u32,
+    //仅扣减计划的库存副本，后续配方不能重复占用已经分配的物资和金币。
+    pub(crate) fn claim_plan_inputs(
+        &self, owner: u8, ings: &[ResolvedIngredient], order: Option<&CraftOrder>,
+        stock: &mut [u32], reserves: &mut PlanInputs, batches: u32,
         mut claimed: impl FnMut(ResourceId, u32),
     ) -> Vec<u32> {
         let (missing, allocation) = self.distribute_inputs(owner, ings, order, stock, Scope::Order, batches, reserves);
@@ -225,26 +200,26 @@ impl GameWorld {
     }
 
     //派工、材料提示和多级备料使用相同的候选分配，已经备好和已预约的部分都不再重复占用库存。
-    fn distribute_inputs<'s, 'r>(
-        &self, owner: u8, ings: &'r [ResolvedIngredient], order: Option<&CraftOrder>, stock: &'s [u32],
-        scope: Scope, batches: u32, reserves: &mut PlanInputs<'r>,
+    fn distribute_inputs<'s>(
+        &self, owner: u8, ings: &[ResolvedIngredient], order: Option<&CraftOrder>, stock: &'s [u32],
+        scope: Scope, batches: u32, reserves: &mut PlanInputs,
     ) -> (Vec<u32>, Allocation<'s>) {
         let mut allocation = Allocation { stock, used: HashMap::new(), rows: vec![Vec::new(); ings.len()] };
         let mut missing: Vec<_> = ings.iter().map(|ing| ing.amount.saturating_mul(batches)).collect();
         if let Some(order) = order { self.credit_inputs(order, scope, &mut missing); }
         let mut priority: Vec<_> = (0..ings.len()).filter(|&i| missing[i] > 0).collect();
-        priority.sort_unstable_by_key(|&i| (choices(&ings[i]).len(), i));
+        priority.sort_unstable_by_key(|&i| (ings[i].choices().len(), i));
         for row in priority {
             let ing = &ings[row];
             let need = &mut missing[row];
-            if ing.exact_res.is_none() && ing.candidates.is_none() {
-                let left = reserves.accounts.entry(ing.legacy_key.as_str()).or_insert_with(|| self.ingredient_count(owner, ing, stock));
+            if ing.currency {
+                let left = reserves.gold.get_or_insert_with(|| self.player_gold(owner));
                 let n = (*need).min(*left);
                 *left -= n;
                 *need -= n;
                 continue;
             }
-            let options = choices(ing);
+            let options = ing.choices();
             reserves.specific.release(ing, *need);
             //维持原工单次序。只有替代品不够时，当前行才动用其他工单需要的品种。
             let mut needed = *need;

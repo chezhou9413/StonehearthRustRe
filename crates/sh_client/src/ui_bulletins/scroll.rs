@@ -3,6 +3,7 @@ use super::board::{
     bulletin_focus_pos, choice_button, focus_bulletin, gift_row, linked_quest, measure_choice_height, scrolling_box,
     top_safe_margin,
 };
+use super::{leave_bulletin, open_quest};
 use crate::audio::SfxKind;
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
@@ -205,7 +206,7 @@ pub(super) fn draw(
                             if !just_switched && ok.clicked() {
                                 acknowledge(b, state, actions);
                             }
-                            if let Some(id) = b.zoom_to_citizen.filter(|id| world.citizens.iter().any(|c| c.id == *id)) {
+                            if let Some(id) = b.zoom_to_citizen.filter(|id| world.citizens.by_id(*id).is_some()) {
                                 let group = if promotion { "promote_bulletin" } else { "level_up_bulletin" };
                                 let label = t(&format!("stonehearth.ui.game.bulletin.{group}.show_char_sheet"));
                                 let show_w = (footer.width() - 128.0).clamp(130.0, 180.0);
@@ -260,12 +261,10 @@ pub(super) fn draw(
                                             bulletin_id: b.id,
                                             choice_idx: i as u8,
                                         });
-                                        state.active_bulletin_id = None;
-                                        state.story_reveal = None;
-                                        state.pending_visit_dialog = (b.kind == BulletinKind::TradeOffer && b.ref_id.is_none())
-                                            .then_some((None, b.id));
-                                        actions.clicked_ui = true;
-                                        actions.extra_sfx.push(SfxKind::BulletinPageUp);
+                                        leave_bulletin(state, actions, SfxKind::BulletinPageUp);
+                                        if b.kind == BulletinKind::TradeOffer && b.ref_id.is_none() {
+                                            state.pending_visit_dialog = Some((None, b.id));
+                                        }
                                         break;
                                     }
                                 }
@@ -317,34 +316,15 @@ pub(super) fn draw(
         if profession {
             acknowledge(b, state, actions);
         } else {
-            state.active_bulletin_id = None;
-            state.story_reveal = None;
-            state.pending_visit_dialog = None;
-            actions.clicked_ui = true;
-            actions.extra_sfx.push(SfxKind::BulletinPageUp);
+            leave_bulletin(state, actions, SfxKind::BulletinPageUp);
         }
     }
-}
-
-//跳转到关联活跃任务并清理当前公告窗口状态。
-//公告和城镇概览共用任务清单入口。
-pub(crate) fn open_quest(quest_id: u32, state: &mut UiState, actions: &mut UiActions) {
-    state.active_bulletin_id = None;
-    state.active_quest_id = Some(quest_id);
-    state.story_reveal = None;
-    state.pending_visit_dialog = None;
-    actions.clicked_ui = true;
-    actions.extra_sfx.push(SfxKind::BulletinPageDown);
 }
 
 //转职与升级窗口的确定和关闭都确认本封公告，查看人物详情仍保留公告。
 fn acknowledge(b: &BulletinItem, state: &mut UiState, actions: &mut UiActions) {
     actions.player_commands.push(PlayerCommand::HandleBulletin { bulletin_id: b.id });
-    state.active_bulletin_id = None;
-    state.story_reveal = None;
-    state.pending_visit_dialog = None;
-    actions.clicked_ui = true;
-    actions.extra_sfx.push(SfxKind::BulletinPageUp);
+    leave_bulletin(state, actions, SfxKind::BulletinPageUp);
 }
 
 //职业专长与种族奖励共用八十像素图标栏和自适应说明栏。

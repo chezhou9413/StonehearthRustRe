@@ -43,6 +43,11 @@ impl GameWorld {
         &self.resources.vanilla.as_ref().expect_text("sim.tutorial.unloaded_starter_rule").embark.tutorial_workbench
     }
 
+    //教程高亮和工单追踪按实际产物识别木匠工作台。
+    pub fn tutorial_bench_recipe(&self, recipe: &crate::ResolvedRecipe) -> bool {
+        self.resources.get(recipe.primary_item()).uri == self.tutorial_bench()
+    }
+
     //选址、标记树木和清点实物共用木材条件。
     pub(crate) fn tutorial_wood(&self, id: crate::ResourceId) -> bool {
         let mask = MaterialMask(MaterialMask::WOOD | MaterialMask::RESOURCE);
@@ -117,7 +122,7 @@ impl GameWorld {
         let queue = &self.workshops[JobId::Carpenter.index()];
         queue.visible_orders(0)
             .filter(|o| self.workshop_recipe(0, JobId::Carpenter, &o.recipe_id)
-                    .is_some_and(|r| r.placeable_uri.as_deref() == Some(self.tutorial_bench())))
+                    .is_some_and(|r| self.tutorial_bench_recipe(r)))
             .min_by_key(|o| queue.family(o.id)
                 .map(|b| (b.products.is_empty(), b.assigned_to.is_none(), !b.on_bench(), o.paused))
                 .min())

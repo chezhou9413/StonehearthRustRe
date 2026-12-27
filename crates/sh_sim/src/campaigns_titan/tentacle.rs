@@ -102,7 +102,7 @@ impl Tentacle {
                 }
             }
             Target::Citizen(id) => {
-                let hp = world.citizens.iter().find(|c| c.id == id).map_or(0.0, |c| c.hp.ceil());
+                let hp = world.citizens.by_id(id).map_or(0.0, |c| c.hp.ceil());
                 lang::trf("sim.campaigns_titan.rescue_life", &[format_args!("{name}"), format_args!("{hp:.0}")])
             }
         }
@@ -112,7 +112,7 @@ impl Tentacle {
 impl GameWorld {
     //触手并不移动居民的寻路坐标。恢复时优先使用脚下地面，脚下已经施工时检查邻格。
     pub(super) fn release_captive(&mut self, id: u32) {
-        let Some(i) = self.citizens.iter().position(|c| c.id == id) else { return };
+        let Some(i) = self.citizens.index_of(id) else { return };
         let cell = self.citizens[i].cell_pos();
         if !self.terrain.is_walkable(cell.x, cell.y, cell.z) {
             let dirs = [glam::IVec3::X, glam::IVec3::Z, glam::IVec3::NEG_X, glam::IVec3::NEG_Z];
@@ -163,12 +163,12 @@ impl GameWorld {
                 }
                 continue;
             }
-            let actor_dead = !self.hostiles.iter().any(|m| m.id == t.unit && m.hp > 0.0);
-            let ci = t.captive().and_then(|id| self.citizens.iter().position(|c| c.id == id && !c.is_incapacitated()));
+            let actor_dead = !self.hostiles.by_id(t.unit).is_some_and(|m| m.hp > 0.0);
+            let ci = t.captive().and_then(|id| self.citizen_index_if(id, |c| !c.is_incapacitated()));
             let t = &mut self.campaigns.titan.tentacles[i];
             if !t.resolved {
                 match t.target {
-                    Target::Building(id) if !self.buildings.iter().any(|b| b.id == id && b.phase == crate::ConstructionPhase::Completed) => {
+                    Target::Building(id) if self.buildings.by_id(id).is_none_or(|b| b.phase != crate::ConstructionPhase::Completed) => {
                         t.target = Target::LostBuilding;
                         t.resolved = true;
                     }

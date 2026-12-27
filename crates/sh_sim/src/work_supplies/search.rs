@@ -79,9 +79,9 @@ impl GameWorld {
         }
         //整袋饲料可直接从地面或柜中领取。先筛物种，再查本城有需求的围栏。
         if self.resources.vanilla.as_ref().is_some_and(|v|
-            v.ecology.pasture_animals.iter().any(|d| d.feed_resource == Some(kind)))
+            v.ecology.pasture_animals.iter().any(|d| d.feeds.contains_key(&kind)))
             && self.pasture_zones.iter().any(|p| p.owner == owner
-                && p.definition(&self.resources).is_some_and(|d| d.feed_resource == Some(kind))
+                && p.definition(&self.resources).is_some_and(|d| d.feeds.contains_key(&kind))
                 && p.needs_delivery(&self.terrain, &self.livestock, &self.resources))
         {
             self.request_job(owner, JobId::Shepherd);
@@ -94,21 +94,11 @@ impl GameWorld {
         }
     }
 
-    //账本出库同时更新实物配方和只记账的成品配方。
+    //储备出库后按对应物品通知维持库存的工坊。
     pub(crate) fn consume_reserve(&mut self, owner: u8, key: &str, count: u32) {
-        *self.reserve_entry(owner, key) -= count;
+        self.take_reserve(owner, key, count);
         if let Some(kind) = self.resources.find(key) {
             self.workshop_item_used(owner, kind);
-        }
-        for job in JobId::crafters(&self.resources) {
-            let queue = &self.workshops[job.index()];
-            if !queue.paused(owner) && queue.visible_orders(owner).any(|o|
-                !o.paused && matches!(o.mode, crate::CraftOrderMode::Maintain(_))
-                    && self.workshop_recipe(owner, job, &o.recipe_id).is_some_and(|r|
-                        r.output_key == key && self.primary_item(owner, r).is_none()))
-            {
-                self.request_job(owner, job);
-            }
         }
     }
 
@@ -116,7 +106,7 @@ impl GameWorld {
     pub(crate) fn workshop_item_used(&mut self, owner: u8, kind: crate::ResourceId) {
         let mut jobs = std::mem::take(&mut self.job_requests[owner as usize]);
         for rec in self.workshop_producers(owner, kind) {
-            if jobs.contains(rec.job) || self.primary_item(owner, rec) != Some(kind) { continue; }
+            if jobs.contains(rec.job) || rec.primary_item() != kind { continue; }
             let queue = &self.workshops[rec.job.index()];
             if !queue.paused(owner) && queue.visible_orders(owner).any(|order|
                 !order.paused && order.recipe_id == rec.id && matches!(order.mode, crate::CraftOrderMode::Maintain(_))) {
@@ -130,6 +120,33 @@ impl GameWorld {
 //界面与派工按同一个模拟时钟倒计时，暂停游戏时一起停止。
 pub(super) fn minutes_left(world: &GameWorld, end: u64) -> u32 {
     (end.saturating_sub(world.tick_count) as f32 * FIXED_TICK_DT * 60.0 / SIM_SECONDS_PER_HOUR).ceil() as u32
+}
+
+//只有连续两次派工都缺料且超过找料时限才发警告，同一订单到开工前只提醒一次。
+pub(super) fn note_shortage(world: &mut GameWorld, job: JobId, id: u32, stock: &super::WorkshopStock, bench: Vec3) {
+    let owner = stock.owner;
+    if world.ace_enabled() && !world.town(owner).preferences.show_unreachable_ingredients_notification { return; }
+    let queue = &world.workshops[job.index()];
+    let idx = queue.orders.index_of(id).unwrap();
+    let order = &queue.orders[idx];
+    let deadline = if order.ingredient_wait.is_none() {
+        let seconds = world.resources.workshop_rules().search.minutes * SIM_SECONDS_PER_HOUR / 60.0;
+        world.tick_count + (seconds / FIXED_TICK_DT).ceil() as u64
+    } else {
+        let recipe = world.workshop_recipe(owner, job, &order.recipe_id).unwrap();
+        let missing = world.ingredient_shortages(owner, &recipe.ingredients, Some(order), stock.including_transit(world));
+        let Some(row) = missing.iter().position(|&n| n > 0) else {
+            world.workshops[job.index()].orders[idx].ingredient_wait = None;
+            return;
+        };
+        let message = format!("{} · {} ×{}", recipe.name, recipe.ingredients[row].label, missing[row]);
+        world.push_bulletin_for(owner, crate::BulletinKind::Alert, "i18n(ace_no_ingredients)".into(),
+            message, None, Vec::new());
+        world.bulletins[0].focus_pos = Some(bench.to_array());
+        world.rev_world_state = world.rev_world_state.wrapping_add(1);
+        u64::MAX
+    };
+    world.workshops[job.index()].orders[idx].ingredient_wait = Some(IngredientWait::Missing { deadline });
 }
 
 //一次找料共用同一截止时间，每次失败只推迟下一次寻路。
@@ -148,11 +165,12 @@ pub(super) fn wait_for_ingredient(world: &mut GameWorld, i: usize, job: JobId, i
             order.ingredient_wait = Some(IngredientWait::Stuck);
             let owner = order.owner;
             let key = order.recipe_id.clone();
-            if world.town(owner).preferences.show_unreachable_ingredients_notification
+            if (!world.ace_enabled() || world.town(owner).preferences.show_unreachable_ingredients_notification)
                 && let Some(recipe) = world.workshop_recipe(owner, job, &key) {
                 let message = format!("{} · {}", world.citizens[i].name, recipe.name);
-                world.push_bulletin_for(owner, crate::BulletinKind::Info,
-                    sh_assets::i18n::tr("ace_no_ingredients").into(), message, None, Vec::new());
+                world.push_bulletin_for(owner, crate::BulletinKind::Alert,
+                    "i18n(ace_no_ingredients)".into(), message, None, Vec::new());
+                world.bulletins[0].focus_pos = Some(bench.to_array());
             }
         }
     } else {

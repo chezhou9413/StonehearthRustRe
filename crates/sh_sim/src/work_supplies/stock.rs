@@ -125,6 +125,12 @@ impl GameWorld {
     //按用途归并同一批货的预约。复核搬运时由调用方根据居民到货距离分配可搬件数。
     fn box_items(&self, owner: u8, container: Option<u32>, collector: Option<u32>,
         include_hauls: bool) -> impl Iterator<Item = BoxLot> + '_ {
+        self.box_items_in(owner, container, collector, include_hauls, None)
+    }
+
+    //搬运只清点确实存在货源的箱柜。每份预约都带箱号，跳过其他柜不会改变扣减顺序。
+    pub(crate) fn box_items_in<'a>(&'a self, owner: u8, container: Option<u32>, collector: Option<u32>,
+        include_hauls: bool, cabinets: Option<&'a [bool]>) -> impl Iterator<Item = BoxLot> + 'a {
         let mut meals = HashMap::new();
         let mut graded = HashMap::new();
         let mut partial = HashMap::new();
@@ -132,7 +138,7 @@ impl GameWorld {
         let mut checked = HashSet::new();
         for order in self.workshops.iter().flat_map(|q| &q.orders).filter(|o| o.owner == owner && !o.claims.is_empty()) {
             for claim in &order.claims {
-                let Some((Source::Container(id, q), kind)) = claim.physical() else { continue };
+                let (Source::Container(id, q), kind) = claim.source.item else { continue };
                 if container.is_some_and(|target| target != id) { continue; }
                 let key = (id, kind, q);
                 let mut units = claim.units;
@@ -159,28 +165,25 @@ impl GameWorld {
                     }
                     continue;
                 }
-                CitizenTask::CollectTool(p) if Some(c.id) != collector => match p.source {
-                    Source::Container(id, q) => Some((id, p.kind, q)),
-                    _ => None,
-                },
+                CitizenTask::CollectTool(p) if Some(c.id) != collector => p.source.box_pickup(p.kind),
                 CitizenTask::ModWork { activity, .. } if Some(c.id) != collector => activity.box_pickup(),
                 CitizenTask::ConsumeNeed(work) if Some(c.id) != collector => work.box_pickup(),
                 CitizenTask::CollectGear(p) if Some(c.id) != collector => p.box_pickup(),
-                CitizenTask::HealPatient { pickup: Some(p), .. } if Some(c.id) != collector => match p.source {
-                    Source::Container(id, q) => Some((id, p.kind, q)),
-                    _ => None,
-                },
+                CitizenTask::HealPatient { pickup: Some(p), .. } if Some(c.id) != collector => p.source.box_pickup(p.kind),
                 CitizenTask::WorkSupply(trip) if trip.is_building() && c.carrying.is_none() => {
-                    if trip.build_voxels > 0 && let Some((id, kind, q)) = trip.box_pickup() {
+                    let pickup = trip.box_pickup();
+                    if trip.build_voxels > 0 && let Some((id, kind, q)) = pickup {
                         *partial.entry((id, kind, trip.build_voxels, q)).or_default() += 1;
                         continue;
                     }
-                    trip.box_pickup()
+                    pickup
                 }
                 CitizenTask::AnimalWork(work) if Some(c.id) != collector => work.box_pickup(),
-                CitizenTask::Planter(work) if Some(c.id) != collector => work.box_pickup(),
-                CitizenTask::Activity(work) if Some(c.id) != collector => work.box_pickup(),
-                CitizenTask::Alter(work) if Some(c.id) != collector => work.box_pickup(),
+                CitizenTask::Planter(crate::planters::PlanterWork { pickup, .. })
+                | CitizenTask::Activity(crate::activities::Work { pickup, .. })
+                | CitizenTask::Alter(crate::alterations::Work { pickup, .. }) if Some(c.id) != collector => {
+                    pickup.and_then(|(source, kind)| source.box_pickup(kind))
+                }
                 CitizenTask::Fertilize(work) if Some(c.id) != collector => work.box_pickup(),
                 CitizenTask::LightFire(work) => work.box_pickup(),
                 _ => None,
@@ -191,7 +194,7 @@ impl GameWorld {
         }
         let held_food = food::food_holds(self, owner, container, meals, &mut graded);
         self.furniture.iter().enumerate()
-            .filter(move |(_, f)| f.built && f.owner == owner && !f.unclaimed()
+            .filter(move |(i, f)| cabinets.is_none_or(|mask| mask[*i]) && f.built && f.owner == owner && !f.unclaimed()
                 && container.is_none_or(|id| id == f.id))
             .filter_map(|(fi, f)| Some((fi, f.id, f.storage.as_ref()?)))
             .flat_map(|(fi, id, st)| st.items.iter().enumerate().map(move |(si, it)| (fi, id, si, it)))

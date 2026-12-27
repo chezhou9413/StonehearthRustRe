@@ -1,6 +1,6 @@
 use sh_assets::i18n::ExpectText as _;
 use super::{Activity, GameWorld, PlacedFurniture, interrupt_citizen_task};
-use crate::{crafting::CraftOrder, mod_components::Store, scheduler, storage::{CarriedItem, ItemQuality}};
+use crate::{crafting::CraftOrder, mod_components::Store, scheduler, storage::CarriedItem};
 use sh_assets::defs::ResourceCatalog;
 use std::num::NonZeroU32;
 
@@ -10,12 +10,7 @@ impl Store {
         let [product] = order.products.as_mut_slice() else { return };
         let Some(id) = product.component_id else { return };
         if !resources.activities.piles.contains_key(&resources.get(product.resource_id()).uri) { return; }
-        let mut items = Vec::with_capacity(order.supplies.len() + order.reserve_supplies.len());
-        items.extend(order.supplies.drain(..).map(|(_, item)| item));
-        for (_, key) in order.reserve_supplies.drain(..) {
-            let kind = resources.find(&key).expect_text("sim.activities.reserved_raw_materials_recipe_verified");
-            items.push(CarriedItem::new(kind, ItemQuality::Normal, 1));
-        }
+        let items: Vec<_> = order.supplies.drain(..).map(|(_, item)| item).collect();
         product.quality = items.iter().map(|item| item.quality).max().expect_text("sim.activities.we_need_raw_materials_collide");
         product.maker = None;
         self.piles.insert(id.get(), items);
@@ -47,7 +42,7 @@ impl GameWorld {
             self.furniture[idx].activity = Some(Box::new(Activity::Opening { all }));
         } else {
             if !f.opening_pile() { return; }
-            if let Some(who) = f.reserved_by && let Some(i) = self.citizens.iter().position(|c| c.id == who) {
+            if let Some(who) = f.reserved_by && let Some(i) = self.citizens.index_of(who) {
                 interrupt_citizen_task(self, i, false);
             }
             self.furniture[idx].activity = None;

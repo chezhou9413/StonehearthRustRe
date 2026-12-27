@@ -31,7 +31,7 @@ pub(super) fn verify(db: &AssetDatabase) -> Result<(), Box<dyn std::error::Error
         assert!(landmarks.entries.iter().any(|e| matches!(&e.kind,
             ScenarioKind::Nest { animals, .. } if animals.contains(&fish.roe))));
     }
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(59, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(59, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.players[0].is_camp_placed = true;
     w.players[0].online = true;
@@ -51,7 +51,7 @@ pub(super) fn verify(db: &AssetDatabase) -> Result<(), Box<dyn std::error::Error
     w.apply_player_command(0, release());
     assert!(!w.furniture.iter().any(|f| f.id == id));
     //临时水池旁的动物提供野性值，重复框选不生成额外的任务。
-    let mut meadow = GameWorld::menu_world(&EmbarkConfig::new(59, 2), db.resources.clone(), db.crops.clone());
+    let mut meadow = GameWorld::menu_world(&EmbarkConfig::new(59, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     meadow.set_season(sh_sim::Season::Spring);
     let sage = db.resources.find("stonehearth_ace:resources:herb:sage").unwrap();
     assert!(meadow.can_forage(sage));
@@ -115,7 +115,7 @@ pub(super) fn verify(db: &AssetDatabase) -> Result<(), Box<dyn std::error::Error
 fn swarm_actions(db: &AssetDatabase, swarm: &str, cooldown: &str) {
     use sh_sim::{AnimState, CitizenTask};
     for ladder in [false, true] {
-        let mut w = GameWorld::menu_world(&EmbarkConfig::new(37, 2), db.resources.clone(), db.crops.clone());
+        let mut w = GameWorld::menu_world(&EmbarkConfig::new(37, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
         w.is_camp_placed = true;
         w.players[0].is_camp_placed = true;
         w.players[0].online = true;

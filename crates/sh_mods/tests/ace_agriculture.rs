@@ -8,7 +8,7 @@ use sh_sim::{EmbarkConfig, GameWorld, JobId, LivestockKind, PlayerCommand};
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_agriculture() {
     let db = common::ace_assets().unwrap();
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     fruit_tree(&db);
     let index = |key: &str| db.crops.layouts.iter().position(|s| s.key == key).unwrap();
     assert_eq!(index("farm"), 0);
@@ -23,7 +23,7 @@ fn ace_agriculture() {
     let b = IVec2::splat(8);
     let y = world.terrain.surface_y(2, 2).unwrap() + 1;
     let corner = IVec3::new(2, y, 2);
-    let mut peer = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut peer = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     let mut sent = world.capture_domain_snapshot();
     assert_eq!(world.farm_layout_endpoint(corner, IVec2::splat(11), orchard, false), Some(b));
     assert!(world.create_farm_layout(0, a, b + IVec2::X, y, orchard, false).is_none());
@@ -90,7 +90,7 @@ fn ace_agriculture() {
 //在育苗盆产出的树苗落地后推进到结果期，采果和清除分别结算两种资源。
 fn fruit_tree(db: &sh_assets::AssetDatabase) {
     use sh_sim::calendar::{SIM_SECONDS_PER_HOUR, FIXED_TICK_DT};
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     let cell = IVec3::new(13, w.terrain.surface_y(13, 13).unwrap() + 1, 13);
     w.submit_placement(0, "stonehearth_ace:trees:apple:sapling".into(), cell, 0.0, true, None).unwrap();

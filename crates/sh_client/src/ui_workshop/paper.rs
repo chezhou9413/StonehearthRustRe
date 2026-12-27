@@ -91,6 +91,20 @@ pub(super) fn draw(
             y += 66.0;
         }
     }
+    if let Some(&(id, _)) = products.first() {
+        let meta = &view.world.resources.get(id).meta;
+        if let Some(storage) = &meta.storage && storage.public {
+            let capacity = lang::trf("ui.compendium.capacity", &[format_args!("{}", storage.capacity)]);
+            let badge = at(10.0, 76.0, 98.0, 36.0);
+            ui.painter().rect_filled(badge, 9.0, Color32::from_rgb(236, 221, 182));
+            ui.painter().rect_stroke(badge, 9.0, (1.5, INK), egui::StrokeKind::Inside);
+            ink(ui, badge.shrink(3.0), &lang::trf("ui.workshop.slots", &[format_args!("{}", storage.capacity)]), 18.0, INK);
+            ui.interact(badge, ui.id().with("capacity"), Sense::hover()).on_hover_text(capacity);
+            if let Some(f) = &meta.furniture {
+                ink(ui, at(10.0, 115.0, 98.0, 25.0), &format!("{} × {}", f.footprint.x, f.footprint.z), 17.0, INK);
+            }
+        }
+    }
     let property = |appeal: bool| {
         let mut values = Vec::new();
         let mut shown = false;
@@ -132,13 +146,10 @@ pub(super) fn draw(
                 }
                 if !source.is_some_and(CraftOrder::awaiting_final_pickup) {
                     let batch = source.and_then(|o| view.world.workshops[rec.job.index()].supply_batch(o.id));
-                    let title = if source.is_some() && batch.is_none() {
-                        lang::tr("ui.workshop.next_batch_raw_materials").to_owned()
-                    } else {
-                        label("craft_ingredients")
-                    };
-                    ui.label(RichText::new(title).size(21.0).color(INK));
-                    target = ingredients(ui, tex, assets, view, rec, page, source, batch);
+                    let batches = super::supplies::batches(view, rec, page, source);
+                    let title = lang::trf("ui.workshop.batch_inputs", &[format_args!("{batches}")]);
+                    ui.label(RichText::new(title).size(19.0).color(INK));
+                    target = ingredients(ui, tex, assets, view, rec, page, source, batches);
                     if let Some(issue) = view.world.workshop_pickup_issue(rec, batch.or(source), view.sources)
                         && let Some(link) = pickup::notice(ui, &issue) {
                         target = Some(link);
@@ -162,13 +173,13 @@ pub(super) fn draw(
     target
 }
 
-//普通配方显示库存，工单按本批分配结果显示。待交付的材料单独标色。
+//按剩余批数列出用量，整张订单已领取、已预订的原料只抵扣一次。
 fn ingredients(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, view: &RecipeView<'_>, rec: &ResolvedRecipe,
-    page: &WorkshopPage, source: Option<&CraftOrder>, batch: Option<&CraftOrder>,
+    page: &WorkshopPage, source: Option<&CraftOrder>, batches: u32,
 ) -> Option<RequirementLink> {
-    let missing = view.world.ingredient_shortages(view.owner, &rec.ingredients, batch, view.stock);
-    let immediate = view.world.ingredient_shortages(view.owner, &rec.ingredients, batch, &view.sources.totals);
+    let missing = view.world.batch_shortages(view.owner, &rec.ingredients, source, view.stock, batches);
+    let immediate = view.world.batch_shortages(view.owner, &rec.ingredients, source, &view.sources.totals, batches);
     let waiting = Color32::from_rgb(140, 77, 0);
     let feedback = ui.id().with(("harvest_feedback", rec.job, &rec.id, page.source_order));
     let mut target = None;
@@ -179,14 +190,15 @@ fn ingredients(
             let index = line * 5 + col;
             let slot = Rect::from_min_size(r.min + vec2(65.0 * col as f32, 0.0), vec2(65.0, 75.0));
             //同一件原料可能命中多行，缺料行只能显示它实际分得的数量。
-            let count = if batch.is_some() || missing[index] > 0 {
-                ing.amount - missing[index]
+            let needed = ing.amount.saturating_mul(batches);
+            let count = if source.is_some() || missing[index] > 0 {
+                needed.saturating_sub(missing[index])
             } else {
                 view.world.ingredient_count(view.owner, ing, view.stock)
             };
             let color = if missing[index] > 0 { Color32::from_rgb(120, 25, 25) }
                 else if immediate[index] > 0 { waiting } else { Color32::from_rgb(3, 98, 3) };
-            let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
+            let choices = ing.choices();
             let sources = view.supplier_count(rec, choices);
             has_multiple |= sources > 1;
             let path = ing.material_icon.as_deref().or_else(|| choices.iter().min_by_key(|id| std::cmp::Reverse(view.stock[id.0 as usize]))
@@ -211,7 +223,7 @@ fn ingredients(
                 );
             }
             let number = Rect::from_min_max(slot.min + vec2(0.0, 50.0), slot.max);
-            let amount = if ing.currency { format!("{}g", ing.amount) } else { format!("{count}/{}", ing.amount) };
+            let amount = if ing.currency { format!("{count}/{needed}g") } else { format!("{count}/{needed}") };
             ink(ui, number, &amount, 16.0, color);
             let key = ui.id().with(("ingredient", rec.job, &rec.id, index, page.source_order));
             let resp = ui.interact(slot, key, Sense::click());
@@ -225,7 +237,7 @@ fn ingredients(
             }
             //同一组原料可以同时有制作、种植和采集来源，模组配方不能挡住地图定位。
             let modifiers = ui.input(|i| i.modifiers);
-            if !choices.is_empty() && crate::ui_build_designer::list_clicked(&resp)
+            if !ing.currency && !choices.is_empty() && crate::ui_build_designer::list_clicked(&resp)
                 && (sources == 0 || modifiers.shift || modifiers.ctrl || view.raw_herbs(choices)) {
                 let location = if modifiers.ctrl {
                     view.sources.ingredient_pickup(choices).map(|(cell, item)| RequirementLink::Pickup(cell, item))

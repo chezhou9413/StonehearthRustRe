@@ -79,10 +79,8 @@ impl ModActivity {
 
     //仓柜品种与品质都参与预约，领到手后不再占用柜内余量。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, crate::storage::ItemQuality)> {
-        match self.phase {
-            Phase::Fetch(Source::Container(id, quality), item) => Some((id, item, quality)),
-            _ => None,
-        }
+        let Phase::Fetch(source, item) = self.phase else { return None };
+        source.box_pickup(item)
     }
 
     //仅进入工作阶段时重置动作，行走和交接不消耗工时。
@@ -148,7 +146,7 @@ impl ModActivity {
     }
 
     //每一趟最多领取一件，使用建造与生产同一套地面锁和箱柜复核。
-    fn take(self, world: &mut GameWorld, i: usize, source: Source, item: ResourceId) -> Option<()> {
+    fn take(world: &mut GameWorld, i: usize, source: Source, item: ResourceId) -> Option<()> {
         let c = &world.citizens[i];
         let pos = source.contact(world, c.owner, c.cell_pos())?;
         if let Source::Container(id, grade) = source && !world.reserved_unit_in_box(c, id, item, grade) { return None; }
@@ -207,7 +205,7 @@ impl ModActivity {
                 world.citizens[i].path = path.into();
             }
             Phase::Fetch(source, item) => {
-                self.take(world, i, source, item)?;
+                Self::take(world, i, source, item)?;
                 self.phase = Phase::Pickup;
             }
             Phase::Pickup => {

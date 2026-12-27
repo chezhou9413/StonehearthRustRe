@@ -152,7 +152,7 @@ impl GameWorld {
         c.sync_shrine(self.shrine_blessing(c.owner), &self.resources, self.job_benefits(c).battle.stamina);
         self.introduce_crafter(c);
         let Some(data) = self.resources.vanilla.as_ref() else { return; };
-        crate::world_gameplay::traits::refresh_vocation(c, Some(&data.traits_thoughts));
+        crate::world_gameplay::traits::refresh_vocation(c, &data.traits_thoughts);
         let catalog = &data.journal;
         if catalog.personalities.is_empty() { return; }
         let kingdom = self.player_kingdom(c.owner) as usize;

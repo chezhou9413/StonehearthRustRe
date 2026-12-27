@@ -3,7 +3,17 @@ use glam::{IVec3, Vec3};
 use super::{FeedPile, LivestockAnimal, PastureZone};
 use crate::VoxelWorld;
 
+//牲畜和地面饲料使用同一套栏内通路。
+fn passable(terrain: &VoxelWorld, p: IVec3) -> bool {
+    !terrain.pasture_barriers.contains(&p) && terrain.is_walkable(p.x, p.y, p.z)
+}
+
 impl FeedPile {
+    //门关闭或饲料格被建筑占用时，供料盘点和进食都忽略该堆。
+    pub(super) fn accessible(self, terrain: &VoxelWorld) -> bool {
+        passable(terrain, self.cell)
+    }
+
     //牲畜只能从同层的饲料格或正交邻格取食。
     pub(super) fn near(self, p: IVec3) -> bool {
         p.y == self.cell.y && (p.x - self.cell.x).abs() + (p.z - self.cell.z).abs() <= 1
@@ -15,8 +25,7 @@ pub(super) struct FeedAreas {
     min: IVec3,
     width: usize,
     cells: Vec<u16>,
-    covered: Vec<bool>,
-    piles: Vec<(Vec<usize>, u32)>,
+    portions: Vec<u32>,
 }
 
 impl FeedAreas {
@@ -25,16 +34,16 @@ impl FeedAreas {
         let width = (p.max_xz[0] - p.min_xz[0] + 1) as usize;
         let height = (p.max_xz[1] - p.min_xz[1] + 1) as usize;
         let min = IVec3::new(p.min_xz[0], p.center.y, p.min_xz[1]);
-        let mut map = Self { min, width, cells: vec![0; width * height], covered: vec![false], piles: Vec::new() };
+        let mut map = Self { min, width, cells: vec![0; width * height], portions: vec![0] };
         //斜走也要求两侧空格畅通，四向遍历即可确定所有能互通的栏内格。
         let mut pending = Vec::new();
         for z in 0..height {
             for x in 0..width {
                 let start = min + IVec3::new(x as i32, 0, z as i32);
                 let index = z * width + x;
-                if map.cells[index] != 0 || !terrain.is_walkable(start.x, start.y, start.z) { continue; }
-                let id = map.covered.len() as u16;
-                map.covered.push(false);
+                if map.cells[index] != 0 || !passable(terrain, start) { continue; }
+                let id = map.portions.len() as u16;
+                map.portions.push(0);
                 map.cells[index] = id;
                 pending.push(start);
                 while let Some(cell) = pending.pop() {
@@ -42,26 +51,14 @@ impl FeedAreas {
                         let next = cell + step;
                         if !p.contains(next) { continue; }
                         let index = map.index(next);
-                        if map.cells[index] != 0 || !terrain.is_walkable(next.x, next.y, next.z) { continue; }
+                        if map.cells[index] != 0 || !passable(terrain, next) { continue; }
                         map.cells[index] = id;
                         pending.push(next);
                     }
                 }
             }
         }
-        for pile in &p.feed_piles {
-            let mut areas = Vec::new();
-            for offset in [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-                let cell = pile.cell + offset;
-                if !p.contains(cell) { continue; }
-                let id = map.area(cell);
-                if id != 0 && !areas.contains(&id) {
-                    map.covered[id] = true;
-                    areas.push(id);
-                }
-            }
-            if !areas.is_empty() { map.piles.push((areas, u32::from(pile.servings))); }
-        }
+        for &pile in &p.feed_piles { map.reserve(pile); }
         map
     }
 
@@ -78,23 +75,27 @@ impl FeedAreas {
 
     //同一区域还留有散料时，牧羊人先给其他区域送料。
     pub(super) fn supplied(&self, cell: IVec3) -> bool {
-        self.covered[self.area(cell)]
+        self.portions[self.area(cell)] > 0
     }
 
-    //先分配只有一个区域可取的余料，多个区域共用的料堆只扣一次。
-    pub(super) fn bags(mut self, hungry: &[IVec3], servings: u8) -> u32 {
-        let mut need = vec![0u32; self.covered.len()];
+    //不能把隔着关闭的门或围栏的另一侧算作同一投喂区域。
+    pub(super) fn needs_bag(&self, p: &PastureZone, cell: IVec3, herd: &[LivestockAnimal], resources: &sh_assets::defs::ResourceCatalog) -> bool {
+        let area = self.area(cell);
+        area != 0 && self.portions[area] == 0 && herd.iter().any(|a| p.waiting_for_feed(a, resources)
+            && self.area(Vec3::from_array(a.pos).floor().as_ivec3()) == area)
+    }
+
+    //同一片连通区域的已有散料和本次准备拆开的袋子只登记一次。
+    pub(super) fn reserve(&mut self, pile: FeedPile) {
+        let area = self.area(pile.cell);
+        if area != 0 { self.portions[area] += u32::from(pile.servings); }
+    }
+
+    //按连通区域分别扣除已有的散料，余下缺口再折算为整袋。
+    pub(super) fn bags(self, hungry: &[IVec3], servings: u8) -> u32 {
+        let mut need = vec![0u32; self.portions.len()];
         for &cell in hungry { need[self.area(cell)] += 1; }
-        self.piles.sort_by_key(|(areas, _)| areas.len());
-        for (areas, mut portions) in self.piles {
-            for id in areas {
-                let take = need[id].min(portions);
-                need[id] -= take;
-                portions -= take;
-                if portions == 0 { break; }
-            }
-        }
-        need.into_iter().map(|n| n.div_ceil(u32::from(servings))).sum()
+        need.into_iter().zip(self.portions).map(|(n, stock)| n.saturating_sub(stock).div_ceil(u32::from(servings))).sum()
     }
 }
 

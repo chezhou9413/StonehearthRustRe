@@ -10,6 +10,7 @@ use crate::entity::{APPEARANCE_PRESETS, AnimState};
 use crate::multiplayer::PlayerId;
 use crate::survival::ItemPreferences;
 use crate::world::GameWorld;
+use crate::world_gameplay::standing_cell;
 mod admission;
 mod attractions;
 pub(crate) mod departure;
@@ -27,11 +28,6 @@ impl GameWorld {
     pub fn traveler_has_bed(&self, bed_id: u32) -> bool {
         bed_id != 0 && self.travelers.iter().any(|t| t.stage != VisitStage::Leaving && t.bed_id == bed_id)
     }
-}
-
-//脚底坐标按水平取整、竖直就近取层，避免跨台阶时落进实心方块。
-fn traveler_cell(pos: Vec3) -> IVec3 {
-    IVec3::new(pos.x.floor() as i32, pos.y.round() as i32, pos.z.floor() as i32)
 }
 
 //房客从实际入睡起休息七小时，醒来后离开城镇。
@@ -125,7 +121,7 @@ fn refresh_sleeping_bed(world: &mut GameWorld, i: usize) -> bool {
 
 //起身落脚格被堵时，优先改站在床铺外围或邻近可行走格，避免滞留在碰撞体内。
 fn ensure_standing_walkable(world: &mut GameWorld, i: usize, bed_id: u32) {
-    let cell = traveler_cell(world.travelers[i].pos);
+    let cell = standing_cell(world.travelers[i].pos);
     if world.terrain.is_walkable(cell.x, cell.y, cell.z) { return; }
     let fallback = (bed_id != 0)
         .then(|| world.furniture.iter().find(|f| f.id == bed_id))
@@ -180,7 +176,7 @@ fn start_departure(world: &mut GameWorld, i: usize, paid_stay: bool) {
     let bed_id = world.travelers[i].bed_id;
     attractions::stand_up(world, i);
     ensure_standing_walkable(world, i, bed_id);
-    let start = traveler_cell(world.travelers[i].pos);
+    let start = standing_cell(world.travelers[i].pos);
     let (exit, path) = departure::route(world, start);
     let t = &mut world.travelers[i];
     t.stage = VisitStage::Leaving;
@@ -253,7 +249,7 @@ pub(crate) fn step_travelers(world: &mut GameWorld, dt: f32, sim_hours: f32) {
             t.stay_hours_left -= sim_hours;
             t.anim_time += dt;
             t.next_bed_check -= sim_hours;
-            (t.stage, traveler_cell(t.pos))
+            (t.stage, standing_cell(t.pos))
         };
         match stage {
             VisitStage::Leaving => {
@@ -283,7 +279,7 @@ pub(crate) fn step_travelers(world: &mut GameWorld, dt: f32, sim_hours: f32) {
             }
             VisitStage::Sightseeing => {
                 if world.travelers[i].bed_id != 0 && world.travelers[i].next_bed_check <= 0.0 {
-                    let origin = traveler_cell(world.travelers[i].stand.unwrap_or(world.travelers[i].pos));
+                    let origin = standing_cell(world.travelers[i].stand.unwrap_or(world.travelers[i].pos));
                     check_bed(world, i, origin);
                     if world.travelers[i].stage == VisitStage::Leaving { continue; }
                 }
@@ -305,7 +301,7 @@ pub(crate) fn step_travelers(world: &mut GameWorld, dt: f32, sim_hours: f32) {
             t.pos = Vec3::from_array(pos);
             if !t.path.is_empty() { continue; }
         }
-        let start = traveler_cell(world.travelers[i].pos);
+        let start = standing_cell(world.travelers[i].pos);
         match world.travelers[i].stage {
             VisitStage::ToBed => go_to_bed(world, i, start),
             VisitStage::Sightseeing => attractions::interact(world, i, start),

@@ -8,7 +8,7 @@ use sh_sim::{EmbarkConfig, GameWorld, VoxelMaterial};
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_minerals() {
     let db = common::ace_assets().unwrap();
-    let world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     let vanilla = db.resources.vanilla.as_ref().unwrap();
     let catalog = &vanilla.landmarks;
     for (tag, biome, weight) in [("marble", "stonehearth:biome:arctic", 70.0),

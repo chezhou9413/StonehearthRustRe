@@ -1,5 +1,5 @@
 use crate::i18n as lang;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use glam::{IVec2, IVec3, Vec3};
 use serde_json::Value;
@@ -241,7 +241,7 @@ pub struct ItemMeta {
     pub lamp: Option<LampSpec>,
 }
 
-// 扫描 ModRegistry 与 resources.json 构建统一全量物品注册表
+//先登记明确指定的实物和短键，再从其余实体中收录物品。
 pub fn build_unified_resources(
     vfs: &ModVfs,
     registry: &ModRegistry,
@@ -250,7 +250,9 @@ pub fn build_unified_resources(
     let mut items: Vec<ResourceDef> = Vec::new();
     let mut key_to_id: HashMap<String, ResourceId> = HashMap::new();
     let mut uri_to_id: HashMap<String, ResourceId> = HashMap::new();
-    let mut seen_uris: HashSet<String> = HashSet::new();
+    let next_id = |index| u16::try_from(index).map(ResourceId).map_err(|_| {
+        crate::error::AssetError::Definition(lang::tr("assets.vanilla.resource_id_limit").into())
+    });
 
     //先读核心 Mod 的物品表，短键和扩展物品使用相同的目录。
     let doc = registry.load_merged_json(vfs, "sh_core:resources")?;
@@ -264,27 +266,16 @@ pub fn build_unified_resources(
         entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
 
         for (ord, key, val) in entries {
-            let uri = val.get("uri").and_then(|v| v.as_str()).unwrap_or(key).to_string();
-            let id = ResourceId(items.len() as u16);
-            let def = parse_from_vanilla_alias(vfs, registry, materials, &uri, Some(key), ord, id)
-                .or_else(|| parse_fallback_resource_entry(vfs, registry, materials, key, &uri, val, ord, id));
-            if val["golem"] == true && !def.as_ref().is_some_and(|d| d.meta.golem.is_some() && d.meta.furniture.is_some()) {
+            let uri = val["uri"].as_str().unwrap_or(key);
+            let id = next_id(items.len())?;
+            let def = parse_item_alias(vfs, registry, materials, uri, key, ord, id)
+                .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.cannot_read_articles_models", &[format_args!("{uri}")])))?;
+            if val["golem"] == true && (def.meta.golem.is_none() || def.meta.furniture.is_none()) {
                 return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.valid_definition_check_model_occupational", &[format_args!("{uri}")])));
             }
-            if let Some(mut d) = def {
-                if d.key.is_empty() {
-                    d.key = key.clone();
-                }
-                if let Some(dn) = val.get("display_name").and_then(|v| v.as_str())
-                    && d.display_name == d.key
-                {
-                    d.display_name = resolve_text(dn);
-                }
-                seen_uris.insert(d.uri.clone());
-                key_to_id.insert(key.clone(), id);
-                uri_to_id.insert(d.uri.clone(), id);
-                items.push(d);
-            }
+            key_to_id.insert(key.clone(), id);
+            uri_to_id.insert(def.uri.clone(), id);
+            items.push(def);
         }
     }
 
@@ -292,7 +283,7 @@ pub fn build_unified_resources(
     let mut alias_list: Vec<_> = registry
         .aliases_iter()
         .filter_map(|(alias, path)| {
-            if seen_uris.contains(alias) { return None; }
+            if uri_to_id.contains_key(alias) { return None; }
             let tree_item = alias.contains(":trees:") && (alias.ends_with(":seed") || alias.ends_with(":sapling"));
             let regular = is_candidate_item_alias(alias, path);
             let hatchable = alias.ends_with(":egg:fertilized");
@@ -304,13 +295,11 @@ pub fn build_unified_resources(
     let mut ord_seq = 1000i32;
     for (hatchable, tree_item, alias) in alias_list {
         ord_seq += 1;
-        let key = (tree_item || hatchable).then_some(alias);
-        let id = ResourceId(items.len() as u16);
-        if let Some(mut def) = parse_from_vanilla_alias(vfs, registry, materials, alias, key, ord_seq, id) {
-            //同名短键（如各职业的 talisman）在存档、交易和远征中必须指向唯一物品。
-            if key_to_id.contains_key(&def.key) {
-                alias.clone_into(&mut def.key);
-            }
+        //种子、受精蛋以及同名短键使用完整标识，避免存档和交易混淆职业信物。
+        let short = alias.rsplit(':').next().unwrap();
+        let key = if tree_item || hatchable || key_to_id.contains_key(short) { alias } else { short };
+        let id = next_id(items.len())?;
+        if let Some(def) = parse_item_alias(vfs, registry, materials, alias, key, ord_seq, id) {
             uri_to_id.insert(alias.to_owned(), id);
             key_to_id.insert(def.key.clone(), id);
             items.push(def);
@@ -403,89 +392,13 @@ fn is_candidate_item_alias(alias: &str, path: &str) -> bool {
     low.contains("/entities/") || low.contains("/jobs/")
 }
 
-//只有基础物品表提供独立模型时才从表项本身读取实物。
-fn parse_fallback_resource_entry(
-    vfs: &ModVfs,
-    registry: &ModRegistry,
-    materials: &mut MaterialRegistry,
-    key: &str,
-    uri: &str,
-    val: &Value,
-    ord: i32,
-    id: ResourceId,
-) -> Option<ResourceDef> {
-    let qb_raw = val.get("qb").and_then(|v| v.as_str())?;
-    let qb_path = registry.resolve_uri(qb_raw, "sh_core/data/defs/resources.json").ok()?;
-    if !vfs.contains_file(&qb_path) {
-        return None;
-    }
-    let icon_path = val
-        .get("icon")
-        .and_then(|v| v.as_str())
-        .and_then(|s| registry.resolve_uri(s, "sh_core/data/defs/resources.json").ok())
-        .filter(|p| vfs.contains_file(p));
-    let display_name = val
-        .get("display_name")
-        .and_then(|v| v.as_str())
-        .map(resolve_text)
-        .unwrap_or_else(|| key.to_string());
-    let cat_str = val.get("category").and_then(|v| v.as_str()).unwrap_or("food");
-    let category = ResourceCategory::from_str_loose(cat_str);
-    let scale = val.get("scale").and_then(|v| v.as_f64()).unwrap_or(0.10) as f32;
-    let (mask, extras) = materials.compile_tags([cat_str, key]);
-    let mut meta = ItemMeta {
-        material_mask: mask,
-        extra_tags: extras,
-        net_worth_gold: 4,
-        has_gold_value: true,
-        counts_toward_net_worth: cat_str != "resources",
-        max_stacks: 1,
-        shop_buyable: true,
-        shop_sellable: true,
-        shopkeeper_level: 1,
-        rarity: "common".to_string(),
-        raw_category: cat_str.to_string(),
-        ..Default::default()
-    };
-    if category == ResourceCategory::Food {
-        meta.material_mask.0 |= MaterialMask::FOOD | MaterialMask::RAW_FOOD | MaterialMask::FOOD_CONTAINER;
-        meta.food = Some(FoodSpec {
-            diet: meta.material_mask,
-            serving_name: None,
-            serving_qb: None,
-            serving_effect: Some("fiddle".into()),
-            servings: 2,
-            stacks_per_serving: 1,
-            satisfaction: 20.0,
-            chair_satisfaction: 24.0,
-            pet_satisfaction: 20.0,
-            effect_loops: [None; 2],
-            quality_tier: 3,
-        });
-    }
-    Some(ResourceDef {
-        tracked_object: false,
-        id,
-        key: key.to_string(),
-        uri: uri.to_string(),
-        display_name,
-        category,
-        qb_path,
-        icon_path,
-        scale,
-        iconic_scale: scale,
-        ordinal: ord,
-        meta,
-    })
-}
-
 //读取放置、装备和机关数据，目录编号也用作机关弹药的稳定索引。
-fn parse_from_vanilla_alias(
+fn parse_item_alias(
     vfs: &ModVfs,
     registry: &ModRegistry,
     materials: &mut MaterialRegistry,
     alias: &str,
-    forced_key: Option<&str>,
+    short_key: &str,
     ord: i32,
     id: ResourceId,
 ) -> Option<ResourceDef> {
@@ -493,21 +406,15 @@ fn parse_from_vanilla_alias(
     let root_path = registry.entity_json_path(&resolved).into_owned();
     let root_doc = registry.load_merged_json(vfs, alias).ok()?;
 
-    //读取物品形态和放置预览各自的资源定义。
-    let iconic_path = root_doc
-        .pointer("/components/stonehearth:entity_forms/iconic_form")
-        .and_then(|v| v.as_str())
-        .and_then(|s| registry.resolve_uri(s, &root_path).ok());
-    let iconic_doc: Option<Value> = iconic_path
-        .as_deref()
-        .and_then(|p| registry.load_merged_json(vfs, p).ok());
-    let ghost_path = root_doc
-        .pointer("/components/stonehearth:entity_forms/ghost_form")
-        .and_then(|v| v.as_str())
-        .and_then(|s| registry.resolve_uri(s, &root_path).ok());
-    let ghost_doc: Option<Value> = ghost_path
-        .as_deref()
-        .and_then(|p| registry.load_merged_json(vfs, p).ok());
+    //模型和相对引用始终使用同一形态的文件路径。
+    let form = |kind: &str| {
+        let uri = root_doc["components"]["stonehearth:entity_forms"][kind].as_str()?;
+        let path = registry.resolve_uri(uri, &root_path).ok()?;
+        Some((registry.load_merged_json(vfs, &path).ok()?, path))
+    };
+    let iconic = form("iconic_form");
+    let ghost = form("ghost_form");
+    let ghost_doc = ghost.as_ref().map(|(doc, _)| doc);
 
     //宝箱和幸运金罐只有场景模型和开箱命令，没有可搬走的背包实体。
     let open_loot = root_doc.pointer("/components/stonehearth:commands/commands").and_then(Value::as_array)
@@ -531,15 +438,11 @@ fn parse_from_vanilla_alias(
     }
 
     let placed_qb = extract_qb_path(vfs, registry, &root_doc, &root_path)
-        .or_else(|| {
-            ghost_doc
-                .as_ref()
-                .and_then(|g| extract_qb_path(vfs, registry, g, ghost_path.as_deref().unwrap_or(&root_path)))
-        });
+        .or_else(|| ghost.as_ref().and_then(|(doc, path)| extract_qb_path(vfs, registry, doc, path)));
     let render_scale = |doc: &Value| doc.pointer("/components/render_info/scale").and_then(Value::as_f64);
-    let scale = render_scale(&root_doc).or_else(|| ghost_doc.as_ref().and_then(render_scale)).unwrap_or(0.1) as f32;
+    let scale = render_scale(&root_doc).or_else(|| ghost_doc.and_then(render_scale)).unwrap_or(0.1) as f32;
     //物品模型默认每十个体素占一格，种子不能继承栽种后土堆的比例。
-    let (qb_path, iconic_scale) = if let (Some(doc), Some(path)) = (&iconic_doc, &iconic_path)
+    let (qb_path, iconic_scale) = if let Some((doc, path)) = &iconic
         && let Some(qb) = extract_qb_path(vfs, registry, doc, path)
     {
         (qb, render_scale(doc).unwrap_or(0.1) as f32)
@@ -548,29 +451,25 @@ fn parse_from_vanilla_alias(
     };
 
     let icon_path = extract_icon(vfs, registry, &root_doc, &root_path)
-        .or_else(|| ghost_doc.as_ref().and_then(|g| extract_icon(vfs, registry, g, ghost_path.as_deref().unwrap_or(&root_path))))
-        .or_else(|| iconic_doc.as_ref().and_then(|ic| extract_icon(vfs, registry, ic, iconic_path.as_deref().unwrap_or(&root_path))));
-
-    let short_key = forced_key
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| alias.rsplit(':').next().unwrap_or(alias).to_string());
+        .or_else(|| ghost.as_ref().and_then(|(doc, path)| extract_icon(vfs, registry, doc, path)))
+        .or_else(|| iconic.as_ref().and_then(|(doc, path)| extract_icon(vfs, registry, doc, path)));
 
     let raw_name = root_doc
         .pointer("/entity_data/stonehearth:catalog/display_name")
         .and_then(|v| v.as_str())
-        .or_else(|| ghost_doc.as_ref().and_then(|g| g.pointer("/entity_data/stonehearth:catalog/display_name").and_then(|v| v.as_str())))
-        .unwrap_or(&short_key);
+        .or_else(|| ghost_doc.and_then(|g| g.pointer("/entity_data/stonehearth:catalog/display_name").and_then(|v| v.as_str())))
+        .unwrap_or(short_key);
     let display_name = resolve_text(raw_name);
 
     let raw_cat = root_doc
         .pointer("/entity_data/stonehearth:catalog/category")
         .and_then(|v| v.as_str())
-        .or_else(|| ghost_doc.as_ref().and_then(|g| g.pointer("/entity_data/stonehearth:catalog/category").and_then(|v| v.as_str())))
+        .or_else(|| ghost_doc.and_then(|g| g.pointer("/entity_data/stonehearth:catalog/category").and_then(|v| v.as_str())))
         .unwrap_or("uncategorized")
         .to_ascii_lowercase();
 
     let mut tag_strings = extract_material_tags(root_doc.pointer("/entity_data/stonehearth:catalog/material_tags"));
-    if let Some(g) = &ghost_doc {
+    if let Some(g) = ghost_doc {
         tag_strings.extend(extract_material_tags(g.pointer("/entity_data/stonehearth:catalog/material_tags")));
     }
     if !raw_cat.is_empty() {
@@ -633,15 +532,16 @@ fn parse_from_vanilla_alias(
 
     let food = parse_food_spec(vfs, registry, &root_doc, max_stacks);
     let category = if food.is_some() { ResourceCategory::Food } else { infer_resource_category(&raw_cat, material_mask) };
-    let equipped_qb_src = placed_qb.clone().unwrap_or_else(|| qb_path.clone());
-    let geomancy = super::geomancy::Geomancy::read(&root_doc, ghost_doc.as_ref());
+    let equipment = parse_equipment_spec(vfs, registry, alias, &root_doc, &root_path, placed_qb.as_deref().unwrap_or(&qb_path))
+        .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_devices_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
+    let geomancy = super::geomancy::Geomancy::read(&root_doc, ghost_doc);
     //地标的放置实体只有地形轮廓，搬运和待施法标记使用背包模型。
     let placed_qb = match &geomancy {
         Some(super::geomancy::Geomancy::Block { .. } | super::geomancy::Geomancy::Landmark { .. }) =>
             placed_qb.or_else(|| Some(qb_path.clone())),
         _ => placed_qb,
     };
-    let mut furniture = parse_furniture_spec(&root_doc, ghost_doc.as_ref(), placed_qb, alias, open_loot);
+    let mut furniture = parse_furniture_spec(&root_doc, ghost_doc, placed_qb, alias, open_loot);
     //床位由归属和睡眠系统管理，不向搬运任务开放普通仓位。
     let storage = if furniture.as_ref().is_some_and(|f| f.is_bed) { None }
         else { parse_storage_spec(vfs, registry, materials, &root_doc, &tag_strings)
@@ -667,13 +567,11 @@ fn parse_from_vanilla_alias(
         && let Some(variant) = root_doc.pointer("/components/stonehearth:mount/mounted_model_variant").and_then(Value::as_str)
     {
         spec.mounted_qb = variant_qb_path(vfs, registry, &root_doc, &root_path, variant)
-            .or_else(|| variant_qb_path(vfs, registry, ghost_doc.as_ref()?, ghost_path.as_deref()?, variant));
+            .or_else(|| ghost.as_ref().and_then(|(doc, path)| variant_qb_path(vfs, registry, doc, path, variant)));
     }
     if let Some(spec) = &mut furniture && matches!(geomancy, Some(super::geomancy::Geomancy::Patch { .. })) {
         spec.blocks_walk = false;
     }
-    let equipment = parse_equipment_spec(vfs, registry, alias, &root_doc, &root_path, &equipped_qb_src)
-        .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.read_devices_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
     let consumable_heal = parse_consumable_spec(&root_doc)
         .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.access_medicines_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
     let unlock_crop = root_doc.pointer("/entity_data/stonehearth:consumable")
@@ -696,7 +594,7 @@ fn parse_from_vanilla_alias(
     Some(ResourceDef {
         tracked_object: false,
         id,
-        key: short_key,
+        key: short_key.to_owned(),
         uri: alias.to_string(),
         display_name,
         category,
@@ -742,7 +640,7 @@ fn parse_from_vanilla_alias(
             talisman_job,
             food,
             decay: super::decay::DecaySpec::read(vfs, registry, &root_doc, &root_path)
-                .or_else(|| super::decay::DecaySpec::read(vfs, registry, iconic_doc.as_ref()?, iconic_path.as_deref()?)),
+                .or_else(|| iconic.as_ref().and_then(|(doc, path)| super::decay::DecaySpec::read(vfs, registry, doc, path))),
             storage,
             furniture,
             equipment,

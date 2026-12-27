@@ -210,10 +210,10 @@ fn in_transit(world: &mut GameWorld, interrupted: &mut Vec<u32>, clear_benches: 
         world.workshop_item_used(owner, item.resource_id());
         let Some(rotten) = world.resources.get(item.resource_id()).meta.decay.as_ref().and_then(|rule| rule.rotten)
             else { continue };
-        let cell = target.or_else(|| world.citizens.iter().find(|c| Some(c.id) == worker).map(|c| c.cell_pos()))
+        let cell = target.or_else(|| worker.and_then(|id| world.citizens.by_id(id)).map(|c| c.cell_pos()))
             .unwrap_or_else(|| crate::scheduler::town_safety_center(world, owner).floor().as_ivec3());
         for _ in 0..item.stacks_left {
-            place_owned_resource(world, rotten, cell, None, Some(owner));
+            place_owned_resource(world, rotten, cell, ItemQuality::Normal, Some(owner));
         }
     }
     true
@@ -272,7 +272,7 @@ pub(crate) fn spoil_food(world: &mut GameWorld) {
     interrupted.sort_unstable();
     interrupted.dedup();
     for cid in interrupted {
-        if let Some(i) = world.citizens.iter().position(|c| c.id == cid) {
+        if let Some(i) = world.citizens.index_of(cid) {
             match world.citizens[i].task {
                 CitizenTask::SeekFood { .. } | CitizenTask::Eat { .. } => super::reroute_meal(world, i),
                 CitizenTask::HealPatient { .. } => super::reroute_medic(world, i),

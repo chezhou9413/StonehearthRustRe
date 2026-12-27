@@ -26,6 +26,21 @@ pub struct RiggedCreature {
     pub pet_actions: HashMap<&'static str, (RigAnimation, bool)>,
 }
 
+//同一生物的所有骨骼共用已经选定的动作和时间。
+pub(crate) struct CreaturePose<'a> {
+    pub rig: &'a RiggedCreature,
+    clip: &'a RigAnimation,
+    time: f32,
+    looping: bool,
+}
+
+impl CreaturePose<'_> {
+    //高亮与正常渲染使用相同的部件变换。
+    pub fn matrix(&self, base: Mat4, bone: &str) -> Mat4 {
+        self.rig.sample_clip(base, bone, self.clip, self.time, self.looping)
+    }
+}
+
 impl RiggedCreature {
     //按稳定的实体编号逐组选取外观，读档、联机和离场前最后一帧使用同一组合。
     pub fn hostile_parts(&self, id: u32) -> impl Iterator<Item = usize> + '_ {
@@ -37,19 +52,21 @@ impl RiggedCreature {
         }))
     }
 
-    //按移动、接敌与攻击状态采样单个骨骼或挂点。
-    #[inline]
-    pub fn sample_bone_matrix(
-        &self,
-        entity_mat: Mat4,
-        bone_name: &str,
-        anim_time: f32,
-        moving: bool,
-        attacking: bool,
-        in_combat: bool,
-    ) -> Mat4 {
-        let (anim, looping) = self.motion_clip(moving, attacking, in_combat);
-        self.sample_clip(entity_mat, bone_name, anim, anim_time, looping)
+    //来客和动物优先播放当前演出，其余时间按移动状态选择动作。
+    pub fn pose<'a>(&'a self, time: f32, moving: bool, gesturing: bool,
+        action: Option<(&'a RigAnimation, f32, bool)>) -> CreaturePose<'a> {
+        let (clip, time, looping) = action.unwrap_or_else(|| {
+            let (clip, looping) = self.motion_clip(moving, gesturing, false);
+            (clip, time, looping)
+        });
+        CreaturePose { rig: self, clip, time, looping }
+    }
+
+    //一次性动作结束后恢复普通姿态，进食会持续到实际吃完。
+    pub fn pet_clip(&self, name: Option<&str>, time: f32, eating: bool) -> Option<(&RigAnimation, f32, bool)> {
+        let (clip, looping) = self.pet_actions.get(name?)?;
+        let repeat = eating || *looping;
+        (repeat || time < clip.duration_sec()).then_some((clip, time, repeat))
     }
 
     //敌军身体、手持物和头顶效果共用动作和播放时刻。
@@ -116,18 +133,6 @@ impl RiggedCreature {
         entity_mat * Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos)
     }
 
-    // 保持对非战斗生物（野生动物/牧场牲畜）的简洁采样入口
-    #[inline]
-    pub fn sample_part_matrix(
-        &self,
-        entity_mat: Mat4,
-        bone_name: &str,
-        anim_time: f32,
-        moving: bool,
-        attacking: bool,
-    ) -> Mat4 {
-        self.sample_bone_matrix(entity_mat, bone_name, anim_time, moving, attacking, false)
-    }
 }
 
 //按实体 JSON 的 animation_table 映射每个生物 .qb 到真实骨骼与动画文件

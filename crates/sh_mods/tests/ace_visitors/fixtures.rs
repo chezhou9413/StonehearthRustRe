@@ -12,7 +12,7 @@ pub(super) fn verify(db: &AssetDatabase) -> Result<(), Box<dyn std::error::Error
         let (file, matrix) = key.rsplit_once('#').unwrap();
         assert!(db.load_qb(file)?.matrices.iter().any(|m| m.name.eq_ignore_ascii_case(matrix)), "{key}");
     }
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(23, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(23, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.players[0].is_camp_placed = true;
     w.players[0].online = true;

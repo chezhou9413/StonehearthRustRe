@@ -49,7 +49,7 @@ impl GameWorld {
             } else {
                 let key = old.key.clone();
                 if self.take_owned_item(owner, change.old).is_none() && self.reserve_count(owner, &key) > 0 {
-                    *self.reserve_entry(owner, &key) -= 1;
+                    self.consume_reserve(owner, &key, 1);
                 }
                 self.deliver_titan_relic(owner, change);
             }

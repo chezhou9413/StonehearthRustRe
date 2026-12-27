@@ -32,7 +32,7 @@ impl RecipeView<'_> {
             if self.world.workshops[self.job.index()].paused(self.owner) {
                 ui.colored_label(Color32::LIGHT_RED, lang::tr("ui.workshop.workshop_suspended_we_will_send"));
             }
-            let variable = recipe.produces.first().is_some_and(|&(id, _)| self.world.resources.get(id).meta.variable_quality);
+            let variable = self.world.resources.get(recipe.primary_item()).meta.variable_quality;
             for &(c, readiness) in workers.iter().take(5) {
                 ui.separator();
                 self.worker_line(ui, recipe, c, readiness, variable);
@@ -78,7 +78,7 @@ impl RecipeView<'_> {
         } else { lang::tr("ui.workshop.full").to_owned() };
         ui.label(lang::trf("ui.workshop.new_needs_game_minutes", &[format_args!("{minutes:.1}"), format_args!("{xp}")]));
         if variable {
-            let chances = world.craft_quality_chances(c, recipe.min_level, recipe.source_id);
+            let chances = world.craft_quality_chances(c, recipe.min_level, Some(recipe.source_id));
             let tiers = chances.iter().enumerate().skip(1).filter(|(_, p)| **p > 0.0)
                 .map(|(i, p)| format!("{} {:.1}%", ItemQuality::from_u8(i as u8 + 1).label(), p * 100.0))
                 .collect::<Vec<_>>();

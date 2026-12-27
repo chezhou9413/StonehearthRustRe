@@ -120,11 +120,11 @@ impl GameWorld {
         if let Some(id) = target {
             order = match order {
                 PartyOrder::Defend(_) if Some(id) != citizen => {
-                    let Some(c) = self.citizens.iter().find(|c| c.id == id && c.owner == owner) else { return; };
+                    let Some(c) = self.citizens.by_id(id).filter(|c| c.owner == owner) else { return; };
                     PartyOrder::Defend(c.pos.to_array())
                 }
                 PartyOrder::Attack(_) => {
-                    let Some(m) = self.hostiles.iter().find(|h| h.id == id && self.can_target_enemy(h)) else { return; };
+                    let Some(m) = self.hostiles.by_id(id).filter(|h| self.can_target_enemy(h)) else { return; };
                     PartyOrder::Attack(m.pos)
                 }
                 PartyOrder::Hunt(_) => {
@@ -140,8 +140,7 @@ impl GameWorld {
     //营地和普通战术命令共用个人优先级、编队归属与撤令规则。
     fn assign_order(&mut self, owner: u8, index: u8, citizen: Option<u32>, order: PartyOrder, target: Option<u32>) {
         if let Some(id) = citizen {
-            let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == id
-                && (c.job.is_combat() || c.party.is_some())) else { return };
+            let Some(i) = self.citizen_index_if(id, |c| c.owner == owner && (c.job.is_combat() || c.party.is_some())) else { return };
             if order == PartyOrder::None {
                 if self.town_mut(owner).orders.personal.remove(&id).is_none() { return; }
                 self.join_party_order(i);
@@ -171,6 +170,8 @@ impl GameWorld {
                     target: Some(crate::combat::CombatTarget::Wildlife { id: current, .. }), ..
                 } if current == id) { return; }
         }
+        //换令只更新护送者归队后的目标，伤员交接前继续救援。
+        if matches!(c.task, CitizenTask::Rescue { .. }) { return; }
         //进攻和驻防不抢占战地治疗，新防区在选位时生效。强制行军和撤令仍会中断任务。
         if matches!(c.task, CitizenTask::ClericCare { .. } | CitizenTask::HealPatient { magic: true, .. })
             && !matches!(order, PartyOrder::Move(_) | PartyOrder::None) { return; }
@@ -205,12 +206,12 @@ impl GameWorld {
         let Some(id) = target else { return true };
         match order {
             PartyOrder::Attack(pos) => {
-                let Some(m) = self.hostiles.iter().find(|m| m.id == id && m.hp > 0.0) else { return false };
+                let Some(m) = self.hostiles.by_id(id).filter(|m| m.hp > 0.0) else { return false };
                 if self.hostile_at_truce(m) { return false; }
                 if self.hostile_in_view(m) { *pos = m.pos; }
             }
             PartyOrder::Defend(pos) => {
-                let Some(c) = self.citizens.iter().find(|c| c.id == id) else { return false };
+                let Some(c) = self.citizens.by_id(id) else { return false };
                 *pos = c.pos.to_array();
             }
             PartyOrder::Hunt(pos) => {
@@ -228,7 +229,7 @@ impl GameWorld {
             let owner = self.players[index].player_id;
             let mut assignments = std::mem::take(&mut self.towns[owner as usize].orders.personal);
             assignments.retain(|&id, a| {
-                let Some(c) = self.citizens.iter().find(|c| c.owner == owner && c.id == id) else { return false; };
+                let Some(c) = self.citizens.by_id(id).filter(|c| c.owner == owner) else { return false; };
                 if c.is_incapacitated() || !(c.job.is_combat() || c.party.is_some()) { return false; }
                 if matches!(a.order, PartyOrder::Hunt(_)) && !self.can_direct_hunter(c) { return false; }
                 self.follow_order(&mut a.order, a.target)
@@ -281,7 +282,7 @@ impl GameWorld {
     //调队后领取新队伍的有效指令，新队待命时保留可继续执行的个人指令。
     pub(crate) fn assign_party_member(&mut self, owner: u8, id: u32, party: Option<u8>) {
         if party.is_some_and(|p| usize::from(p) >= crate::PARTY_COUNT) { return; }
-        let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) else { return };
+        let Some(i) = self.owned_citizen_index(owner, id) else { return };
         let c = &self.citizens[i];
         if c.party == party || (party.is_some() && !self.can_join_party(c)) { return; }
         let ordered = party.is_some_and(|p| self.town(owner).parties[p as usize].order != PartyOrder::None);

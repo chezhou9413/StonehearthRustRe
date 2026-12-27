@@ -1,0 +1,17 @@
+{
+  "attributes": {
+    "mixintypes": { "max_health": "override", "exp_reward": "override" },
+    "max_health": {
+      "base": 180,
+      "military_strength_effect": { "increase_by": 20, "per": 10 },
+      "max": 500
+    },
+    "muscle": 45,
+    "additive_armor_modifier": 2,
+    "exp_reward": {
+      "base": 35,
+      "military_strength_effect": { "increase_by": 5, "per": 20 },
+      "max": 75
+    }
+  }
+}

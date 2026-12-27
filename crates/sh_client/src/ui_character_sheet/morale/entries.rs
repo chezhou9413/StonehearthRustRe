@@ -145,7 +145,7 @@ fn draw_thought_row(ui: &mut Ui, world: &GameWorld, c: &Citizen, filter: Thought
 
     //仅当定义提供明确总时长时在底部独立槽位绘制剩余时长条。
     if !is_permanent(thought.remaining_hours) {
-        if let Some(total) = thought_def(world, &thought.key).and_then(|d| d.duration_hours).filter(|&h| h > 0.0) {
+        if let Some(total) = world.resources.thoughts().thought(&thought.key).and_then(|d| d.duration_hours).filter(|&h| h > 0.0) {
             let ratio = (thought.remaining_hours / total).clamp(0.0, 1.0);
             let track = Rect::from_min_max(pos2(row.left() + 10.0, row.bottom() - 6.0), pos2(row.right() - 10.0, row.bottom() - 2.5));
             ui.painter().rect_filled(track, 1.5, Color32::from_rgba_unmultiplied(24, 19, 13, 195));

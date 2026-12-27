@@ -5,6 +5,24 @@ use crate::storage::CarriedItem;
 use crate::{CitizenTask, GameWorld, ResourceId};
 use glam::{IVec3, Vec3};
 
+impl PlacedFurniture {
+    //打包时保留原件身份和保质期。完整餐盘按背包中的计量单位折算份数。
+    pub(crate) fn as_carried(&self, kind: ResourceId, catalog: &crate::ResourceCatalog) -> CarriedItem {
+        let mut item = CarriedItem {
+            component_id: self.component_id,
+            maker: self.maker,
+            ..CarriedItem::new(kind, self.quality, 1)
+        };
+        if let Some(mut food) = self.servings() {
+            if !self.open_servings(catalog) {
+                food.portions = catalog.get(kind).meta.food.as_ref().map_or(0, |d| d.servings);
+            }
+            item.food = food;
+        }
+        item
+    }
+}
+
 impl GameWorld {
     //收起命令可在取走前随时撤回。使用中的座位、宝箱、旅客床和正在搬迁的家具不能重复预约。
     pub fn can_undeploy(&self, owner: u8, f: &PlacedFurniture) -> bool {
@@ -30,7 +48,7 @@ impl GameWorld {
             crate::work_supplies::release_workbench(self, id);
             crate::survival_tasks::redirect_furniture_users(self, |target| target == id);
         } else if let Some(cid) = self.furniture[idx].reserved_by {
-            if let Some(i) = self.citizens.iter().position(|c| c.id == cid && c.haul_sources()
+            if let Some(i) = self.citizen_index_if(cid, |c| c.haul_sources()
                 .any(|s| matches!(s, HaulSource::Deployed { id: target, .. } if target == id)))
                 && let Some(&mut slot) = self.citizens[i].task.haul_slot_mut() {
                 crate::hauling::recheck(self, i, slot);
@@ -65,7 +83,7 @@ impl GameWorld {
             d.pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             d.haul_retry_at = 0.0;
             if let Some(cid) = d.reserved_by
-                && let Some(c) = self.citizens.iter_mut().find(|c| c.id == cid)
+                && let Some(c) = self.citizens.by_id_mut(cid)
                 && let CitizenTask::HaulPickup { source, slot_idx } | CitizenTask::PickingUp { source, slot_idx, .. } = c.task
                 && source == HaulSource::Ground(d.id) && c.carrying.is_none() {
                 c.path.clear();
@@ -116,7 +134,7 @@ impl GameWorld {
     //交接时把原件直接交给搬运者，避免在地面同时出现另一件成品。
     pub(crate) fn pick_up_deployed(&mut self, id: u32, cid: u32, kind: ResourceId) -> Option<CarriedItem> {
         if self.traveler_has_bed(id) || self.summoner_locked(id) { return None; }
-        let owner = self.citizens.iter().find(|c| c.id == cid)?.work_player();
+        let owner = self.citizens.by_id(cid)?.work_player();
         let idx = self.furniture.iter().position(|f| {
             f.id == id && f.owner == owner && f.built && f.should_restock && f.reserved_by == Some(cid)
                 && f.occupant_citizen.is_none() && f.treasure.is_none()
@@ -125,11 +143,7 @@ impl GameWorld {
         })?;
         self.furniture[idx].reserved_by = None;
         let f = self.remove_furniture_raw(idx);
-        let mut item = CarriedItem { component_id: f.component_id, maker: f.maker, ..CarriedItem::new(kind, f.quality, 1) };
-        if let Some(mut food) = f.servings() {
-            food.portions = self.resources.get(kind).meta.food.as_ref().map_or(0, |d| d.servings);
-            item.food = food;
-        }
+        let item = f.as_carried(kind, &self.resources);
         self.empty_removed_storage(f);
         self.refresh_town_caps(owner);
         self.ledger.mark_dirty();

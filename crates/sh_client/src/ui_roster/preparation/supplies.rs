@@ -63,8 +63,7 @@ pub(super) fn packed(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if skin_button_variant(ui, tex, assets, lang::tr("prepare_carefully.restore"),
                     vec2(166.0, 36.0), SkinButtonStyle::Metal).clicked() {
-                    let packs = assets.vanilla.loadouts(embark.kingdom as u8, embark.kingdom_profile);
-                    let pack = packs.iter().find(|p| p.key == embark.loadout_key).unwrap();
+                    let pack = embark.selected_loadout(&assets.vanilla);
                     *draft = Supplies::from_pack(pack, &assets.resources);
                 }
             });

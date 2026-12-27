@@ -14,6 +14,40 @@ use crate::ui_shell_kit::paint_outlined_text;
 
 const ALERT_WIDTH: f32 = 470.0;
 
+//用像素图标标识春芽、夏日、秋叶和冬雪。
+fn season_icon(painter: &egui::Painter, rect: Rect, season: Season) {
+    let (pixels, color) = match season {
+        Season::Spring => ([
+            "      ###", "     ####", "     ### ", "### #    ", "#####    ",
+            " ####    ", "    #    ", "    #    ", "   ###   ",
+        ], [144, 232, 73]),
+        Season::Summer => ([
+            "    #    ", " #     # ", "   ###   ", "  #####  ", "# ##### #",
+            "  #####  ", "   ###   ", " #     # ", "    #    ",
+        ], [255, 211, 42]),
+        Season::Autumn => ([
+            "      ###", "   ##### ", "  ###### ", " #### ## ", " ### ### ",
+            " ## ###  ", " # ###   ", "  ##     ", " #       ",
+        ], [255, 137, 52]),
+        Season::Winter => ([
+            "    #    ", " # ### # ", "  # # #  ", " # ### # ", "#########",
+            " # ### # ", "  # # #  ", " # ### # ", "    #    ",
+        ], [158, 226, 255]),
+    };
+    let [r, g, b] = color;
+    painter.rect_filled(rect, 2.0, Color32::from_rgb(50, 39, 33));
+    for (y, line) in pixels.iter().enumerate() {
+        let mut run = None;
+        for (x, pixel) in line.bytes().chain([b' ']).enumerate() {
+            if pixel == b'#' { run.get_or_insert(x); }
+            else if let Some(left) = run.take() {
+                let min = rect.min + egui::vec2(2.0 + 2.0 * left as f32, 2.0 + 2.0 * y as f32);
+                painter.rect_filled(Rect::from_min_size(min, egui::vec2(2.0 * (x - left) as f32, 2.0)), 0.0, Color32::from_rgb(r, g, b));
+            }
+        }
+    }
+}
+
 //绘制日月钟、首领血条和警戒横幅，返回中央工具区需要避开的顶部高度。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_status_bar(
@@ -124,16 +158,15 @@ pub fn draw_status_bar(
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(Vec2::new(125.0, 22.0), Sense::hover());
             let date = lang::trf("ui.status.month_day", &[format_args!("{}", world.calendar.month), format_args!("{}", world.calendar.day)]);
-            let mut text = rect;
-            let label = if world.ace_enabled() && let Some(icon) = tex.get_or_load_icon(ctx, assets,
+            let mark = Rect::from_min_size(rect.min + egui::vec2(6.0, 0.0), Vec2::splat(22.0));
+            if world.ace_enabled() && let Some(icon) = tex.get_or_load_icon(ctx, assets,
                 &format!("stonehearth_ace/ui/images/seasons/{}.png", world.season.key())) {
-                let mark = Rect::from_min_size(rect.min + egui::vec2(9.0, 0.0), Vec2::splat(22.0));
                 ui.painter().image(icon.id(), mark, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
-                text.min.x = mark.right();
-                date
             } else {
-                format!("{} {date}", world.season.label())
-            };
+                season_icon(ui.painter(), mark, world.season);
+            }
+            let text = rect.with_min_x(mark.right());
+            let label = format!("{} {date}", world.season.label());
             paint_outlined_text(
                 ui.painter(),
                 text.center_top(),

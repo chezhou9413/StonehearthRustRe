@@ -217,13 +217,8 @@ impl GameWorld {
         if !self.players.iter().any(|p| p.player_id == owner && p.is_camp_placed) {
             return None;
         }
-        let Some(ti) = self
-            .traders
-            .iter()
-            .position(|t| t.id == trader_id && t.owner == owner && t.opened && t.remaining_hours > 0.0)
-        else {
-            return None;
-        };
+        let ti = self.traders.iter().position(|t| t.id == trader_id && t.owner == owner
+            && t.opened && t.remaining_hours > 0.0)?;
         let gold = self.shop_gold(owner);
         let trader = &self.traders[ti];
         if !self.valid_merchant(trader) { return None; }

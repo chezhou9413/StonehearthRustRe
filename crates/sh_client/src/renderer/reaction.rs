@@ -18,9 +18,9 @@ fn ease(t: f32) -> f32 {
 //先转到玩家面前，回应后保持站姿，结束时再转回原来的工作方向。
 pub(super) fn respond(r: Reaction, viewer: Vec3, pose: &mut Pose, models: &ModelCache, rig: CitizenRigKind) -> Mat4 {
     let delta = viewer - pose.pos;
-    let angle = delta.x.atan2(delta.z) - pose.yaw;
+    let facing = delta.x.atan2(delta.z);
     let turn = ease(r.age / 0.22) * ease((RESPONSE_SECS - r.age) / 0.25);
-    let yaw = pose.yaw + angle.sin().atan2(angle.cos()) * turn;
+    let yaw = sh_sim::walk::lerp_yaw(pose.yaw, facing, turn);
     *pose = Pose::moving(pose.pos.to_array(), yaw, r.age, false);
     if r.age >= DURATION { return Mat4::IDENTITY; }
     let strength = ease(r.age / 0.22) * ease((DURATION - r.age) / 0.32);

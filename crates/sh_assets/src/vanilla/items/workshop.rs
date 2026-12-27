@@ -6,6 +6,7 @@ use serde_json::Value;
 #[derive(Debug, Clone)]
 pub struct WorkshopSpec {
     pub job_alias: String,
+    pub work_from_back: bool,
     //保留相邻区域的分组，只有恰好两格宽的区域需要居中。
     pub stands: Vec<Vec<IVec3>>,
     pub drop_offset: Option<Vec3>,
@@ -22,6 +23,9 @@ impl WorkshopSpec {
         let path = |v: &Value| v.as_str().map(|s| s.trim_start_matches('/').to_owned());
         Some(Self {
             job_alias: workshop["job_alias"].as_str()?.to_owned(),
+            //只有背面开放而正面封闭的工位用工作侧标注朝向。
+            work_from_back: c["destination"]["adjacency_flags"].as_array().is_some_and(|sides|
+                sides.iter().any(|v| v == "back") && !sides.iter().any(|v| v == "front")),
             stands: work_positions(&c["destination"], collision),
             drop_offset: extract_vec3(doc.pointer("/entity_data/stonehearth:table/drop_offset")),
             //燃料驱动的工位把待机动作放在消耗组件里，预览和实际摆放共用这条轨道。

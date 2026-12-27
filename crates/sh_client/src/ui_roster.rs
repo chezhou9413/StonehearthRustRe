@@ -110,7 +110,7 @@ pub fn draw_roster_screen(
                 }
             }
             if let Some(r_idx) = reroll_target {
-                embark.reroll_one_with_vanilla(r_idx, assets.resources.vanilla.as_deref());
+                embark.reroll_one(r_idx, &assets.vanilla);
                 actions.play_reroll = true;
             }
 
@@ -405,7 +405,7 @@ pub fn draw_roster_screen(
                 });
             }
             if randomize_sel {
-                embark.reroll_appearance(ui_state.selected_roster_idx);
+                embark.reroll_appearance(ui_state.selected_roster_idx, &assets.vanilla);
                 actions.play_reroll = true;
             }
 
@@ -434,7 +434,7 @@ pub fn draw_roster_screen(
                 paint_icon_contain(ui.painter(), d_rect, &pd, Color32::WHITE);
             }
             if rp_resp.clicked() {
-                embark.reroll_unlocked_with_vanilla(assets.resources.vanilla.as_deref());
+                embark.reroll_unlocked(&assets.vanilla);
                 actions.play_reroll = true;
             }
 
@@ -484,7 +484,7 @@ fn roster_controls(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDataba
                     for size in EmbarkConfig::SIZES {
                         let label = lang::trf("ui.settings.hearthlings", &[format_args!("{size}")]);
                         if skin_button(ui, tex, assets, &label, Vec2::new(140.0, 52.0), count == size).clicked() && count != size {
-                            embark.set_colony_scale(size, Some(&assets.vanilla));
+                            embark.set_colony_scale(size, &assets.vanilla);
                             *selected = (*selected).min(size - 1);
                             actions.small_click = true;
                         }

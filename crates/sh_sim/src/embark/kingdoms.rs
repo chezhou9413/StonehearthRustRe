@@ -46,7 +46,7 @@ impl EmbarkConfig {
             let biome = profile.map_or_else(|| kingdom.preferred_biome(), |n| data.kingdoms[n as usize].biome);
             self.select_biome(biome, data);
         }
-        self.choose_party(kingdom, profile, Some(data));
+        self.choose_party(kingdom, profile, data);
     }
 }
 

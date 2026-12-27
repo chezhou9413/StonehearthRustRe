@@ -1,4 +1,3 @@
-use sh_assets::i18n as lang;
 use glam::IVec3;
 use sh_assets::vanilla::VanillaData;
 
@@ -67,15 +66,11 @@ pub(crate) fn find_seat(world: &mut GameWorld, i: usize) -> Option<u32> {
             chairs.push((f.pos.distance_squared(c.pos).to_bits(), f.id, idx));
         }
         chairs.sort_unstable();
-        //连通区只能排除明确不可达的座位。精确寻路失败后继续试下一张椅子。
-        for (_, id, idx) in chairs {
-            let goals = world.installation_stands(&world.furniture[idx]);
-            if world.topology.any_connected(start, &goals)
-                && let Some(path) = find_path_to_any(&world.terrain, start, &goals)
-            {
-                world.citizens[i].path = path.into();
-                return Some(id);
-            }
+        //首选餐椅的路径受阻后，剩余座位合并寻路，同一站位优先选择排序靠前的椅子。
+        let seats = chairs.into_iter().map(|(_, id, idx)| (id, world.installation_stands(&world.furniture[idx])));
+        if let Some((id, path)) = crate::survival_tasks::needs_path(world, start, seats) {
+            world.citizens[i].path = path.into();
+            return Some(id);
         }
     }
     find_ground(world, i, start);
@@ -303,7 +298,7 @@ pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, data: &VanillaData)
     world.journal_meal(i, food, satisfaction);
     world.grow_child(i, satisfaction);
     if let Some(kind) = food { world.finish_meal_statuses(i, kind); }
-    let cat = Some(&data.traits_thoughts);
+    let cat = &data.traits_thoughts;
     let c = &mut world.citizens[i];
     if let Some(kind) = food {
         let opinion = if food_quality > 0 { 1 } else { -1 };
@@ -316,6 +311,6 @@ pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, data: &VanillaData)
     let appeal = sample_appeal(world, world.citizens[i].owner, pos, Some(&mut prefs), None);
     world.citizens[i].preferences = prefs;
     let key = &data.constants.mood.appeal.level(appeal).thought_dining;
-    crate::survival::add_vanilla_thought(&mut world.citizens[i], cat, key, lang::tr("sim.world_gameplay.food_environment"), 0, f32::MAX);
+    crate::survival::add_vanilla_thought(&mut world.citizens[i], cat, key, f32::MAX);
     crate::survival_tasks::finish_personal_activity(world, i);
 }

@@ -142,8 +142,7 @@ impl GameWorld {
     //灾害、动物啃食和催熟会使在途农活失效，只撤销指向此格的任务。
     pub(super) fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
         if let Some(id) = self.farm_plots[i].reserved_by
-            && let Some(worker) = self.citizens.iter().position(|c| c.id == id
-                && matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } | CitizenTask::Fertilize(super::FertilizeWork { plot_idx, .. }) if plot_idx == i))
+            && let Some(worker) = self.citizen_index_if(id, |c| matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } | CitizenTask::Fertilize(super::FertilizeWork { plot_idx, .. }) if plot_idx == i))
         {
             crate::scheduler::interrupt_citizen_task(self, worker, false);
         }

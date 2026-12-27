@@ -11,7 +11,7 @@ use sh_assets::AssetDatabase;
 use sh_assets::palette::Season;
 use sh_sim::{
     ConnectionState, EmbarkConfig, GameModeKind, GameWorld, HostPlayerAction, KingdomKind,
-    LoadoutKind, PlayerCommand, PlayerId,
+    PlayerCommand, PlayerId,
 };
 
 use crate::ui::{ToolMode, UiActions, UiState};
@@ -71,7 +71,6 @@ pub fn draw_guest_landing(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
                 });
                 ui.separator();
                 ui.strong(lang::tr("ui.multiplayer.commencement_material"));
-                if packs.is_empty() { ui.label(party.loadout.label()); }
                 for pack in packs {
                     if ui.selectable_label(party.loadout_key == pack.key, RichText::new(&pack.display_name).size(15.0))
                         .on_hover_text(&pack.description).clicked() {

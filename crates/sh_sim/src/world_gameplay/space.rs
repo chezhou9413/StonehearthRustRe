@@ -1,4 +1,3 @@
-use sh_assets::i18n as lang;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::traits_thoughts::TraitsAndThoughtsCatalog;
@@ -82,7 +81,7 @@ impl GameWorld {
 }
 
 //按游戏分钟积分。完整心情更新之间上一条采样持续有效，跨界的时间留给下一段。
-pub(super) fn sample(world: &mut GameWorld, i: usize, dt: f32, catalog: Option<&TraitsAndThoughtsCatalog>) {
+pub(super) fn sample(world: &mut GameWorld, i: usize, dt: f32, catalog: &TraitsAndThoughtsCatalog) {
     let c = &mut world.citizens[i];
     let feet = c.cell_pos();
     let sleeping = matches!(c.anim_state, crate::AnimState::Sleep | crate::AnimState::SleepFlat);
@@ -127,21 +126,19 @@ pub(super) fn sample(world: &mut GameWorld, i: usize, dt: f32, catalog: Option<&
 }
 
 //用互斥阈值替换上次的感受，隐藏中性项。
-fn update_space(c: &mut Citizen, score: f32, catalog: Option<&TraitsAndThoughtsCatalog>) {
-    let limit = |key: &str, default| {
-        catalog.and_then(|cat| cat.get_thought(cat.find_thought(key)?).max_threshold).unwrap_or(default)
-    };
-    let (key, label, delta) = if score < limit("stonehearth:thoughts:space:very_cramped", 11.0) {
-        ("stonehearth:thoughts:space:very_cramped", lang::tr("sim.world_gameplay.s_too_crowded_here"), -8)
-    } else if score < limit("stonehearth:thoughts:space:cramped", 14.0) {
-        ("stonehearth:thoughts:space:cramped", lang::tr("sim.world_gameplay.s_little_crowded_here"), -4)
-    } else if score >= limit("stonehearth:thoughts:space:neutral", 20.0) {
-        ("stonehearth:thoughts:space:spacious", lang::tr("sim.world_gameplay.s_big_room"), 6)
+fn update_space(c: &mut Citizen, score: f32, catalog: &TraitsAndThoughtsCatalog) {
+    let [very_cramped, cramped, neutral] = catalog.space_limits;
+    let key = if score < very_cramped {
+        "stonehearth:thoughts:space:very_cramped"
+    } else if score < cramped {
+        "stonehearth:thoughts:space:cramped"
+    } else if score >= neutral {
+        "stonehearth:thoughts:space:spacious"
     } else {
         c.thoughts.retain(|t| !t.key.starts_with("stonehearth:thoughts:space:"));
         return;
     };
-    add_vanilla_thought(c, catalog, key, label, delta, f32::MAX);
+    add_vanilla_thought(c, catalog, key, f32::MAX);
 }
 
 //白天只有头顶十格内首先撞到天然地形才算地下，人工楼板会截断探测。
@@ -202,8 +199,7 @@ pub(crate) fn start_sleep(world: &mut GameWorld, i: usize, bed_pos: Vec3, yaw: f
 
 //睡眠结束和中途叫醒都按实际时长恢复困意，并在离床前评价卧室。
 pub(crate) fn finish_sleep(world: &mut GameWorld, i: usize, bed_id: Option<u32>, ratio: f32) {
-    let cat = world.resources.vanilla.clone();
-    let thoughts = cat.as_ref().map(|v| &v.traits_thoughts);
+    let thoughts = world.resources.thoughts();
     let c = &mut world.citizens[i];
     let rules = world.resources.sleep_rules();
     let rested = if bed_id.is_some() { rules.thresholds.rested_sleepiness }
@@ -219,12 +215,12 @@ pub(crate) fn finish_sleep(world: &mut GameWorld, i: usize, bed_id: Option<u32>,
     let c = &mut world.citizens[i];
     c.preferences = prefs;
     let key = &world.resources.mood_rules().appeal.level(appeal).thought_bedroom;
-    crate::survival::add_vanilla_thought(c, thoughts, key, lang::tr("sim.world_gameplay.sleep_environment"), 0, f32::MAX);
+    crate::survival::add_vanilla_thought(c, thoughts, key, f32::MAX);
     let Some(id) = bed_id else {
         if groggy {
             c.buffs.apply(crate::buffs::BuffKind::Groggy, rules.groggy_hours * SIM_SECONDS_PER_HOUR, c.id);
         }
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_on_ground", lang::tr("sim.world_gameplay.s_bed_sleep_only_floor"), -6, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_on_ground", 12.0);
         world.journal_sleep(i, None);
         return;
     };
@@ -234,15 +230,15 @@ pub(crate) fn finish_sleep(world: &mut GameWorld, i: usize, bed_id: Option<u32>,
         .and_then(|rid| world.resources.get(rid).meta.furniture.as_ref())
         .map(|s| (s.bed_score, s.shelter_threshold));
     if data.is_some_and(|(score, _)| score > rules.comfy_threshold) {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_comfy_bed", lang::tr("sim.world_gameplay.bed_s_comfortable"), 4, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_comfy_bed", 12.0);
     }
     if !owner {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_shared_bed", lang::tr("sim.world_gameplay.beds_shared_others"), -2, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_in_shared_bed", 12.0);
     }
     if c.environment.outside {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_outside", lang::tr("sim.world_gameplay.i_m_spending_night_open"), -3, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:slept_outside", 12.0);
     } else if owner && !c.environment.roommate {
-        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:well_rested", lang::tr("sim.world_gameplay.s_good_rest"), 2, 12.0);
+        add_vanilla_thought(c, thoughts, "stonehearth:thoughts:sleeping:well_rested", 12.0);
     }
     if let Some((score, threshold)) = data { world.journal_sleep(i, Some((score as u8, threshold))); }
 }

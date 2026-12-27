@@ -51,7 +51,7 @@ pub(super) fn options(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect, tool: &str,
     view: &RecipeView<'_>, recipe: &ResolvedRecipe, state: &mut WorkshopPage, actions: &mut UiActions, teaching: bool,
 ) {
-    let teach = teaching && recipe.placeable_uri.as_deref() == Some(view.world.tutorial_bench());
+    let teach = teaching && view.world.tutorial_bench_recipe(recipe);
     let missing = view.world.ingredient_shortages(view.owner, &recipe.ingredients, None, view.stock);
     if !state.queue_anyway && !view.full && let Some(reason) = view.blocker(recipe, &missing) {
         let top = Rect::from_min_max(rect.min, rect.right_center());
@@ -115,7 +115,7 @@ pub(super) fn options(
         } else {
             CraftOrderMode::Make(state.make_quantity)
         };
-        actions.enqueue_craft = Some((recipe.job, recipe.id.clone(), mode));
+        actions.enqueue_craft = Some((recipe.job, recipe.id.clone(), mode, ui.input(|i| i.modifiers.shift)));
         actions.sfx.push(SfxKind::UiConfirm);
     }
     if teach {

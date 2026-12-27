@@ -163,8 +163,9 @@ impl GameWorld {
     }
 
     //地标和开箱战利品沿用拾取流程。实体编号从一开始，零表示没有所属营地。
-    pub(crate) fn place_unclaimed_loot(&mut self, item: ResourceId, cell: IVec3) -> usize {
-        let index = crate::scheduler::place_ground_resource(self, item, cell, None, None);
+    pub(crate) fn place_unclaimed_loot(&mut self, kind: ResourceId, cell: IVec3, quality: ItemQuality) -> usize {
+        let item = crate::storage::CarriedItem::fresh(self, kind, quality);
+        let index = crate::scheduler::place_ground_item(self, item, cell, None, None);
         self.dropped_items[index].camp_loot = Some(crate::resources::CampLoot {
             camp: 0, lootable: true, stolen_from: None,
         });
@@ -187,9 +188,8 @@ impl GameWorld {
                     && !self.stockpile_lookup.contains_key(p) && !self.is_plot_blocked_by_obstacle(*p)
                     && !self.dropped_items.iter().any(|d| d.cell == *p)
             }).unwrap_or(origin);
-            let index = if unclaimed { self.place_unclaimed_loot(item, cell) }
-                else { crate::scheduler::place_owned_resource(self, item, cell, None, Some(owner)) };
-            self.dropped_items[index].quality = quality;
+            let index = if unclaimed { self.place_unclaimed_loot(item, cell, quality) }
+                else { crate::scheduler::place_owned_resource(self, item, cell, quality, Some(owner)) };
             self.dropped_items[index].loot_requested_by = Some(owner);
             if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
         }
@@ -306,7 +306,7 @@ impl GameWorld {
         } else {
             self.town(owner).scores.net_worth()
         };
-        let mut enemy = self.make_tuned_hostile(kind, pos.to_array(), score, Some(entity.to_owned()));
+        let mut enemy = self.make_hostile(kind, pos.to_array(), score, Some(entity.to_owned()));
         let name = self.resources.vanilla.as_ref().unwrap().monsters_gm.monsters[entity].display_name.clone();
         if let Some(title) = title { self.loot_notice(owner, pos, title.to_owned(), name.clone()); }
         enemy.custom_name = Some(name);

@@ -157,7 +157,7 @@ impl OrbitCamera {
         let mut dir = self.flat_forward() * forward_axis + self.flat_right() * right_axis;
         let target_vel = if dir.length_squared() > 1e-4 {
             dir = dir.normalize();
-            let base_speed = (self.distance * 0.78).clamp(16.0, 150.0) * self.pan_speed_mult;
+            let base_speed = (self.distance * 0.78).clamp(4.0, 150.0) * self.pan_speed_mult;
             dir * base_speed
         } else {
             Vec3::ZERO
@@ -202,11 +202,11 @@ impl OrbitCamera {
         self.desired_target += self.flat_forward() * (dy * scale);
     }
 
-    // 滚轮指数平滑缩放（支持超大地图全局俯瞰）
+    //滚轮贴近地面后仍可缩短镜距进入矿道。
     pub fn zoom(&mut self, scroll_delta: f32) {
         self.transition = None;
         let factor = (1.0 - scroll_delta * 0.13 * self.zoom_speed_mult).clamp(0.62, 1.42);
-        self.desired_distance = (self.desired_distance * factor).clamp(10.0, 280.0);
+        self.desired_distance = (self.desired_distance * factor).clamp(3.0, 280.0);
     }
 
     //水平和垂直方向分别平滑，用周围九点的高度减轻跨越悬崖时的抖动。
@@ -271,7 +271,10 @@ impl OrbitCamera {
         if self.flight_focus.is_some_and(|p| p.distance_squared(self.desired_target) > 18.0 * 18.0 || slice.is_some()) {
             self.flight_focus = None;
         }
-        if !keep_focus_height && self.flight_focus.is_none() {
+        let close = self.desired_distance <= 10.0 && !keep_focus_height && self.flight_focus.is_none();
+        if close {
+            self.follow_floor(terrain, slice.unwrap_or(terrain.size_y() - 1));
+        } else if !keep_focus_height && self.flight_focus.is_none() {
             //切层隐藏的山体和水面均不参与抬高镜头。
             let ceiling = slice.unwrap_or(terrain.size_y() - 1);
             let avg_h = sample_smooth_terrain_height(terrain, self.desired_target.x, self.desired_target.z, ceiling);
@@ -289,8 +292,34 @@ impl OrbitCamera {
         self.yaw += (self.desired_yaw - self.yaw) * smooth_rot;
         self.pitch += (self.desired_pitch - self.pitch) * smooth_rot;
         self.distance += (self.desired_distance - self.distance) * smooth_zoom;
+        if close {
+            //从焦点向后找矿道顶和侧壁，离开遮挡后自动恢复玩家选定的镜距。
+            let back = self.eye_position() - self.target;
+            if let Some(hit) = VoxelWorld::trace_cells(self.target, back, self.distance, |p|
+                slice.is_none_or(|y| p.y <= y) && terrain.get(p.x, p.y, p.z).is_solid())
+            {
+                self.distance = (hit.distance - 0.25).max(0.8);
+            }
+        }
     }
 
+    //近景只跟随脚下相邻高度的开口，悬崖顶和山体背面的地表不参与平均。
+    fn follow_floor(&mut self, terrain: &VoxelWorld, ceiling: i32) {
+        let p = self.desired_target.floor().as_ivec3();
+        let y = p.y.min(ceiling + 1);
+        let solid = |h| h <= ceiling && terrain.get(p.x, h, p.z).is_solid();
+        let floor = [0, -1, 1, -2, -3, -4].into_iter().map(|offset| y + offset)
+            .find(|&h| solid(h - 1) && !solid(h) && !solid(h + 1));
+        if let Some(h) = floor {
+            self.desired_target.y = h as f32 + 0.45;
+        } else if solid(y) || solid(y + 1) {
+            self.desired_target = self.target;
+        } else if let Some(h) = terrain.landscape_y(p.x, p.z) && h < y {
+            self.desired_target.y = (h as f32 + 1.45).max(terrain.water_level as f32 + 0.5);
+        }
+    }
+
+    //从焦点和当前镜距计算眼睛位置。
     pub fn eye_position(&self) -> Vec3 {
         let horiz = self.distance * self.pitch.cos();
         let offset = Vec3::new(

@@ -51,11 +51,7 @@ fn name(ui: &mut Ui, rect: Rect, c: &Citizen, owned: bool, actions: &mut UiActio
 //职业栏与装备页的转职按钮打开同一棵职业树。
 pub(super) fn promote(state: &mut UiState, actions: &mut UiActions, c: &Citizen) {
     state.character_sheet_citizen_id = None;
-    state.promotion_citizen_id = Some(c.id);
-    state.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
-    state.promotion_error = None;
-    state.promotion_stamp_anim = None;
-    actions.play_prom_scroll_open = true;
+    state.open_promotion(c, actions);
 }
 
 //生命耗尽后切换成意志心形，保留接诊队列和救援提示。

@@ -18,7 +18,7 @@ fn until(w: &mut GameWorld, done: impl Fn(&GameWorld) -> bool) {
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_fertilizer() {
     let db = common::ace_assets().unwrap();
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(21, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(21, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     let lookup = |tail: &str| db.resources.find(&format!("stonehearth_ace:consumables:fertilizer{tail}")).unwrap();
     for (name, doses, giant) in [("", 10, 1.0), ("_upgrade", 12, 1.0), ("_upgrade_2", 16, 1.0),

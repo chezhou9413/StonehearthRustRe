@@ -118,9 +118,7 @@ fn take_accounts(
     for (kind, key, count) in accounts {
         world.consume_reserve(owner, &key, count);
         for _ in 0..count {
-            let mut item = CarriedItem::new(kind, ItemQuality::Normal, 1);
-            item.food = crate::scheduler::fresh_food(world, kind);
-            out.push(item);
+            out.push(CarriedItem::fresh(world, kind, ItemQuality::Normal));
         }
     }
 }

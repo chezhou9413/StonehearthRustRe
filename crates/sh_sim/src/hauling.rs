@@ -21,7 +21,7 @@ pub(crate) use ground::GroundCargo;
 pub(crate) use transfer::{advance_pickup, advance_delivery, finish_pickup, finish_delivery, hold, recheck, release_trip,
     reroute, skip_pickup};
 use crate::resources::{StockpileFilter, StockpileSlot};
-use crate::scheduler::adjacent_or_self_cells;
+use crate::scheduler::{adjacent_or_self_cells, within_reach};
 use crate::world::GameWorld;
 
 // 用高位标志区分家具箱柜/输入箱目标与普通堆场格（低位存储 world.furniture 下标）
@@ -183,11 +183,18 @@ struct OpenContainer {
     owner: u8,
     furn_idx: usize,
     cell: IVec3,
-    stands: Vec<IVec3>,
+    stands: std::cell::OnceCell<Vec<IVec3>>,
     is_input_bin: bool,
 }
 
-//箱柜按旋转后的体积查找可交接的外沿。
+impl OpenContainer {
+    //只有能接收本批货物的箱柜才需要计算交接位置，同批工人共享结果。
+    fn stands(&self, world: &GameWorld) -> &[IVec3] {
+        self.stands.get_or_init(|| world.installation_stands(&world.furniture[self.furn_idx]))
+    }
+}
+
+//按货位和用途收集可用箱柜。
 fn open_containers(world: &GameWorld, closed: &HashSet<u32>) -> Vec<OpenContainer> {
     world
         .furniture
@@ -203,7 +210,7 @@ fn open_containers(world: &GameWorld, closed: &HashSet<u32>) -> Vec<OpenContaine
                 owner: f.owner,
                 furn_idx,
                 cell: f.cell,
-                stands: world.installation_stands(f),
+                stands: std::cell::OnceCell::new(),
                 is_input_bin: st.is_input_bin,
             })
         })
@@ -248,15 +255,8 @@ pub(crate) fn destination_stands(world: &GameWorld, slot: usize, target: IVec3) 
 pub(crate) fn reaches_destination(world: &GameWorld, slot: usize, stand: IVec3, target: IVec3) -> bool {
     if is_container_slot(slot) {
         destination_stands(world, slot, target).contains(&stand)
-    } else { within_haul_reach(stand, target) }
+    } else { within_reach(stand, target) }
 }
-
-//交接物资时只能站在同格或高度相近的正交邻格。
-pub(crate) fn within_haul_reach(stand: IVec3, target: IVec3) -> bool {
-    let delta = (stand - target).abs();
-    stand == target || (delta.x + delta.z == 1 && delta.y <= 1)
-}
-
 
 //普通搬运和工坊送货都要核对目标城镇、货位预约与当前过滤器。
 pub(crate) fn reserved_destination(world: &GameWorld, idx: usize, cid: u32, owner: u8, kind: ResourceId,
@@ -323,7 +323,7 @@ impl ReceivingStands {
                 && st.accepts(kind, &world.resources)
             {
                 let enc = encode_container_slot(oc.furn_idx);
-                for &cell in &oc.stands {
+                for &cell in oc.stands(world) {
                     let slots = stands.slots.entry(cell).or_default();
                     if slots.is_empty() {
                         stands.goals.push(cell);

@@ -131,9 +131,9 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
         schedule.remaining -= 1;
         schedule.next_at = next;
         let Some((exit, pos)) = world.town_arrival(owner) else { continue };
-        let start = super::traveler_cell(pos);
+        let start = super::standing_cell(pos);
         let Some((bed_id, _)) = claim_bed(world, owner, start, 0) else { continue };
-        let Some(path) = crate::pathfinder::find_path(&world.terrain, super::traveler_cell(exit), start) else { continue };
+        let Some(path) = crate::pathfinder::find_path(&world.terrain, super::standing_cell(exit), start) else { continue };
         let hat = world.traveler_hat();
         let id = world.alloc_entity_id();
         let r = world.next_rand_u32() as usize;
@@ -147,7 +147,7 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
         world.travelers.push(Traveler {
             id, owner, name: name.clone(), pos: exit, yaw: 0.0, bed_id, appearance_id, hat,
             gender: if APPEARANCE_PRESETS[appearance_id].is_female { CitizenGender::Female } else { CitizenGender::Male },
-            stage: VisitStage::Sightseeing, exit: super::traveler_cell(exit),
+            stage: VisitStage::Sightseeing, exit: super::standing_cell(exit),
             itinerary: Default::default(), next_bed_check, stay_hours_left,
             preferences: crate::survival::ItemPreferences::generate(&world.resources, r as u32),
             last_sample: None, activity: Default::default(), stand: None,

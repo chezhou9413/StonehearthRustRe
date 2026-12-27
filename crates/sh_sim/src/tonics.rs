@@ -39,7 +39,7 @@ impl GameWorld {
         }
         if self.take_owned_item(owner, item).is_some() { return true; }
         let Some((key, _)) = self.free_fixture_account(owner, item) else { return false };
-        *self.reserve_entry(owner, &key) -= 1;
+        self.consume_reserve(owner, &key, 1);
         self.ledger.mark_dirty();
         true
     }

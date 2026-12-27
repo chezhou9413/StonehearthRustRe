@@ -85,7 +85,7 @@ pub struct WorldDomainDelta {
     work_cooldowns: Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>>,
     mod_battle: Vec<(u64, Option<crate::mod_combat::Entry>)>,
     mod_text: Option<std::collections::BTreeMap<String, String>>,
-    crafted_items: Option<HashMap<String, u32>>,
+    crafted_items: Option<std::collections::BTreeMap<String, u32>>,
     maker_names: Option<Vec<crate::storage::ItemAuthor>>,
 }
 

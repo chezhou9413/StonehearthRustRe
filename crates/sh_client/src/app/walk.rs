@@ -90,7 +90,7 @@ impl RunningState {
         if self.walk.is_some() || !self.world_input_enabled() || self.popup_open()
             || self.tool == ToolMode::PlaceCampBanner || !self.window.has_focus() { return; }
         let person = match self.selected {
-            Some(SelectedTarget::Citizen(id)) => self.world.citizens.iter().find(|c| c.id == id).map(|c| c.pos),
+            Some(SelectedTarget::Citizen(id)) => self.world.citizens.by_id(id).map(|c| c.pos),
             _ => None,
         };
         let visiting = self.selected == Some(SelectedTarget::Mount(self.world.viewer));

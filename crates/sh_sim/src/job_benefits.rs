@@ -2,7 +2,7 @@ use sh_assets::i18n as lang;
 use std::sync::Arc;
 
 use sh_assets::defs::{CropCatalog, ResourceCatalog};
-use sh_assets::vanilla::jobs::{JobEquipment, JobBenefits, TaskGroupMask};
+use sh_assets::vanilla::jobs::{BattleBenefits, JobEquipment, JobBenefits, TaskGroupMask};
 
 use crate::{Citizen, GameWorld, JobId};
 
@@ -10,7 +10,15 @@ use crate::{Citizen, GameWorld, JobId};
 pub(crate) struct JobLevels {
     pub protection_period: u32,
     work: [Vec<JobWork>; 3],
+    retained: [Vec<Training>; 3],
     parents: [Vec<Option<(JobId, u8)>>; 3],
+}
+
+//只记录有永久训练的职业，从首个生效等级开始按级索引。
+struct Training {
+    job: JobId,
+    first: u8,
+    levels: Vec<BattleBenefits>,
 }
 
 //派工、接诊和工作经验直接按职业、等级与作物编号查表。
@@ -32,6 +40,13 @@ pub(crate) struct JobWork {
     pub protection_xp: u32,
 }
 
+impl JobWork {
+    //同一职业跨王国调动时以接收方的最高等级为上限。
+    fn benefits_at(&self, level: u8) -> JobBenefits {
+        self.benefits.get(level as usize).or_else(|| self.benefits.last()).copied().unwrap_or(JobBenefits::NONE)
+    }
+}
+
 impl JobLevels {
     //复用资源目录中的逐级数据，未开放职业没有额外效果。
     pub(crate) fn compile(resources: &ResourceCatalog, crops: &CropCatalog) -> Self {
@@ -41,6 +56,7 @@ impl JobLevels {
             let ticks = u64::from(v.constants.experience.town_protection_seconds) * crate::calendar::TICKS_PER_HOUR;
             ticks.div_ceil(3600) as u32
         });
+        let mut retained: [Vec<Training>; 3] = Default::default();
         let work = std::array::from_fn(|kingdom| JobId::all(resources).map(|job| {
             let def = jobs.and_then(|catalog| catalog.get(kingdom as u8, job.catalog_alias(catalog)));
             let level_cap = def.filter(|d| job != JobId::Worker && !d.no_levels).map(|d| d.max_level);
@@ -60,6 +76,17 @@ impl JobLevels {
                 harvest_xp = crops.items.iter().map(|crop| rewards.get(&crop.uri).copied().unwrap_or(base)).collect();
             }
             let benefits = def.map(|d| d.benefits.clone()).unwrap_or_default();
+            if let Some(d) = def && let Some(first) = d.perks.iter().find(|p| p.retained.is_some()).map(|p| p.level) {
+                let levels = (first..=d.max_level).map(|level| {
+                    let mut bonus = BattleBenefits::NONE;
+                    for p in &d.perks {
+                        if p.level <= level && p.replaced_at.is_none_or(|end| end > level)
+                            && let Some(stats) = &p.retained { bonus.add_training(stats); }
+                    }
+                    bonus
+                }).collect();
+                retained[kingdom].push(Training { job, first, levels });
+            }
             let protection_xp = def.and_then(|d| d.xp_rewards.get("town_protection")).copied().unwrap_or_default();
             let gear = def.map(|d| crate::equipment::Upgrade::compile(resources, d)).unwrap_or_default();
             let mut default_equipment: [Vec<JobEquipment>; crate::GearSlot::COUNT] = Default::default();
@@ -78,7 +105,7 @@ impl JobLevels {
                 level_cap, craft_xp, harvest_xp, protection_xp }
         }).collect());
         let parents = std::array::from_fn(|kingdom| compile_parents(resources, kingdom as u8));
-        Self { work, parents, protection_period }
+        Self { work, parents, protection_period, retained }
     }
 }
 
@@ -178,11 +205,25 @@ impl GameWorld {
         (level + f32::from(u8::from(advanced))) * 0.5
     }
 
+    //现职已含当前训练，其他职业用历史最高等级，回任时不重复叠加。
+    #[inline]
+    pub(crate) fn career_benefits(&self, owner: u8, job: JobId, level: u8, history: &[u8]) -> JobBenefits {
+        let kingdom = self.player_kingdom(owner) as usize;
+        let mut perks = self.job_levels.work[kingdom][job.index()].benefits_at(level);
+        for t in &self.job_levels.retained[kingdom] {
+            if t.job != job && let Some(index) = history[t.job.index()].checked_sub(t.first)
+                && let Some(stats) = t.levels.get(index as usize).or_else(|| t.levels.last()) {
+                perks.battle.add_training(stats);
+            }
+        }
+        perks
+    }
+
     //转职、升级、载入存档和客机同步后按当前等级查询，派生效果无需写入存档。
     #[inline]
     pub(crate) fn job_benefits(&self, c: &Citizen) -> JobBenefits {
         if c.golem.is_some() { return JobBenefits::NONE; }
-        let mut perks = self.benefits_at(c.owner, c.job, c.job_level);
+        let mut perks = self.career_benefits(c.owner, c.job, c.job_level, &c.job_levels_history);
         if c.buffs.fervor > 0 && let Some((t, _)) = &self.job_work(c).training {
             let n = f32::from(c.buffs.fervor);
             perks.battle.muscle += n * t.fervor.muscle;
@@ -203,13 +244,6 @@ impl GameWorld {
             perks.strength = Some(*aura);
         }
         perks
-    }
-
-    //创建居民和转职前按归属、职业与等级查询数值。
-    #[inline]
-    pub(crate) fn benefits_at(&self, owner: u8, job: JobId, level: u8) -> JobBenefits {
-        let levels = &self.job_levels.work[self.player_kingdom(owner) as usize][job.index()].benefits;
-        levels.get(level as usize).or_else(|| levels.last()).copied().unwrap_or(JobBenefits::NONE)
     }
 
     //内容包切换后同时替换物品、作物目录和职业表，防止两代定义混用。

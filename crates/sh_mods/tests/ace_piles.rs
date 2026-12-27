@@ -26,7 +26,7 @@ fn ace_piles() {
         let pile = defs[&format!("stonehearth_ace:containers:{name}_pile")];
         assert_eq!((pile.rate, pile.unit.unwrap().1), (rate, count));
     }
-    let fresh = || GameWorld::menu_world(&EmbarkConfig::new(21, 2), db.resources.clone(), db.crops.clone());
+    let fresh = || GameWorld::menu_world(&EmbarkConfig::new(21, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     let mut w = fresh();
     w.is_camp_placed = true;
     let y = w.terrain.surface_y(12, 12).unwrap() + 1;
@@ -37,7 +37,7 @@ fn ace_piles() {
     let recipe_id = recipe.id.clone();
     let station = recipe.workshop_uri.clone().unwrap();
     assert_eq!(recipe.ingredients[0].amount, 18);
-    let logs = recipe.ingredients[0].candidates.as_ref().unwrap();
+    let logs = recipe.ingredients[0].choices();
     let (a, b) = (logs[0], logs[1]);
     w.dev_instant_place_furniture(0, station, IVec3::new(12, y, 12), 0.0, false);
     w.spawn_single_citizen(0, "堆料".into(), "工人".into()).unwrap();
@@ -51,7 +51,7 @@ fn ace_piles() {
         if drop.kind == b { drop.quality = ItemQuality::Fine; }
     }
     assert!(w.create_stockpile_rect(IVec2::new(4, 4), IVec2::new(5, 5)) > 0);
-    w.apply_player_command(0, PlayerCommand::EnqueueCraft { job_idx: job.index(), recipe_id, maintain: false, count: 1 });
+    w.apply_player_command(0, PlayerCommand::EnqueueCraft { job_idx: job.index(), recipe_id, maintain: false, count: 1, front: false });
     until(&mut w, |w| w.dropped_items.iter().any(|d| d.kind == pile && d.reserved_by.is_none()));
     w.citizens[0].job = JobId::Worker;
     let target = IVec3::new(15, y, 7);

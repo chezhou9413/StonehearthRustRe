@@ -111,7 +111,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         let mut names = Vec::with_capacity(progress.crew.len());
         let mut crew_pos = None;
         for &id in progress.crew {
-            if let Some(c) = world.citizens.iter().find(|c| c.id == id && c.owner == owner) {
+            if let Some(c) = world.citizens.by_id(id).filter(|c| c.owner == owner) {
                 if crew_pos.is_none() { crew_pos = Some(c.pos); }
                 names.push(c.name.as_str());
             }

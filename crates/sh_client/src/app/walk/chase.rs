@@ -1,7 +1,7 @@
 use super::{OrbitCamera, Space, riding::Riding, set_eye};
 use glam::Vec3;
 use sh_assets::biomes::Mount;
-use sh_sim::{VoxelWorld, walk::mount::flight::angle};
+use sh_sim::{VoxelWorld, walk::{lerp_yaw, yaw_delta}};
 
 //从鞍座向后检查镜头中心和四边，贴崖穿拱时缩短跟拍距离。
 fn clearance(space: &Space, seat: Vec3, back: Vec3, length: f32) -> f32 {
@@ -28,14 +28,14 @@ impl Riding {
         let ease = 1.0 - (-6.0 * dt).exp();
         self.rush += (cruise * 0.36 + dive * 0.64 - self.rush) * ease;
         if !self.looking {
-            let ahead = angle(self.flight.aim.x - m.yaw).clamp(-0.43, 0.43);
+            let ahead = yaw_delta(m.yaw, self.flight.aim.x).clamp(-0.43, 0.43);
             let (yaw, pitch, rate) = if self.third_person {
                 (m.yaw + ahead * 0.20, m.pitch * 0.82 + 0.20, 6.7)
             } else {
                 (m.yaw + ahead, self.flight.aim.y + if m.airborne { 0.11 } else { 0.0 }, 13.0)
             };
             let turn = 1.0 - (-rate * dt).exp();
-            camera.yaw += angle(yaw - camera.yaw) * turn;
+            camera.yaw = lerp_yaw(camera.yaw, yaw, turn);
             camera.pitch += (pitch - camera.pitch) * turn;
         }
         let bank = if self.third_person { 0.12 } else { 0.23 };

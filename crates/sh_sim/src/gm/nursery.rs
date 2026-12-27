@@ -137,7 +137,7 @@ impl GameWorld {
         let goals = adjacent_preferred_cells(&self.terrain, cell);
         if goals.is_empty() { return false; }
         let race: crate::CitizenRace = self.kingdom_profile(owner).unwrap().race;
-        let assigned = worker.and_then(|id| self.citizens.iter().position(|c| c.id == id));
+        let assigned = worker.and_then(|id| self.citizens.index_of(id));
         for i in assigned.into_iter().chain((0..self.citizens.len()).filter(|&i| Some(i) != assigned)) {
             let c = &self.citizens[i];
             if c.owner != owner || c.race != race || c.job != JobId::Worker || c.working_for.is_some()
@@ -211,7 +211,7 @@ impl GameWorld {
                             let raid = &spec.raids[index];
                             let Some(origin) = self.campaign_camp_site(owner, [32, 64], 2, &[[0, 0]]) else { return true };
                             waves.push(self.spawn_profile_wave(owner, origin, raid, size));
-                            self.push_bulletin_for(owner, BulletinKind::Alert, raid.title.clone(),
+                            self.push_bulletin_for(owner, BulletinKind::Combat, raid.title.clone(),
                                 "i18n(sim.gm.attackers_their_way_egg_hatch)".into(), None, Vec::new());
                             self.bulletins[0].focus_pos = Some(origin);
                         }

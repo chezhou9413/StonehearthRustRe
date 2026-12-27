@@ -22,6 +22,14 @@ pub struct AmbientRaids {
     pub daily: [f32; 2],
     pub generator_modifier: f32,
     pub bands: [RaidBand; 9],
+    pub progression: RaidProgression,
+}
+
+//不同难度的各档仍按军力或人口抽取，开局天数限制可用最高档。
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct RaidProgression {
+    pub tier_days: [u32; 9],
+    pub rest_hours: f32,
 }
 
 //普通模式按军力区间，困难模式按人口和日期的第一组或后备人口区间。
@@ -91,6 +99,11 @@ impl AmbientRaids {
             bands[i] = RaidBand { weight, minimum, maximum, days, earlier };
         }
         let daily = delay(&encounter("generate_daily_threat")?["generator_info"])?;
-        Ok(Self { before_first, interval, daily, generator_modifier: modifier, bands })
+        let progression: RaidProgression = serde_json::from_value(generator["sh_core:raid_progression"].clone())
+            .map_err(|e| AssetError::InvalidEvent(format!("袭击成长配置无效：{e}")))?;
+        if progression.tier_days[0] != 0 || !progression.tier_days.is_sorted() || progression.rest_hours <= 0.0 {
+            return Err(AssetError::InvalidEvent("袭击解锁日须从零递增，休整时间须大于零".into()));
+        }
+        Ok(Self { before_first, interval, daily, generator_modifier: modifier, bands, progression })
     }
 }

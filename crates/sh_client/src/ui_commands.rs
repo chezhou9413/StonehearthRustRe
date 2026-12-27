@@ -22,6 +22,7 @@ pub enum StartSubMenu {
     Crafter,
     Fight,
     Bulletins,
+    Assignments,
 }
 
 //可以从底栏或键盘直接切换的管理窗口。

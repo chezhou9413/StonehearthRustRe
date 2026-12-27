@@ -26,7 +26,7 @@ fn ace_activities() {
         db.load_qb(path).unwrap();
     }
     let fresh = |job| {
-        let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2), db.resources.clone(), db.crops.clone());
+        let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
         w.is_camp_placed = true;
         //本用例验证最新称号在手动选择前的归属。
         w.town_mut(0).preferences.highest_renown = false;

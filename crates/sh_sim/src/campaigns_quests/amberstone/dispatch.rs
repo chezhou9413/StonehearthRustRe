@@ -244,7 +244,7 @@ impl GameWorld {
             }
             ClanDispatch::Study => {
                 if let Some(cid) = student
-                    && let Some(index) = self.citizens.iter().position(|c| c.id == cid)
+                    && let Some(index) = self.citizens.index_of(cid)
                     && self.citizens[index].job != JobId::Geomancer
                     && self.citizens[index].allows_job(JobId::Geomancer, &self.resources)
                 {

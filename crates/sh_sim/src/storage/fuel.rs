@@ -86,8 +86,7 @@ impl GameWorld {
     //已有的工位独占记录就是燃料预约，交接或读档时无需重建第二套锁。
     pub fn fuel_reserved(&self, f: &PlacedFurniture) -> u16 {
         let Some(bin) = f.storage.as_ref().and_then(|st| st.fuel.as_ref()) else { return 0 };
-        let working = f.reserved_by.is_some_and(|id| self.citizens.iter().any(|c| c.id == id
-            && matches!(c.task, CitizenTask::ModWork { activity, .. } if activity.station == Some(f.id))))
+        let working = f.reserved_by.is_some_and(|id| self.citizens.by_id(id).is_some_and(|c| matches!(c.task, CitizenTask::ModWork { activity, .. } if activity.station == Some(f.id))))
             || self.bench_claim(f.id, None).is_some_and(|order| order.products.is_empty());
         if working { self.resources.fuels[&bin.station].per_use } else { 0 }
     }

@@ -70,7 +70,11 @@ pub fn draw_command_bar(
     let (left, vision_left, scale) = dock_geometry(screen);
     let bottom = screen.bottom() - scale;
     let toasts = scripts.toasts_snapshot();
-    let bulletin_total = toasts.len() + world.bulletins.iter().filter(|b| b.visible_for(owner)).count();
+    let mut bulletin_total = toasts.len();
+    let mut assignments = 0;
+    for b in world.bulletins.iter().filter(|b| b.visible_for(owner)) {
+        if b.is_assignment() { assignments += 1; } else { bulletin_total += 1; }
+    }
     let mut x = left + 2.0 * scale;
     for root in ROOT {
         let mut item = *root;
@@ -96,6 +100,7 @@ pub fn draw_command_bar(
             Command::Panel(ManagementPanel::Citizens) => Some(world.citizens.iter().filter(|c| c.owner == owner).count()),
             Command::Panel(ManagementPanel::Multiplayer) if world.players.len() > 1 => Some(world.online_player_count()),
             Command::Menu(StartSubMenu::Bulletins) if bulletin_total > 0 => Some(bulletin_total),
+            Command::Menu(StartSubMenu::Assignments) if assignments > 0 => Some(assignments),
             _ => None,
         };
         area(("root", item.image), origin).show(ctx, |ui| {
@@ -148,7 +153,7 @@ pub fn draw_command_bar(
     let tip = lang::trf("client.walk.tip", &[format_args!("{}", keys.as_deref().unwrap_or(lang::tr("client.settings.unbound")))]);
     actions.enter_walk = crate::terrain_vision::draw(ctx, tex, assets, &mut state.vision, world.terrain.size_y(), vision_left, scale, &tip, settings);
     draw_speed_controls(ctx, tex, assets, world, actions, scale, settings, phase_ms);
-    if state.open_submenu == Some(StartSubMenu::Bulletins) {
+    if matches!(state.open_submenu, Some(StartSubMenu::Bulletins | StartSubMenu::Assignments)) {
         crate::ui_bulletins::draw_list(ctx, tex, assets, world, owner, toasts, state, actions);
     }
 }
@@ -171,6 +176,7 @@ fn menu_key(settings: &crate::settings::GameSettings, command: Command) -> &str 
         Command::Tool(tool) => Key::Map(tool),
         Command::Menu(menu) => Key::Menu(menu),
         Command::Alert => Key::Alert,
+        Command::HaulTownItems => return "",
     };
     GLOBAL.iter().chain(MAP).find(|r| r.3 == key).map_or("", |&r| settings.key_label(r))
 }
@@ -261,7 +267,7 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
                             || state.show_party_editor
                             || matches!(tool, ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove)
                     }
-                    StartSubMenu::Bulletins => state.open_submenu == Some(StartSubMenu::Bulletins),
+                    StartSubMenu::Bulletins | StartSubMenu::Assignments => false,
                 }
         }
         _ => false,
@@ -309,6 +315,11 @@ pub(crate) fn activate(command: Command, state: &mut UiState, tool: &mut ToolMod
         Command::Tool(mode) => {
             state.activate_tool(tool, mode);
             actions.submenu_select = true;
+        }
+        Command::HaulTownItems => {
+            actions.player_commands.push(sh_sim::PlayerCommand::HaulTownItems);
+            actions.submenu_select = true;
+            state.open_submenu = None;
         }
         Command::Alert => {
             actions.toggle_town_alert = true;

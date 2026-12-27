@@ -60,11 +60,21 @@ impl GameWorld {
         self.resources.vanilla.as_ref()?.monsters_gm.raids[mode].as_ref()
     }
 
-    //原版遭遇条件从日历起点计日，保留开局季节的日期差，跨年后继续累计。
-    pub(crate) fn encounter_days(&self) -> u32 {
-        let offset = self.resources.vanilla.as_ref().unwrap().constants.encounter_day_offset;
-        let years = self.calendar.year - crate::calendar::VANILLA_START_YEAR;
-        (years * crate::calendar::DAYS_PER_YEAR + self.calendar.day_in_year).saturating_add_signed(offset)
+    //世界开局季节不计入难度，新城也要先经历低档袭击。
+    pub(crate) fn raid_ceiling(&self, owner: u8, rules: &AmbientRaids) -> usize {
+        let unlocked = rules.progression.tier_days.partition_point(|&day| day <= self.calendar.elapsed_days);
+        (unlocked - 1).min(self.town(owner).raid_number as usize)
+    }
+
+    //各城独立休整，按模拟时间结算，暂停和读档不会跳过间隔。
+    pub(crate) fn next_raid_tick(&self) -> u64 {
+        let hours = self.raid_rules().map_or(0.0, |r| r.progression.rest_hours);
+        self.tick_count + (hours * crate::calendar::TICKS_PER_HOUR as f32).round() as u64
+    }
+
+    //自然生成的队伍共享间隔，手动挑战和剧情首战不需要排队。
+    pub(crate) fn mark_raid(&mut self, owner: u8) {
+        self.town_mut(owner).raid_rest_until = self.next_raid_tick();
     }
 
     //原版带加号的等待时间从一秒到随机段上限等概率取整，固定时间不消耗随机数。
@@ -100,6 +110,10 @@ impl GameWorld {
                 self.town_mut(owner).raid_pending = (left > 0.0).then_some((tier, left));
                 if left <= 0.0 { self.send_ambient_party(owner, tier, None); }
             }
+            if self.town(owner).raid_pending.is_some()
+                || self.campaigns.raid_searches.iter().any(|req| req.owner == owner && req.announcement.is_none()) {
+                continue;
+            }
             let remaining = match self.town(owner).raid_hours_left {
                 Some(hours) => hours,
                 None => {
@@ -130,7 +144,8 @@ impl GameWorld {
         let Some(rules) = self.raid_rules() else { return };
         let bands = rules.bands;
         let hard = self.game_mode == GameModeKind::Hard;
-        let days = self.encounter_days();
+        let days = self.calendar.elapsed_days;
+        let ceiling = self.raid_ceiling(owner, rules);
         let pop = self.citizens.iter().filter(|c| c.owner == owner && c.race != CitizenRace::Construct).count() as u32;
         let value = if hard { pop } else { self.town_military_strength(owner) };
         let weights = bands.map(|b| {
@@ -154,6 +169,7 @@ impl GameWorld {
             roll -= weight;
             false
         }) else { return };
+        let tier = tier.min(ceiling);
         if manual {
             self.send_ambient_party(owner, tier, Some(metric));
         } else {

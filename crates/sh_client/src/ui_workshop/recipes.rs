@@ -26,14 +26,12 @@ fn matches_term(view: &RecipeView<'_>, rec: &ResolvedRecipe, term: &str) -> bool
         has(&res.display_name) || has(&res.key) || has(&res.uri)
     };
     view.search[0] && (has(&rec.name) || has(&rec.id) || has(&rec.category_name) || has(rec.category.label())
-        || has(&rec.output_key) || rec.placeable_uri.as_deref().is_some_and(has)
         || rec.talisman_job.is_some_and(|job| has(view.world.job_display_name(view.owner, job))
             || has(job.alias(&view.world.resources)) || has(job.key()))
         || rec.produces.iter().any(|&(id, _)| item(id)))
         || view.search[1] && (has(&rec.description) || has(&rec.flavor))
         || view.search[2] && rec.ingredients.iter().any(|ing| {
-            has(&ing.label) || has(&ing.legacy_key) || ing.material.as_deref().is_some_and(has)
-                || ing.exact_res.is_some_and(item) || ing.candidates.iter().any(|ids| ids.iter().copied().any(item))
+            has(&ing.label) || ing.material.as_deref().is_some_and(has) || ing.matcher.items().iter().copied().any(item)
         })
 }
 
@@ -65,11 +63,22 @@ pub(super) fn grid(
     state: &mut WorkshopPage,
     actions: &mut UiActions,
 ) {
+    let query = state.search.trim().to_lowercase();
+    let mut locked = false;
+    if !query.is_empty() {
+        for (rec, tier) in view.world.trial_recipes(view.owner, view.job) {
+            if query.split_whitespace().all(|term| matches_term(view, rec, term)) {
+                ui.colored_label(Color32::GOLD, lang::trf("ui.workshop.trial_unlock",
+                    &[format_args!("{}", rec.name), format_args!("{tier}")]));
+                locked = true;
+            }
+        }
+    }
     if recipes.is_empty() {
         ui.add_space(12.0);
         if state.search.trim().is_empty() { ui.label(lang::tr("ui.workshop.workshop_unlocked_recipe")); }
         else {
-            ui.label(lang::tr("ui.workshop.eligible_formulations_try_shorter_finished"));
+            if !locked { ui.label(lang::tr("ui.workshop.eligible_formulations_try_shorter_finished")); }
             if ToolIcon::Clear.labeled(ui, tex, lang::tr("ui.workshop.empty_search"), false, egui::vec2(142.0, 32.0)).clicked() {
                 state.search.clear();
                 state.focus_recipe = true;
@@ -123,7 +132,7 @@ pub(super) fn grid(
                 }) {
                     ui.painter().circle_filled(r.right_top() + egui::vec2(-9.0, 9.0), 5.0, Color32::LIGHT_GREEN);
                 }
-                if !selected && rec.placeable_uri.as_deref() == Some(view.world.tutorial_bench())
+                if !selected && view.world.tutorial_bench_recipe(rec)
                     && crate::ui_tutorial::step(view.world) == sh_sim::tutorial::IntroTutorial::CraftBench
                     && !crate::ui_tutorial::bench_queued(view.world) {
                     crate::ui_tutorial::highlight(ui, r, lang::tr("ui.workshop.select_carpenter_workstation_recipe"), "", 80.0);
@@ -136,7 +145,7 @@ pub(super) fn grid(
                     } else {
                         CraftOrderMode::Make(1)
                     };
-                    actions.enqueue_craft = Some((rec.job, rec.id.clone(), order));
+                    actions.enqueue_craft = Some((rec.job, rec.id.clone(), order, ui.input(|i| i.modifiers.shift)));
                     actions.sfx.push(SfxKind::UiConfirm);
                 }
                 if resp

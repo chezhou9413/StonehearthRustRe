@@ -63,6 +63,9 @@ impl GameWorld {
         let m = &mut self.hostiles[j];
         m.hp -= damage;
         if m.hp <= 0.0 { m.defeated_by = (source != 0).then_some(source); }
+        if damage > 0.0 && kind != abi::HIT_PERIODIC && let Some(i) = self.citizens.index_of(source) {
+            self.report_fight(i, j, false);
+        }
         damage
     }
 

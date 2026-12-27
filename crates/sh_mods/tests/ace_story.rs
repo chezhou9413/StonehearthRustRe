@@ -38,7 +38,7 @@ fn pages(world: &mut GameWorld, festival: &str, first: &str, rest: &[&str]) {
 fn ace_story() {
     let db = common::ace_assets().unwrap();
     let mut runtime = ModRuntime::load(&db);
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     world.players[0].is_camp_placed = true;
     world.players[0].online = true;
@@ -291,7 +291,7 @@ fn silk_road(db: &sh_assets::AssetDatabase) {
     assert_eq!(campaign.routes.len(), 3);
     assert_eq!(campaign.milestones.keys().copied().collect::<Vec<_>>(), [4, 10, 18]);
     let mut runtime = ModRuntime::load(db);
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(19, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(19, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     world.players[0].is_camp_placed = true;
     world.players[0].online = true;

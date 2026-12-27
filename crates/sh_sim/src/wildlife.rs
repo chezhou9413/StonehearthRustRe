@@ -159,29 +159,28 @@ impl GameWorld {
                             for _ in 0..self.animal_rolls(rate) { self.spawn_critter(kind, cell); }
                         }
                     } else if let Some(&id) = data.landmarks.gathering.get(uri) {
-                        let flora = &data.landmarks.flora[id as usize];
-                        let yaw = (self.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
-                        let kind = crate::HarvestKind::flora(id, flora, yaw);
-                        if let Some(cell) = self.wildlife_ground(target, |c| self.harvest_site_free(kind, c)) {
-                            self.insert_harvest_node(kind, cell, yaw, flora.scale);
-                        }
+                        self.place_wild_plant(target, id, &data.landmarks.flora[id as usize]);
                     } else if !self.spawn_aquatic_nest(uri, target) {
                         log::warn!("{}", lang::trf("sim.wildlife.unidentified_wildlife_nest", &[format_args!("{uri}")]));
                     }
                 }
                 ScenarioKind::Cluster { species, .. } => {
                     let id = species[self.next_rand_u32() as usize % species.len()];
-                    let flora = &data.landmarks.flora[id as usize];
-                    let yaw = (self.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
-                    let kind = crate::HarvestKind::flora(id, flora, yaw);
-                    if let Some(cell) = self.wildlife_ground(target, |c| self.harvest_site_free(kind, c)) {
-                        self.insert_harvest_node(kind, cell, yaw, flora.scale);
-                    }
+                    self.place_wild_plant(target, id, &data.landmarks.flora[id as usize]);
                 }
                 ScenarioKind::Brush { .. } => unreachable!(),
             }
             left -= 1;
             if left == 0 { break; }
+        }
+    }
+
+    //巢穴和植被群落按同一占地规则选点，旋转和模型比例与采集节点一致。
+    fn place_wild_plant(&mut self, target: IVec2, id: u16, flora: &sh_assets::vanilla::landmarks::LandmarkFlora) {
+        let yaw = (self.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
+        let kind = crate::HarvestKind::flora(id, flora, yaw);
+        if let Some(cell) = self.wildlife_ground(target, |c| self.harvest_site_free(kind, c)) {
+            self.insert_harvest_node(kind, cell, yaw, flora.scale);
         }
     }
 

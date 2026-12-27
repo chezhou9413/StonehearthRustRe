@@ -116,11 +116,10 @@ impl HarvestKind {
             HarvestKind::OakTree(0) => 15,
             HarvestKind::OakTree(1) => 9,
             HarvestKind::OakTree(_) => 12,
-            HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell => 1,
-            HarvestKind::Silkweed => 1,
+            HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell | HarvestKind::Silkweed
+            | Self::Flora { .. } | Self::Boulder { .. } => 1,
             Self::EvilRoot => 3,
             Self::Bramble(i) => if i >= 3 { 2 } else { 1 },
-            Self::Flora { .. } | Self::Boulder { .. } => 1,
         }
     }
 

@@ -1,6 +1,6 @@
 use sh_assets::i18n as lang;
 use super::*;
-use crate::{AnimState, CitizenTask, SimEvent, nav::FailureCooldowns, pathfinder::find_path_to_any,
+use crate::{AnimState, CitizenTask, nav::FailureCooldowns,
     scheduler::interrupt_citizen_task, work_supplies::{self, Source}};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -9,9 +9,9 @@ enum Operation { Sow(usize), Clear, Tend(usize), Harvest(usize) }
 //领种阶段持有货源预约，取货后只持有手中的实物。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PlanterWork {
-    id: u32,
+    pub(crate) id: u32,
     operation: Operation,
-    pickup: Option<(Source, ResourceId)>,
+    pub(crate) pickup: Option<(Source, ResourceId)>,
     remaining: f32,
 }
 
@@ -29,15 +29,6 @@ impl Planter {
         if self.harvest && plant.stage + 1 == crop.stages.len() { return Some(Operation::Harvest(plant.crop)); }
         (self.tend && now >= plant.ready && level >= crop.level).then_some(Operation::Tend(plant.crop))
     }
-}
-
-//靠墙和悬挂的栽培盆复用安装时的站位。
-fn route(w: &GameWorld, start: IVec3, idx: usize) -> Option<Vec<IVec3>> {
-    let mut goals = w.installation_stands(&w.furniture[idx]);
-    if goals.contains(&start) { return Some(Vec::new()); }
-    goals.retain(|&g| w.topology.are_connected(start, g));
-    if goals.is_empty() { return None; }
-    find_path_to_any(&w.terrain, start, &goals)
 }
 
 impl GameWorld {
@@ -80,7 +71,7 @@ impl GameWorld {
                 };
                 (Some((source, item)), path)
             } else {
-                let Some(path) = route(self, start, idx) else {
+                let Some(path) = work_supplies::site_route(self, start, self.installation_stands(&self.furniture[idx])) else {
                     self.cooldowns.mark_failed(FailureCooldowns::pack_id(18, id), self.tick_count);
                     continue;
                 };
@@ -97,11 +88,6 @@ impl GameWorld {
 }
 
 impl PlanterWork {
-    //箱柜仍可把未预约的同类物资分给其他工人。
-    pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        if let Some((Source::Container(id, q), item)) = self.pickup { Some((id, item, q)) } else { None }
-    }
-
     //居民详情随取货与实际操作切换。
     pub(crate) fn label(self) -> &'static str {
         if self.pickup.is_some() { return lang::tr("sim.planters.fetch_feeds"); }
@@ -109,12 +95,6 @@ impl PlanterWork {
             Operation::Sow(_) => lang::tr("sim.planters.plantation"), Operation::Clear => lang::tr("sim.planters.clean_up_flowerpot"),
             Operation::Tend(_) => lang::tr("sim.planters.look_after_plant"), Operation::Harvest(_) => lang::tr("sim.planters.plant_harvest"),
         }
-    }
-
-    //取消时只释放自己的预约，手中的实物由现有中断流程接管。
-    pub(crate) fn release(self, w: &mut GameWorld, who: u32) {
-        work_supplies::release_source(w, self.pickup, who);
-        w.release_furniture(self.id, who);
     }
 
     //取种、抵达和动作结束都复核任务。改种或蜂群先一步授粉会取消旧操作。
@@ -128,28 +108,9 @@ impl PlanterWork {
             && !w.fixture_relocating(f.id) && f.planter.as_ref().and_then(|s|
                 s.task(defs, c.job_level, w.tick_count)) == Some(self.operation))
             else { return interrupt_citizen_task(w, i, false) };
-        if let Some((source, kind)) = self.pickup {
-            let Some(pos) = source.contact(w, owner, feet) else { return interrupt_citizen_task(w, i, false) };
-            if c.anim_state != AnimState::CarryPickup {
-                work_supplies::face(&mut w.citizens[i], pos);
-                w.citizens[i].set_anim(AnimState::CarryPickup, true);
-                return;
-            }
-            if c.anim_time < w.resources.animal_work.pickup_seconds || *budget == 0 { return; }
-            *budget -= 1;
-            if let Source::Container(id, grade) = source && !w.reserved_unit_in_box(c, id, kind, grade) {
-                return interrupt_citizen_task(w, i, false);
-            }
-            let Some(path) = route(w, feet, idx) else { return interrupt_citizen_task(w, i, false) };
-            let Some(seed) = work_supplies::take_unit(w, source, kind, who) else { return interrupt_citizen_task(w, i, false) };
-            let c = &mut w.citizens[i];
-            crate::hauling::hold(c, seed);
-            self.pickup = None;
-            c.task = CitizenTask::Planter(self);
-            c.path = path.into();
-            c.set_anim(AnimState::CarryIdle, true);
-            w.events.push(SimEvent::ItemPickedUp { pos: c.pos });
-            return;
+        if let Some(pickup) = self.pickup.take() {
+            return work_supplies::collect_for_site(w, i, budget, pickup, CitizenTask::Planter(self),
+                |w| w.installation_stands(&w.furniture[idx]));
         }
         if !w.installation_stands(&w.furniture[idx]).contains(&feet)
             || matches!(self.operation, Operation::Sow(n) if defs.crops[n].seed != c.carrying

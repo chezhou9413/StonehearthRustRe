@@ -231,6 +231,8 @@ impl ParticleSystem {
                     effects.slayer[stage].attach(out, f.pos, 0.0, stage != 2);
                 });
             }
+            //断火时停止续挂待机余烬和工作火焰，已发出的粒子自然熄灭。
+            if !f.has_fuel(&world.resources) { continue; }
             if let Some(pair) = effects.workshops.get(&f.uri) {
                 let work = motion.bench(f.id);
                 let pos = world.resources.fixture_position(&f.uri, f.pos, f.yaw);

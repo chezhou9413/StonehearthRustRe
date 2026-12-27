@@ -87,7 +87,7 @@ impl<'a> Inspector<'a> {
             FIELD => self.field(a, b, n),
             AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT => {
                 let slot = self.world.resources.native.work_slot(self.ns, a)?;
-                let c = self.world.citizens.iter().find(|c| c.owner == self.owner && i64::from(c.id) == n)?;
+                let c = self.world.citizens.by_id(u32::try_from(n).ok()?).filter(|c| c.owner == self.owner)?;
                 Some(match op {
                     AUTO_PRIORITY => self.world.mod_auto_priority(c, slot),
                     AUTO_WAIT => self.world.mod_auto_wait(c.id, slot) as i64,
@@ -110,6 +110,7 @@ impl<'a> Inspector<'a> {
         let w = self.world;
         let r = &w.resources;
         let index = || usize::try_from(n).ok();
+        let id = || u32::try_from(n).ok();
         Some(match (kind, nth) {
             ("trader", true) => Selected::Trader(w.traders.iter().filter(|t| t.owner == self.owner).nth(index()?)?),
             ("trader", false) => Selected::Trader(w.traders.iter().find(|t| t.owner == self.owner
@@ -121,15 +122,14 @@ impl<'a> Inspector<'a> {
             ("party", _) if index()? < sh_sim::PARTY_COUNT => Selected::Party(index()?),
             ("citizen", true) => Selected::Citizen(self.citizens.get_or_init(||
                 w.citizens.iter().filter(|c| c.owner == self.owner).collect()).get(index()?)?),
-            ("citizen", false) => Selected::Citizen(w.citizens.iter().find(|c| c.owner == self.owner && i64::from(c.id) == n)?),
+            ("citizen", false) => Selected::Citizen(w.citizens.by_id(id()?).filter(|c| c.owner == self.owner)?),
             ("hostile", true) => Selected::Hostile(*self.hostiles().get(index()?)?),
-            ("hostile", false) => Selected::Hostile(w.hostiles.iter().find(|m| i64::from(m.id) == n
-                && w.mod_enemy_visible(self.owner, m))?),
+            ("hostile", false) => Selected::Hostile(w.hostiles.by_id(id()?).filter(|m| w.mod_enemy_visible(self.owner, m))?),
             ("skill", _) => Selected::Skill(r.abilities.skills.get(if nth { index()? } else { self.skill_slot(key)? })?),
             ("status", _) => Selected::Status(r.abilities.statuses.get(if nth { index()? } else { self.status_slot(key, false)? })?),
             ("building", true) => Selected::Building(self.buildings.get_or_init(||
                 w.buildings.iter().filter(|b| b.owner == self.owner).collect()).get(index()?)?),
-            ("building", false) => Selected::Building(w.buildings.iter().find(|b| b.owner == self.owner && i64::from(b.id) == n)?),
+            ("building", false) => Selected::Building(w.building(id()?).filter(|b| b.owner == self.owner)?),
             ("furniture", true) => Selected::Station(self.furniture.get_or_init(||
                 w.furniture.iter().filter(|f| f.owner == self.owner && f.built).collect()).get(index()?)?),
             ("furniture", false) => Selected::Station(w.furniture.iter().find(|f| f.owner == self.owner && f.built && i64::from(f.id) == n)?),
@@ -673,7 +673,7 @@ impl<'a> Inspector<'a> {
                     let (name, index) = key.split_once('/')?;
                     let i = index.parse::<usize>().ok()?;
                     match name {
-                        "input" => &r.get(d.ingredients.get(i)?.exact_res?).uri,
+                        "input" => &r.get(d.ingredients.get(i)?.exact_item()?).uri,
                         "material" => d.ingredients.get(i)?.material.as_deref()?,
                         "ingredient" => &d.ingredients.get(i)?.label,
                         "output" => &r.get(d.produces.get(i)?.0).uri,

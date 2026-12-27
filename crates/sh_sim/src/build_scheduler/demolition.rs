@@ -180,7 +180,7 @@ fn dismantle(world: &mut GameWorld, index: usize, mode: Removal) {
         super::teardown::remove(&mut world.terrain, &mut world.events, site, usize::MAX);
     }
     for f in std::mem::take(&mut site.fixtures) {
-        if let Some(key) = f.delivered_reserve { *world.reserve_entry(owner, &key) += 1; }
+        if let Some(key) = f.delivered_reserve { world.add_reserve(owner, key, 1); }
         if let Some(item) = f.delivered { crate::scheduler::drop_carried_for(world, f.cell, item, Some(owner)); }
     }
     let fixtures: Vec<_> = world.furniture.iter().filter(|f| f.building_id == Some(id)).map(|f| f.id).collect();

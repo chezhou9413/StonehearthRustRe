@@ -152,7 +152,7 @@ impl<'a> Layout<'a> {
 
     //保留左侧楼层操作习惯，有冲突时移到造价单或配件清单的右侧。
     pub fn floors(&self, panels: &Panels) -> Rect {
-        let size = vec2(77.0, 157.0);
+        let size = vec2(77.0, 200.0);
         let mut rect = Rect::from_min_size(pos2(12.0, self.height * 0.6 - size.y * 0.5), size);
         for obstacle in [panels.status, panels.fixtures.map_or_else(|| self.tabs(), |(_, r)| r)] {
             if rect.bottom() > obstacle.top() && rect.top() < obstacle.bottom()

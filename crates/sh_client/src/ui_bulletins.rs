@@ -1,19 +1,34 @@
 mod board;
 mod dialog;
 mod scroll;
-pub(crate) use scroll::open_quest;
-pub(crate) use board::{Notifications, draw_list, pulse};
+pub(crate) use board::{Notifications, NOTICE_CATEGORIES, draw_list, pulse};
 
 use egui::Context;
 use sh_assets::AssetDatabase;
 use sh_sim::{BulletinKind, GameWorld};
 
+use crate::audio::SfxKind;
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
 use crate::ui_quest_dialogs::{
     draw_active_quest_dialog, draw_immigration_report_dialog, draw_quest_feedback_banner,
     draw_town_upgrade_and_success_dialogs,
 };
+
+//收起正文时结束逐字显示和等候中的来访对话。
+fn leave_bulletin(state: &mut UiState, actions: &mut UiActions, sound: SfxKind) {
+    state.active_bulletin_id = None;
+    state.story_reveal = None;
+    state.pending_visit_dialog = None;
+    actions.clicked_ui = true;
+    actions.extra_sfx.push(sound);
+}
+
+//公告、剧情对话和城镇概览共用任务入口。
+pub(crate) fn open_quest(quest_id: u32, state: &mut UiState, actions: &mut UiActions) {
+    leave_bulletin(state, actions, SfxKind::BulletinPageDown);
+    state.active_quest_id = Some(quest_id);
+}
 
 //统一推进右侧通知、剧情对话、商店和任务窗口。
 pub fn draw_original_bulletins_and_dialogs(

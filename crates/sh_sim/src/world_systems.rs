@@ -3,10 +3,9 @@ use glam::{IVec2, IVec3, Vec3};
 use sh_assets::defs::ResourceId;
 
 use crate::campaigns::TownBannerBuff;
-use crate::combat::citizen_max_hp;
 use crate::crafting::{CraftOrderMode, ResolvedRecipe};
 use crate::storage::ItemQuality;
-use crate::embark::{CitizenGender, KingdomKind, TraitId};
+use crate::embark::{CitizenGender, TraitId};
 use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, OutfitStyle};
 use crate::jobs::{JobId, WorkOrderFlags};
 use crate::mining::{TrappingZone, collect_mining_cells};
@@ -16,30 +15,22 @@ use crate::voxel_world::VoxelMaterial;
 use crate::world::GameWorld;
 
 impl GameWorld {
-    // 根据开局王国派系返回默认城镇装束风格
-    pub fn default_kingdom_outfit(kingdom: KingdomKind) -> OutfitStyle {
-        match kingdom {
-            KingdomKind::Ascendancy => OutfitStyle::JobDefault,
-            KingdomKind::RayyasChildren => OutfitStyle::RayyaDesert,
-            KingdomKind::NorthernAlliance => OutfitStyle::Northern,
-        }
-    }
-
-    // 在选定 3D 格位正式扎营：建立篝火与旗帜、唤醒开拓队员、投放阵营专属信物与开局物资
+    //在选定格建立营地，接收开拓队员、派系信物和物资。
     pub fn finalize_camp_placement(&mut self, cell: IVec3, banner_style: u8, turns: u8) {
         if self.is_camp_placed {
             return;
         }
         let Ok(hearth) = self.camp_hearth_cell(cell, turns) else { return };
-        let loadout_key = self.pending_embark.as_ref().map_or_else(
-            || self.kingdom.default_loadout().key(),
-            |p| if p.loadout_key.is_empty() { p.loadout.key() } else { p.loadout_key.as_str() },
-        ).to_owned();
-        if !self.resources.vanilla.as_ref().is_some_and(|data| data.loadouts(self.kingdom as u8, self.players[0].kingdom_profile)
-            .iter().any(|p| p.key == loadout_key)) {
+        let Some(party) = &self.pending_embark else {
+            log::error!("{}", lang::tr("sim.world_systems.missing_embark_party"));
+            return;
+        };
+        let loadout_key = &party.loadout_key;
+        let data = self.resources.vanilla.clone().expect_text("sim.embark.camping_needs_kingdom_package_catalogue");
+        let Some(pack) = data.loadout(self.kingdom as u8, self.players[0].kingdom_profile, loadout_key) else {
             log::error!("{}", lang::trf("sim.world_systems.we_t_make_camp_kingdom", &[format_args!("{loadout_key}")]));
             return;
-        }
+        };
         let (cx, gy, cz) = (cell.x, cell.y, cell.z);
         self.is_camp_placed = true;
         self.paused = false;
@@ -53,132 +44,58 @@ impl GameWorld {
         self.exclude_camp_scenery(cell);
         self.populate_camp_props(0, cell, hearth, turns);
 
-        let mut pending = self.pending_embark.take();
+        let mut p = self.pending_embark.take().unwrap();
         //普通新局收到建城信后选旗，已指定旗帜的预设场景保留其祝福。
         self.towns[0].banner_buff = TownBannerBuff::from_style(banner_style);
 
         let first_resident = self.citizens.len();
-        if let Some(p) = &mut pending {
-            let veterans = p.reembark_crew.as_ref().map_or(0, |crew| crew.citizens.len());
-            let newcomers = p.roster.len().saturating_sub(veterans);
-            let positions = self.embark_positions(cell, p.roster.len());
-            for (member, &pos) in p.roster[..newcomers].iter().zip(&positions) {
-                self.spawn_member_at(0, pos, member);
-            }
-            //再出发的老兵依名册顺序占用队尾位置，保留等级、装备与特质。
-            if let Some(crew) = &mut p.reembark_crew {
-                for (vet, &home) in crew.citizens.drain(..).zip(&positions[newcomers..]) {
-                    let id = self.alloc_entity_id();
-                    let job = vet.job();
-                    let traits: Vec<TraitId> = vet
-                        .traits
-                        .iter()
-                        .filter_map(|&ti| TraitId::ALL.get(ti as usize).copied())
-                        .collect();
-                    let move_speed = self.resources.careers.hearthling_move_speed;
-                    let attributes = vet.attributes;
-                    let bonus = self.benefits_at(0, job, vet.job_levels_history[job.index()]).battle.stamina;
-                    let max_hp = citizen_max_hp(vet.body, &vet.job_levels_history.clone(), attributes, bonus) * Citizen::appetite(&vet.extra_traits);
-                    let mut citizen = Citizen {
-                        id,
-                        owner: 0,
-                        name: vet.name.clone(),
-                        role: vet.role.clone(),
-                        race: vet.race(),
-                        outfit_style: vet.outfit(),
-                        job,
-                        job_level: vet.job_level,
-                        job_xp: vet.job_xp,
-                        attributes,
-                        protection_ticks: vet.protection_ticks.clone(),
-                        job_levels_history: vet.job_levels_history.clone(),
-                        job_xp_history: vet.job_xp_history,
-                        allowed_jobs: vet.allowed_jobs.clone(),
-                        work_orders: vet.work_orders,
-                        working_for: None,
-                        saved_work_orders: Default::default(),
-                        avoid_taming: false,
-                        avoid_training: false,
-                        promotion_order: None,
-                        gender: if vet.female { CitizenGender::Female } else { CitizenGender::Male },
-                        mind: vet.mind,
-                        body: vet.body,
-                        spirit: vet.spirit,
-                        trait_effects: crate::entity::TraitEffects::collect(&self.resources, &traits, &vet.extra_traits),
-                        traits,
-                        work_speed: vet.work_speed,
-                        appearance_id: vet.appearance_id,
-                        golem: None,
-                        home_cell: home,
-                        pos: home.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
-                        yaw: std::f32::consts::PI,
-                        anim_state: AnimState::Idle,
-                        anim_time: 0.0,
-                        prev_anim_state: AnimState::Idle,
-                        prev_anim_time: 0.0,
-                        anim_blend: 1.0,
-                        path: Default::default(),
-                        move_speed,
-                        idle_timer: 0.3,
-                        path_fail_streak: 0,
-                        idle_rounds: 0,
-                        carrying: None,
-                        carrying_quality: Default::default(),
-                        carrying_maker: None,
-                        carrying_component: None,
-                        carrying_food: Default::default(),
-                        carrying_voxels: 0,
-                        fertilizer_bags: Vec::new(),
-                        carrying_reserve: None,
-                        backpack: Vec::new(),
-                        craft_pack: Vec::new(),
-                        haul_stops: Vec::new(),
-                        held_tool: None,
-                        task: CitizenTask::Idle,
-                        party: if job.is_combat() { Some(0) } else { None },
-                        hp: max_hp,
-                        max_hp,
-                        guts_ticks: 0,
-                        guts: self.resources.max_guts(),
-                        rescue_reserved_by: None,
-                        rescue_requested: false,
-                        recuperating_on_ground: false,
-                        gear: vet.gear,
-                        attack_cd: 0.0,
-                        cleric: Default::default(),
-                        food_energy: self.resources.meal_rules().initial,
-                        sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
-                        happiness: 72.0,
-                        morale_target: 72.0,
-                        journal: Default::default(),
-                        environment: Default::default(),
-                        teleport_day: None,
-                        thoughts: Vec::new(),
-                        bubble: None,
-                        extra_traits: vet.extra_traits,
-                        social_satisfaction: vet.social_satisfaction,
-                        prayer_need: 0,
-                        social_timer: 0.0,
-                        prayer_timer: 1.0,
-                        preferences: vet.preferences,
-                        last_appeal_pos: [0.0; 3],
-                        last_appeal_score: 0.0,
-                        conversation: None,
-                        buffs: Default::default(),
-                        melee: Default::default(),
-                        attack_recovery: 0.0,
-                        courage_pulse: None,
-                        tonic_cd_hours: 0.0,
-                    };
-                    self.init_personality(&mut citizen);
-                    self.citizens.push(citizen);
-                    self.restore_titles(self.citizens.len() - 1, vet.titles, vet.item_titles);
-                }
+        let veterans = p.reembark_crew.as_ref().map_or(0, |crew| crew.citizens.len());
+        let newcomers = p.roster.len().saturating_sub(veterans);
+        let positions = self.embark_positions(cell, p.roster.len());
+        for (member, &pos) in p.roster[..newcomers].iter().zip(&positions) {
+            self.spawn_member_at(0, pos, member);
+        }
+        //再出发的老兵依名册顺序占用队尾位置，保留等级、装备与特质。
+        if let Some(crew) = &mut p.reembark_crew {
+            for (vet, &home) in crew.citizens.drain(..).zip(&positions[newcomers..]) {
+                let id = self.alloc_entity_id();
+                let job = vet.job();
+                let traits: Vec<TraitId> = vet
+                    .traits
+                    .iter()
+                    .filter_map(|&ti| TraitId::ALL.get(ti as usize).copied())
+                    .collect();
+                let attributes = vet.attributes;
+                let (race, outfit_style) = (vet.race(), vet.outfit());
+                let mut citizen = self.new_citizen(crate::entity::CitizenStart {
+                    id, owner: 0, name: vet.name,
+                    role: vet.role, race, outfit_style,
+                    gender: if vet.female { CitizenGender::Female } else { CitizenGender::Male },
+                    appearance_id: vet.appearance_id,
+                    job, job_level: vet.job_level, history: vet.job_levels_history,
+                    attributes, stats: [vet.mind, vet.body, vet.spirit],
+                    traits, extra_traits: vet.extra_traits,
+                    gear: vet.gear, golem: None,
+                    home_cell: home, pos: home.as_vec3() + Vec3::new(0.5, 0.0, 0.5),
+                    yaw: std::f32::consts::PI, animation: (AnimState::Idle, 0.0),
+                    idle_timer: 0.3, happiness: 72.0,
+                    preferences: vet.preferences,
+                });
+                citizen.job_xp = vet.job_xp;
+                citizen.protection_ticks = vet.protection_ticks;
+                citizen.job_xp_history = vet.job_xp_history;
+                citizen.allowed_jobs = vet.allowed_jobs;
+                citizen.work_orders = vet.work_orders;
+                citizen.work_speed = vet.work_speed;
+                citizen.party = job.is_combat().then_some(0);
+                citizen.social_satisfaction = vet.social_satisfaction;
+                self.init_personality(&mut citizen);
+                self.citizens.push(citizen);
+                self.restore_titles(self.citizens.len() - 1, vet.titles, vet.item_titles);
             }
         }
-        let supplies = pending.as_ref().and_then(|p| p.supplies.as_ref());
-        self.seed_starting_pack_for_town(0, self.kingdom, &loadout_key, first_resident, supplies);
-        if let Some(crew) = pending.and_then(|p| p.reembark_crew) {
+        self.seed_starting_pack_for_town(0, &data, pack, first_resident, p.supplies.as_ref());
+        if let Some(crew) = p.reembark_crew {
             self.land_reembark_cargo(crew);
         }
         self.journal_embark(first_resident);
@@ -286,7 +203,7 @@ impl GameWorld {
         c.attack_cd = 0.0;
         c.cleric = Default::default();
         c.work_orders = WorkOrderFlags::default();
-        crate::world_gameplay::traits::refresh_vocation(c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts));
+        crate::world_gameplay::traits::refresh_vocation(c, self.resources.thoughts());
         c.role = target.label().to_string();
         let joining = target.is_combat() && c.party.is_none();
         if joining { c.party = Some(0); }
@@ -322,7 +239,7 @@ impl GameWorld {
     }
 
     pub fn set_citizen_race(&mut self, citizen_id: u32, race: CitizenRace) {
-        let Some(i) = self.citizens.iter().position(|c| c.id == citizen_id) else { return };
+        let Some(i) = self.citizens.index_of(citizen_id) else { return };
         let c = &self.citizens[i];
         if c.race == CitizenRace::Construct || self.is_child(c) || !self.resources.vanilla.as_ref()
             .is_some_and(|v| v.races.playable(race) && v.races.allows(race, c.job.alias(&self.resources))) { return; }
@@ -337,14 +254,14 @@ impl GameWorld {
     }
 
     pub fn set_citizen_outfit(&mut self, citizen_id: u32, style: OutfitStyle) {
-        if let Some(c) = self.citizens.iter_mut().find(|c| c.id == citizen_id) {
+        if let Some(c) = self.citizens.by_id_mut(citizen_id) {
             c.outfit_style = style;
         }
     }
 
     //个人分工与全镇暂停分别保存，关闭后停止相应工序。
     pub fn set_citizen_work_orders(&mut self, citizen_id: u32, flags: WorkOrderFlags) {
-        let Some(idx) = self.citizens.iter().position(|c| c.id == citizen_id) else { return; };
+        let Some(idx) = self.citizens.index_of(citizen_id) else { return; };
         if self.on_expedition(&self.citizens[idx]) { return; }
         let c = &self.citizens[idx];
         let restart = flags.job && !c.work_orders.job;
@@ -374,19 +291,21 @@ impl GameWorld {
     }
 
     //界面下单和工地补单都从同一个编号序列取得订单号。
-    pub fn enqueue_craft_order(&mut self, owner: u8, job: JobId, recipe_id: impl Into<String>, mode: CraftOrderMode) {
+    pub fn enqueue_craft_order(&mut self, owner: u8, job: JobId, recipe_id: impl Into<String>, mode: CraftOrderMode) -> u32 {
         let recipe_id = recipe_id.into();
         if matches!(mode, CraftOrderMode::Maintain(_)) && self.town(owner).preferences.update_maintain_orders
             && let Some(order) = self.workshops[job.index()].orders.iter_mut()
                 .find(|o| o.owner == owner && o.recipe_id == recipe_id && matches!(o.mode, CraftOrderMode::Maintain(_))) {
             order.mode = mode;
+            let id = order.id;
             self.request_workshop(owner, job);
-            return;
+            return id;
         }
         let oid = self.next_order_id;
         self.next_order_id += 1;
         self.workshops[job.index()].enqueue(owner, oid, recipe_id, mode);
         self.request_workshop(owner, job);
+        oid
     }
 
     //精良及以上品质的物品记录制作时的工匠姓名，同一署名只存一次。
@@ -417,17 +336,7 @@ impl GameWorld {
         let owner = self.citizens[worker].owner;
         let created = bench.and_then(|id| self.furniture.iter().find(|f| f.id == id))
             .map_or(pos + Vec3::Y, |f| f.work_surface(&self.resources));
-        let tool;
-        let outputs = if rec.produces.is_empty() && let Some(tj) = rec.talisman_job {
-            let id = self.physical_talisman_res(owner, tj)?;
-            tool = [(id, 1u32)];
-            &tool[..]
-        } else {
-            rec.produces.as_slice()
-        };
-        if outputs.is_empty() {
-            *self.reserve_entry(owner, &rec.output_key) += rec.reserve_yield;
-        }
+        let outputs = rec.produces.as_slice();
         let mut rolled;
         let outputs = if rec.variable_yields.is_empty() { outputs } else {
             rolled = outputs.to_vec();
@@ -444,16 +353,16 @@ impl GameWorld {
             self.set_player_gold(owner, balance);
         }
         let physical = outputs.iter().copied().filter(|(id, _)| Some(*id) != currency);
-        let mut products = self.make_craft_items(worker, rec.min_level, rec.source_id, physical);
+        let mut products = self.make_craft_items(worker, rec.min_level, Some(rec.source_id), physical);
         //授粉设备的主产物和伴生产物继承设备品质。分群等其他工序不重复抽取。
         let crops = self.crops.clone();
         if let Some(f) = bench.and_then(|id| self.furniture.iter().find(|f| f.id == id))
             && let Some(rule) = crops.pollinators.get(&f.uri)
-            && outputs.first().is_some_and(|&(id, _)| id == rule.product) {
+            && rec.primary_item() == rule.product {
             let (quality, cell) = (f.quality, f.cell);
             if let Some(extra) = &rule.bonus {
                 let (bonus, _) = self.draw_owned_loot(owner, cell, extra);
-                products.extend(self.make_craft_items(worker, rec.min_level, rec.source_id, bonus.into_iter().map(|(id, _)| (id, 1))));
+                products.extend(self.make_craft_items(worker, rec.min_level, Some(rec.source_id), bonus.into_iter().map(|(id, _)| (id, 1))));
             }
             for product in &mut products {
                 product.quality = quality;
@@ -496,13 +405,12 @@ impl GameWorld {
                     let row = chances.get_or_insert_with(|| self.craft_quality_chances(&self.citizens[worker], min_level, source));
                     crate::crafting::roll_item_quality(*row, self.next_rand_f32())
                 } else { ItemQuality::Normal };
-                let food = crate::scheduler::fresh_food(self, id);
+                let item = crate::storage::CarriedItem::fresh(self, id, quality);
                 if quality != ItemQuality::Normal { self.remember_craft(worker, id, quality); }
                 products.push(crate::storage::CarriedItem {
-                    food,
                     maker: self.stamp_item(worker, quality),
                     component_id: if tracked { std::num::NonZeroU32::new(self.alloc_entity_id()) } else { None },
-                    ..crate::storage::CarriedItem::new(id, quality, 1)
+                    ..item
                 });
             }
         }
@@ -596,24 +504,23 @@ impl GameWorld {
         self.spatial.layout.items += 1;
     }
 
-    //允许主动拾取敌营物资，本城散货只提高优先级，不能抢走其他城镇的货物或标记。
-    pub fn loot_items_rect(&mut self, owner: u8, a: IVec2, b: IVec2) -> usize {
-        let min_x = a.x.min(b.x);
-        let max_x = a.x.max(b.x);
-        let min_z = a.y.min(b.y);
-        let max_z = a.y.max(b.y);
-        let mut count = 0usize;
+    //框选可主动拾取敌营物资，一键搬运只收本城已探索的散货。
+    pub(crate) fn mark_loose_items(&mut self, owner: u8, area: Option<(IVec2, IVec2)>) {
+        let bounds = area.map(|(a, b)| (a.min(b), a.max(b)));
+        let mut changed = false;
         for i in 0..self.dropped_items.len() {
             let item = &self.dropped_items[i];
             if item.stored_slot.is_some() || item.loot_requested_by.is_some() || item.clear_requested_by.is_some()
-                || !(min_x..=max_x).contains(&item.cell.x) || !(min_z..=max_z).contains(&item.cell.z)
-                || self.drop_owner(item).is_some_and(|id| id != owner)
+                || match bounds {
+                    Some((min, max)) => !(min.x..=max.x).contains(&item.cell.x) || !(min.y..=max.y).contains(&item.cell.z)
+                        || self.drop_owner(item).is_some_and(|id| id != owner),
+                    None => item.reserved_by.is_some() || self.drop_owner(item) != Some(owner),
+                }
                 || !self.terrain_explored_for(owner, item.pos) { continue; }
             self.mark_loot(owner, i);
-            count += 1;
+            changed = true;
         }
-        if count > 0 { self.request_hauling(owner); }
-        count
+        if changed { self.request_hauling(owner); }
     }
 
     //撤销敌营拾取时立即复核正在赶路和顺路取货的工人，保留其余合法预约。
@@ -778,6 +685,11 @@ impl GameWorld {
         }
         if !self.set_terrain_voxel(cell, VoxelMaterial::Air) { return; }
         self.record_excavation(cell, worker);
+        self.drop_excavation_yield(cell, worker, mat);
+    }
+
+    //矿区和地基共用群系掉落、工具品质与城镇奖励。
+    pub(crate) fn drop_excavation_yield(&mut self, cell: IVec3, worker: usize, mat: VoxelMaterial) {
         let c = &self.citizens[worker];
         let (owner, stand) = (c.work_player(), c.cell_pos());
         let pos = cell.as_vec3() + Vec3::splat(0.5);

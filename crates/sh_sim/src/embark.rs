@@ -1,4 +1,4 @@
-use sh_assets::i18n as lang;
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::IVec2;
 use sh_assets::palette::{BiomeKind, Climate, BiomePalette, Season};
 
@@ -18,7 +18,7 @@ mod guest;
 mod preparation;
 pub use guest::GuestMember;
 pub use preparation::Supplies;
-pub(crate) use population::{adapt_traits, distribution, roll_attributes, roll_traits};
+pub(crate) use population::{adapt_traits, roll_attributes, roll_traits};
 
 //三大可游玩派系（优势王国 / 瑞亚之子 / 北方联盟）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,15 +31,12 @@ pub enum KingdomKind {
 //从 1 到 100 取随机数，分别以小于 40 和小于 80 判定前缀与后缀。
 pub fn generate_town_name(data: &sh_assets::vanilla::KingdomStartConfig, mut rng: impl FnMut() -> u32) -> String {
     let [prefix, base, suffix] = &data.town_pieces;
-    if prefix.is_empty() || base.is_empty() || suffix.is_empty() {
-        log::warn!("{}", lang::trf("sim.embark.kingdom_lack_toponymic_root", &[format_args!("{}", data.kingdom_uri)]));
-        return "Defaultville".into();
-    }
-    let before = &prefix[rng() as usize % prefix.len()];
     let root = &base[rng() as usize % base.len()];
-    let after = &suffix[rng() as usize % suffix.len()];
-    let mut name = if rng() % 100 < 39 { format!("{before} {root}") } else { root.clone() };
-    if rng() % 100 < 79 { name.push_str(after); }
+    let mut name = if !prefix.is_empty() && rng() % 100 < 39 {
+        let before = &prefix[rng() as usize % prefix.len()];
+        format!("{before} {root}")
+    } else { root.clone() };
+    if !suffix.is_empty() && rng() % 100 < 79 { name.push_str(&suffix[rng() as usize % suffix.len()]); }
     name
 }
 
@@ -114,14 +111,6 @@ impl KingdomKind {
         }
     }
 
-    //各派系默认推荐开局物资包（北方联盟默认首位为猎队）。
-    pub fn default_loadout(self) -> LoadoutKind {
-        match self {
-            KingdomKind::NorthernAlliance => LoadoutKind::HuntingParty,
-            KingdomKind::Ascendancy | KingdomKind::RayyasChildren => LoadoutKind::FoodForDays,
-        }
-    }
-
     //各派系对应的默认工人装束风格。
     pub fn default_outfit_style(self) -> OutfitStyle {
         match self {
@@ -140,29 +129,12 @@ impl KingdomKind {
         }
     }
 
-    //各派系人口预设肤色分布（优势王国偏白/麦/棕，瑞亚之子偏麦/深棕，北方联盟偏白/麦）。
-    pub fn preferred_skin_pool(self) -> &'static [u8] {
-        match self {
-            KingdomKind::Ascendancy => &[0, 0, 1, 2],
-            KingdomKind::RayyasChildren => &[1, 1, 2],
-            KingdomKind::NorthernAlliance => &[0, 0, 1],
-        }
-    }
-
     //各派系人口发色倾向（北方联盟更多金/红/银白，瑞亚之子更多黑/棕）。
     pub fn preferred_hair_pool(self) -> &'static [u8] {
         match self {
             KingdomKind::Ascendancy => &[0, 1, 2, 3, 4, 5],
             KingdomKind::RayyasChildren => &[0, 0, 1, 1, 3],
             KingdomKind::NorthernAlliance => &[1, 2, 3, 4, 4, 5],
-        }
-    }
-
-    pub fn default_town_names(self) -> [&'static str; 5] {
-        match self {
-            KingdomKind::Ascendancy => [lang::tr("sim.embark.oak_creek"), lang::tr("sim.embark.morning_fireplace"), lang::tr("sim.embark.green_grass_highlands"), lang::tr("sim.embark.white_rock"), lang::tr("sim.embark.emerald_guard")],
-            KingdomKind::RayyasChildren => [lang::tr("sim.embark.oasis_gold_sand"), lang::tr("sim.embark.ta_hong_fair"), lang::tr("sim.embark.sunset_merchant"), lang::tr("sim.embark.amber_springs"), lang::tr("sim.embark.new_moon_valley")],
-            KingdomKind::NorthernAlliance => [lang::tr("sim.embark.frozen_quest"), lang::tr("sim.embark.auroral_heater"), lang::tr("sim.embark.white_wolf_s_mouth"), lang::tr("sim.embark.glacier_outpost"), lang::tr("sim.embark.rindong_harbor")],
         }
     }
 }
@@ -212,122 +184,6 @@ impl GameModeKind {
 
 }
 
-//开局物资包（Loadout）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum LoadoutKind {
-    FoodForDays,
-    MerchantCaravan,
-    MoneySolvesAllProblems,
-    HuntingParty,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct LoadoutItemSpec {
-    pub name: &'static str,
-    pub icon_path: &'static str,
-    pub amount: usize,
-    pub drop_resource_key: Option<&'static str>,
-}
-
-impl LoadoutKind {
-    pub const ALL: [LoadoutKind; 4] = [
-        LoadoutKind::FoodForDays,
-        LoadoutKind::MerchantCaravan,
-        LoadoutKind::MoneySolvesAllProblems,
-        LoadoutKind::HuntingParty,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            LoadoutKind::FoodForDays => "food_for_days",
-            LoadoutKind::MerchantCaravan => "merchant_caravan",
-            LoadoutKind::MoneySolvesAllProblems => "money_solves_all_problems",
-            LoadoutKind::HuntingParty => "hunting_party",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Self {
-        match key {
-            "merchant_caravan" => LoadoutKind::MerchantCaravan,
-            "money_solves_all_problems" => LoadoutKind::MoneySolvesAllProblems,
-            "hunting_party" => LoadoutKind::HuntingParty,
-            _ => LoadoutKind::FoodForDays,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            LoadoutKind::FoodForDays => lang::tr("sim.embark.adequate_rations_food_days"),
-            LoadoutKind::MerchantCaravan => lang::tr("sim.embark.mercant_caravan"),
-            LoadoutKind::MoneySolvesAllProblems => lang::tr("sim.embark.money_solves_all"),
-            LoadoutKind::HuntingParty => lang::tr("sim.embark.hunting_party"),
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            LoadoutKind::FoodForDays => lang::tr("sim.embark.farmer_s_shovel_rich_fruit"),
-            LoadoutKind::MerchantCaravan => lang::tr("sim.embark.carrying_basic_materials_multi_purpose"),
-            LoadoutKind::MoneySolvesAllProblems => lang::tr("sim.embark.carry_gold_coins_rare_silk"),
-            LoadoutKind::HuntingParty => lang::tr("sim.embark.northern_alliance_s_classic_expedition"),
-        }
-    }
-
-    pub fn seal_image(self) -> &'static str {
-        match self {
-            LoadoutKind::FoodForDays => "stonehearth/data/loadouts/images/food_for_days/seal.png",
-            LoadoutKind::MerchantCaravan => "stonehearth/data/loadouts/images/merchant_caravan/seal.png",
-            LoadoutKind::MoneySolvesAllProblems => "stonehearth/data/loadouts/images/money_solves_all_problems/seal.png",
-            LoadoutKind::HuntingParty => "northern_alliance/data/loadouts/images/hunting_party/seal.png",
-        }
-    }
-
-    pub fn splash_image(self) -> &'static str {
-        match self {
-            LoadoutKind::FoodForDays => "stonehearth/data/loadouts/images/food_for_days/splash.png",
-            LoadoutKind::MerchantCaravan => "stonehearth/data/loadouts/images/merchant_caravan/splash.png",
-            LoadoutKind::MoneySolvesAllProblems => "stonehearth/data/loadouts/images/money_solves_all_problems/splash.png",
-            LoadoutKind::HuntingParty => "northern_alliance/data/loadouts/images/hunting_party/splash.png",
-        }
-    }
-
-    pub fn starting_gold(self) -> u32 {
-        match self {
-            LoadoutKind::FoodForDays => 10,
-            LoadoutKind::MerchantCaravan => 20,
-            LoadoutKind::MoneySolvesAllProblems => 100,
-            LoadoutKind::HuntingParty => 20,
-        }
-    }
-
-    pub fn items(self) -> Vec<LoadoutItemSpec> {
-        match self {
-            LoadoutKind::FoodForDays => vec![
-                LoadoutItemSpec { name: lang::tr("sim.embark.farmer_s_shovel"), icon_path: "stonehearth/data/loadouts/images/items/farmer_hoe.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.berries"), icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 20, drop_resource_key: Some("berry") },
-                LoadoutItemSpec { name: lang::tr("sim.embark.basket_carrots"), icon_path: "stonehearth/data/loadouts/images/items/carrot_basket.png", amount: 10, drop_resource_key: Some("carrot") },
-                LoadoutItemSpec { name: lang::tr("sim.embark.rabbit_dry"), icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 10, drop_resource_key: Some("stonehearth:rabbit_jerky") },
-            ],
-            LoadoutKind::MerchantCaravan => vec![
-                LoadoutItemSpec { name: lang::tr("sim.embark.hunter_s_knife"), icon_path: "stonehearth/data/loadouts/images/items/trapper_knife.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.guard_sword"), icon_path: "stonehearth/data/loadouts/images/items/wooden_sword.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.herbal_pharmacist_s_staff"), icon_path: "stonehearth/data/loadouts/images/items/herbalist_staff.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.berries"), icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 10, drop_resource_key: Some("berry") },
-            ],
-            LoadoutKind::MoneySolvesAllProblems => vec![
-                LoadoutItemSpec { name: lang::tr("sim.embark.weasel_hammer"), icon_path: "stonehearth/data/loadouts/images/items/weaver_spindle.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.berries"), icon_path: "stonehearth/data/loadouts/images/items/berry_basket.png", amount: 12, drop_resource_key: Some("berry") },
-                LoadoutItemSpec { name: lang::tr("sim.embark.rabbit_dry"), icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 6, drop_resource_key: Some("stonehearth:rabbit_jerky") },
-            ],
-            LoadoutKind::HuntingParty => vec![
-                LoadoutItemSpec { name: lang::tr("sim.embark.hunter_s_bow"), icon_path: "stonehearth/data/loadouts/images/items/archer_bow.png", amount: 2, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.chef_s_wooden_spoon"), icon_path: "stonehearth/data/loadouts/images/items/cook_spoon.png", amount: 1, drop_resource_key: None },
-                LoadoutItemSpec { name: lang::tr("sim.embark.rabbit_dry"), icon_path: "stonehearth/data/loadouts/images/items/jerky.png", amount: 15, drop_resource_key: Some("stonehearth:rabbit_jerky") },
-            ],
-        }
-    }
-}
-
 //居民性别
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CitizenGender {
@@ -336,6 +192,14 @@ pub enum CitizenGender {
 }
 
 impl CitizenGender {
+    //开局名册与移民从相同的王国姓名库取名。
+    pub(crate) fn given_names(self, kingdom: &sh_assets::vanilla::KingdomStartConfig) -> &[String] {
+        match self {
+            Self::Male => &kingdom.male_names,
+            Self::Female => &kingdom.female_names,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             CitizenGender::Male => lang::tr("sim.embark.men"),
@@ -577,7 +441,6 @@ pub struct EmbarkConfig {
     pub biome: BiomeKind,
     pub starting_season: Season,
     pub game_mode: GameModeKind,
-    pub loadout: LoadoutKind,
     pub loadout_key: String,
     pub supplies: Option<Supplies>,
     pub roster_kingdom: Option<KingdomKind>,
@@ -597,17 +460,21 @@ impl EmbarkConfig {
     pub const SIZES: [usize; 3] = [5, 20, 50];
 
     //只有新开局需要抽取居民，读档和客机入房直接恢复名册。
-    pub fn new(seed: u32, default_colony_scale: usize) -> Self {
+    pub fn new(seed: u32, default_colony_scale: usize, data: &VanillaData) -> Self {
         let mut cfg = Self::settings(seed);
-        cfg.set_colony_scale(default_colony_scale, None);
+        cfg.choose_party(cfg.kingdom, None, data);
+        cfg.set_colony_scale(default_colony_scale, data);
         cfg
     }
 
     //世界生成前按同一套编号表校验存档和联机快照。
     pub fn from_snapshot(seed: u32, town_name: String, landing_norm: [f32; 2], map_options: MapSettings,
         kingdom: u8, biome: u8, mode: u8, season: u8, resources: &sh_assets::defs::ResourceCatalog) -> Result<Self, &'static str> {
+        let kingdom = *KingdomKind::ALL.get(kingdom as usize).ok_or(lang::tr("sim.embark.royal_number_invalid"))?;
+        let data = resources.vanilla.as_ref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
         Ok(Self {
-            kingdom: *KingdomKind::ALL.get(kingdom as usize).ok_or(lang::tr("sim.embark.royal_number_invalid"))?,
+            kingdom,
+            loadout_key: data.loadouts(kingdom as u8, None)[0].key.clone(),
             biome: resources.biomes.get(biome as usize).ok_or(lang::tr("sim.embark.eco_number_invalid"))?.kind,
             game_mode: *GameModeKind::ALL.get(mode as usize).ok_or(lang::tr("sim.embark.difficulty_number_invalid"))?,
             starting_season: *Season::ALL.get(season as usize).ok_or(lang::tr("sim.embark.season_number_invalid"))?,
@@ -619,21 +486,20 @@ impl EmbarkConfig {
     }
 
     //初始化开局选项，名册由调用方填充。
-    fn settings(seed: u32) -> Self {
+    pub(crate) fn settings(seed: u32) -> Self {
         Self {
             kingdom: KingdomKind::Ascendancy,
             kingdom_profile: None,
             biome: BiomeKind::TEMPERATE,
             starting_season: BiomeKind::TEMPERATE.default_season(),
             game_mode: GameModeKind::Normal,
-            loadout: LoadoutKind::FoodForDays,
-            loadout_key: LoadoutKind::FoodForDays.key().to_string(),
+            loadout_key: String::new(),
             supplies: None,
             roster_kingdom: None,
             world_seed: seed,
             map_options: MapSettings::new(),
             landing_norm: [0.5, 0.5],
-            town_name: lang::tr("sim.embark.oak_creek").to_string(),
+            town_name: String::new(),
             roster: Vec::new(),
             banner_buff_idx: 0,
             reembark_crew: None,
@@ -643,50 +509,50 @@ impl EmbarkConfig {
         }
     }
 
-    //同步更新当前选择的物资包键与内置枚举。
+    //选人界面、整装清单和地图初始化共享当前物资包。
+    pub fn selected_loadout<'a>(&self, data: &'a VanillaData) -> &'a sh_assets::vanilla::LoadoutPackDef {
+        data.loadout(self.kingdom as u8, self.kingdom_profile, &self.loadout_key)
+            .expect_text("sim.embark.material_packages_checked_site_selection")
+    }
+
+    //切换物资包时清除上一包的自选清单。
     pub fn set_loadout(&mut self, key: &str) {
-        if self.loadout_key != key { self.supplies = None; }
-        self.loadout_key = key.to_string();
-        self.loadout = LoadoutKind::from_key(key);
+        if self.loadout_key == key { return; }
+        self.supplies = None;
+        key.clone_into(&mut self.loadout_key);
     }
 
     //切换派系时同时更新名册来源，避免沿用相同基础王国的另一支居民。
-    pub(super) fn choose_party(&mut self, kingdom: KingdomKind, profile: Option<u8>, vanilla: Option<&VanillaData>) {
+    pub(super) fn choose_party(&mut self, kingdom: KingdomKind, profile: Option<u8>, vanilla: &VanillaData) {
         self.supplies = None;
         self.kingdom = kingdom;
         self.kingdom_profile = profile;
-        if let Some(first_pack) = vanilla.and_then(|v| v.loadouts(kingdom as u8, profile).first()) {
-            self.set_loadout(&first_pack.key);
-        } else {
-            let def_lo = kingdom.default_loadout();
-            self.set_loadout(def_lo.key());
-        }
+        self.set_loadout(&vanilla.loadouts(kingdom as u8, profile)[0].key);
         self.reroll_town_name(vanilla);
         self.rebuild_roster_for_kingdom(vanilla);
     }
 
     //进入名册页或开局加载前确保名册属性、姓名与服饰匹配当前派系。
-    pub fn ensure_roster_matches_kingdom(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
+    pub fn ensure_roster_matches_kingdom(&mut self, vanilla: &VanillaData) {
         if self.roster_kingdom != Some(self.kingdom) || self.roster.is_empty() {
             self.rebuild_roster_for_kingdom(vanilla);
         }
     }
 
     //按当前派系属性池、姓名库与默认服装重建未锁定的开局名册。
-    pub fn rebuild_roster_for_kingdom(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
+    pub fn rebuild_roster_for_kingdom(&mut self, vanilla: &VanillaData) {
         if self.roster.is_empty() {
-            self.set_colony_scale(Self::SIZES[0], None);
+            self.set_colony_scale(Self::SIZES[0], vanilla);
+            self.roster_kingdom = Some(self.kingdom);
+            return;
         }
         self.prime_traits.clear();
-        let default_outfit = self.kingdom.default_outfit_style();
         for i in 0..self.roster.len() {
             if self.roster[i].locked {
                 continue;
             }
             let role = self.roster[i].role.clone();
-            let mut m = self.roll_slot(i, &role, None, vanilla);
-            m.outfit_style = default_outfit;
-            self.roster[i] = m;
+            self.roster[i] = self.roll_slot(i, &role, None, vanilla);
         }
         self.roster_kingdom = Some(self.kingdom);
     }
@@ -696,20 +562,30 @@ impl EmbarkConfig {
         self.rng
     }
 
-    //人数由名册长度决定，扩编保留已编辑的成员，额外名额沿用所选派系的工人配置。
-    pub fn set_colony_scale(&mut self, count: usize, vanilla: Option<&VanillaData>) {
+    //开局名册和联机回放按相同顺序分配角色。
+    fn starting_role(index: usize) -> &'static str {
+        match index {
+            0 => lang::tr("sim.embark.farmer"),
+            1 => lang::tr("sim.embark.carpenter_apprentice"),
+            2 => lang::tr("sim.embark.land_masons"),
+            3 => lang::tr("sim.embark.lumberjacks"),
+            4 => lang::tr("sim.embark.logistics_porters"),
+            _ => crate::JobId::Worker.label(),
+        }
+    }
+
+    //扩编只抽取空缺名额，保留已经编辑的居民。
+    pub fn set_colony_scale(&mut self, count: usize, vanilla: &VanillaData) {
         let count = count.clamp(Self::SIZES[0], Self::SIZES[2]);
         self.roster.truncate(count);
-        let roles = [lang::tr("sim.embark.farmer"), lang::tr("sim.embark.carpenter_apprentice"), lang::tr("sim.embark.land_masons"), lang::tr("sim.embark.lumberjacks"), lang::tr("sim.embark.logistics_porters")];
         for i in self.roster.len()..count {
-            let role = roles.get(i).copied().unwrap_or_else(|| crate::JobId::Worker.label());
-            let member = self.roll_member_for_gender_vanilla(role, None, vanilla);
+            let member = self.roll_slot(i, Self::starting_role(i), None, vanilla);
             self.roster.push(member);
         }
     }
 
-    //重掷属性并将已锁定的选项保留到同一居民位置（传入数据时按派系属性分配区间与姓名库生成）。
-    pub fn reroll_one_with_vanilla(&mut self, idx: usize, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
+    //重掷属性时保留当前居民锁定的选项。
+    pub fn reroll_one(&mut self, idx: usize, vanilla: &VanillaData) {
         let Some(old) = self.roster.get(idx) else { return };
         if old.locked { return; }
         let locks = old.option_locks;
@@ -727,60 +603,21 @@ impl EmbarkConfig {
     }
 
     //全队重掷（带派系配置）。
-    pub fn reroll_unlocked_with_vanilla(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
+    pub fn reroll_unlocked(&mut self, vanilla: &VanillaData) {
         for i in 0..self.roster.len() {
-            self.reroll_one_with_vanilla(i, vanilla);
+            self.reroll_one(i, vanilla);
         }
         self.roster_kingdom = Some(self.kingdom);
     }
 
-    //按派系的属性分配、肤色偏好和姓名库生成居民。
-    pub fn roll_member_for_gender_vanilla(
-        &mut self,
-        role: &str,
-        gender: Option<CitizenGender>,
-        vanilla: Option<&sh_assets::vanilla::VanillaData>,
-    ) -> RosterMember {
-        let mut m = self.roll_member_for_gender(role, gender, vanilla);
-        m.outfit_style = self.kingdom.default_outfit_style();
-        let Some(v) = vanilla else { return m };
-        let kidx = KingdomKind::ALL.iter().position(|&k| k == self.kingdom).unwrap_or(0);
-        if let Some(profile) = self.profile(v) {
-            let race = if profile.residents.is_empty() { profile.race } else {
-                profile.residents[self.next_u32() as usize % profile.residents.len()]
-            };
-            m.set_race(race, v);
-            m.name = lang::resolve_text(&profile.names[self.next_u32() as usize % profile.names.len()]);
-            return m;
-        }
-        let kc = &v.ecology.kingdoms[kidx];
-        let pool = match m.gender {
-            CitizenGender::Male => &kc.male_names,
-            CitizenGender::Female => &kc.female_names,
-        };
-        if !pool.is_empty() {
-            let given = &pool[(self.next_u32() as usize) % pool.len()];
-            if !kc.surnames.is_empty() {
-                let surname = &kc.surnames[(self.next_u32() as usize) % kc.surnames.len()];
-                m.name = format!("{given} {surname}");
-            } else {
-                m.name = given.clone();
-            }
-        }
-        if !kc.preferred_skin_indices.is_empty() {
-            m.skin_color = kc.preferred_skin_indices[(self.next_u32() as usize) % kc.preferred_skin_indices.len()];
-        }
-        m
-    }
-
     //外观骰子只改变当前性别模型上尚未锁定的选项。
-    pub fn reroll_appearance(&mut self, idx: usize) {
+    pub fn reroll_appearance(&mut self, idx: usize, vanilla: &VanillaData) {
         if self.roster.get(idx).is_none_or(|m| m.locked) {
             return;
         }
         let locks = self.roster[idx].option_locks;
         let is_female = self.roster[idx].gender == CitizenGender::Female;
-        let skin_pool = self.kingdom.preferred_skin_pool();
+        let skin_pool = &vanilla.ecology.kingdoms[self.kingdom as usize].preferred_skin_indices;
         let hair_pool = self.kingdom.preferred_hair_pool();
         if !locks.hair {
             let max_h = if is_female { HumanAppearanceSpec::FEMALE_HAIR_COUNT } else { HumanAppearanceSpec::MALE_HAIR_COUNT } as u32;
@@ -803,18 +640,12 @@ impl EmbarkConfig {
     }
 
     //开局与商店产地使用同一组王国地名词根。
-    pub fn reroll_town_name(&mut self, vanilla: Option<&sh_assets::vanilla::VanillaData>) {
-        if let Some(v) = vanilla {
-            if let Some(profile) = self.profile(v) {
-                self.town_name = lang::resolve_text(&profile.towns[self.next_u32() as usize % profile.towns.len()]);
-                return;
-            }
-            self.town_name = generate_town_name(&v.ecology.kingdoms[self.kingdom as usize], || self.next_u32());
-            return;
-        }
-        let names = self.kingdom.default_town_names();
-        let idx = (self.next_u32() as usize) % names.len();
-        self.town_name = names[idx].to_string();
+    fn reroll_town_name(&mut self, vanilla: &VanillaData) {
+        self.town_name = if let Some(profile) = self.profile(vanilla) {
+            lang::resolve_text(&profile.towns[self.next_u32() as usize % profile.towns.len()])
+        } else {
+            generate_town_name(&vanilla.ecology.kingdoms[self.kingdom as usize], || self.next_u32())
+        };
     }
 
     //保留外观时沿用原性别，使模型和姓名使用一致的取样范围。
@@ -822,25 +653,30 @@ impl EmbarkConfig {
         &mut self,
         role: &str,
         gender: Option<CitizenGender>,
-        vanilla: Option<&sh_assets::vanilla::VanillaData>,
+        vanilla: &VanillaData,
     ) -> RosterMember {
-        const MALE_FIRST: &[&str] = &["sim.embark.alan", "sim.embark.thomas", "sim.embark.gareth", "sim.embark.lucas", "sim.embark.oliver", "sim.embark.robin", "sim.embark.martin", "sim.embark.silas", "sim.embark.brandon", "sim.embark.henry"];
-        const FEMALE_FIRST: &[&str] = &["sim.embark.lillian", "sim.embark.emily", "sim.embark.clara", "sim.embark.marta", "sim.embark.eve", "sim.embark.rosa", "sim.embark.helen", "sim.embark.freya", "sim.embark.nora", "sim.embark.sophie"];
-        const LAST_NAMES: &[&str] = &["sim.embark.oaks", "sim.embark.valley", "sim.embark.rock_hammer", "sim.embark.mak_ho", "sim.embark.morningstar", "sim.embark.pinewood", "sim.embark.warmer", "sim.embark.river", "sim.embark.anvil", "sim.embark.kimmy"];
-
         let gender = gender.unwrap_or_else(|| if (self.next_u32() & 1) == 0 {
             CitizenGender::Male
         } else {
             CitizenGender::Female
         });
-        let first_pool = match gender {
-            CitizenGender::Male => MALE_FIRST,
-            CitizenGender::Female => FEMALE_FIRST,
+        let kingdom = &vanilla.ecology.kingdoms[self.kingdom as usize];
+        let (race, name) = if let Some(profile) = self.profile(vanilla) {
+            let race = if profile.residents.is_empty() { profile.race } else {
+                profile.residents[self.next_u32() as usize % profile.residents.len()]
+            };
+            let name = &profile.names[self.next_u32() as usize % profile.names.len()];
+            (race, lang::resolve_text(name))
+        } else {
+            let pool = gender.given_names(kingdom);
+            let given = &pool[self.next_u32() as usize % pool.len()];
+            let name = if kingdom.surnames.is_empty() { given.clone() } else {
+                let surname = &kingdom.surnames[self.next_u32() as usize % kingdom.surnames.len()];
+                format!("{given} {surname}")
+            };
+            (CitizenRace::Human, name)
         };
-        let f = lang::tr(first_pool[(self.next_u32() as usize) % first_pool.len()]);
-        let l = lang::tr(LAST_NAMES[(self.next_u32() as usize) % LAST_NAMES.len()]);
-
-        let dist = population::distribution(self.kingdom, vanilla);
+        let dist = kingdom.attr_dist;
         let (mind, body, spirit) = roll_attributes(dist, || self.next_u32());
         let is_female = gender == CitizenGender::Female;
         let hair_max = if is_female { HumanAppearanceSpec::FEMALE_HAIR_COUNT } else { HumanAppearanceSpec::MALE_HAIR_COUNT } as u32;
@@ -851,7 +687,7 @@ impl EmbarkConfig {
         } else {
             (self.next_u32() % HumanAppearanceSpec::MALE_FACE_HAIR_COUNT as u32) as u8
         };
-        let skin_pool = self.kingdom.preferred_skin_pool();
+        let skin_pool = &kingdom.preferred_skin_indices;
         let hair_pool = self.kingdom.preferred_hair_pool();
         let skin_color = skin_pool[(self.next_u32() as usize) % skin_pool.len()];
         let hair_color = hair_pool[(self.next_u32() as usize) % hair_pool.len()];
@@ -859,8 +695,8 @@ impl EmbarkConfig {
 
         let (traits, extra_traits) = self.starting_traits(gender, vanilla);
 
-        RosterMember {
-            name: lang::trf("sim.embark.full_name", &[format_args!("{f}"), format_args!("{l}")]),
+        let mut member = RosterMember {
+            name,
             role: role.to_string(),
             race: CitizenRace::Human,
             outfit_style: self.kingdom.default_outfit_style(),
@@ -878,7 +714,9 @@ impl EmbarkConfig {
             prepared: false,
             locked: false,
             option_locks: RosterLocks::default(),
-        }
+        };
+        member.set_race(race, vanilla);
+        member
     }
 
     //各开局入口使用同一份群系配置，切换群系时重置地图预设。

@@ -1,0 +1,8 @@
+{
+  "attributes": {
+    "max_health": 320,
+    "muscle": 40,
+    "additive_armor_modifier": 2,
+    "exp_reward": 45
+  }
+}

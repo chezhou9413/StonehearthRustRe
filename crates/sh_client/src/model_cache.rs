@@ -1,16 +1,15 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use sh_assets::AssetDatabase;
 use sh_assets::defs::{CropId, ResourceId};
 use sh_assets::palette::Season;
-use sh_assets::qb::QbMatrix;
-use sh_assets::rig::{RigAnimation, RigSkeleton, normalize_bone_name};
+use sh_assets::rig::{RigAnimation, RigSkeleton};
 use sh_sim::{
-    APPEARANCE_PRESETS, AnimState, Citizen, CitizenAppearance, HarvestKind, HeldTool,
-    HumanAppearanceSpec, KingdomKind, PropKind, TownBannerBuff,
+    APPEARANCE_PRESETS, AnimState, Citizen, HarvestKind, HeldTool,
+    KingdomKind, PropKind, TownBannerBuff,
 };
 
 use crate::citizen_models::{CitizenVisualKey, build_citizen_variant};
@@ -150,12 +149,11 @@ pub fn harvest_bucket(kind: HarvestKind, depleted: bool) -> usize {
 //全部体素模型与骨骼动画缓存
 pub struct ModelCache {
     pub(crate) mounts: Vec<Option<mount::MountRig>>,
-    pub camp_standard: GpuMesh,
     //三大派系各自对应的基础营地旗帜与 3 种升级建城旗帜（[kingdom][0=营地旗,1=活力,2=力量,3=巧思]）。
-    camp_banners: [[Option<GpuMesh>; 4]; 3],
+    camp_banners: [[GpuMesh; 4]; 3],
     custom_camps: Vec<Option<([Option<GpuMesh>; 4], GpuMesh)>>,
     //4 支战斗小队的 3D 战术旗帜模型（party_command_marker_1..4.qb）。
-    party_banners: [Option<GpuMesh>; 4],
+    party_banners: [GpuMesh; 4],
     pub firepit: GpuMesh,
     pub oak_trees: HashMap<(Season, u8), GpuMesh>,
     harvest_models: Vec<(HarvestKind, bool)>,
@@ -207,37 +205,13 @@ impl ModelCache {
     pub(crate) const PLANTER_PART: u8 = 13;
 
     pub fn load(device: &wgpu::Device, assets: &AssetDatabase) -> Result<Self, String> {
-        let camp_standard = load_static_qb_mesh(
-            device,
-            assets,
-            "stonehearth/entities/gizmos/camp_standard/camp_standard.qb",
-            "camp_standard",
-        )?;
-        let banner_paths: [[&str; 4]; 3] = [
-            [
-                "stonehearth/entities/gizmos/camp_standard/camp_standard.qb",
-                "stonehearth/entities/gizmos/town_banner_nature/town_banner_nature.qb",
-                "stonehearth/entities/gizmos/town_banner_might/town_banner_might.qb",
-                "stonehearth/entities/gizmos/town_banner_guardian/town_banner_guardian.qb",
-            ],
-            [
-                "rayyas_children/entities/gizmos/rc_camp_standard/rc_camp_standard.qb",
-                "rayyas_children/entities/gizmos/rc_town_banner_nature/rc_town_banner_nature.qb",
-                "rayyas_children/entities/gizmos/rc_town_banner_might/rc_town_banner_might.qb",
-                "rayyas_children/entities/gizmos/rc_town_banner_guardian/rc_town_banner_guardian.qb",
-            ],
-            [
-                "northern_alliance/entities/gizmos/na_camp_standard/na_camp_standard.qb",
-                "northern_alliance/entities/gizmos/na_town_banner_nature/na_town_banner_nature.qb",
-                "northern_alliance/entities/gizmos/na_town_banner_might/na_town_banner_might.qb",
-                "northern_alliance/entities/gizmos/na_town_banner_guardian/na_town_banner_guardian.qb",
-            ],
-        ];
-        let camp_banners: [[Option<GpuMesh>; 4]; 3] = std::array::from_fn(|ki| {
-            std::array::from_fn(|bi| {
-                load_static_qb_mesh(device, assets, banner_paths[ki][bi], &format!("banner_{ki}_{bi}")).ok()
-            })
+        let ecology = &assets.vanilla.ecology;
+        let [ascendancy, rayyas, alliance] = ecology.kingdoms.each_ref().map(|kingdom| {
+            let [camp, vitality, strength, cunning] = kingdom.banners.each_ref()
+                .map(|path| load_static_qb_mesh(device, assets, path, path));
+            Ok::<_, String>([camp?, vitality?, strength?, cunning?])
         });
+        let camp_banners = [ascendancy?, rayyas?, alliance?];
         let mut custom_camps = Vec::new();
         for kingdom in &assets.vanilla.kingdoms {
             let Some(camp) = &kingdom.camp_models else { custom_camps.push(None); continue };
@@ -248,15 +222,9 @@ impl ModelCache {
             let firepit = load_static_qb_mesh(device, assets, &camp.firepit, &camp.firepit)?;
             custom_camps.push(Some((banners, firepit)));
         }
-        let party_banner_paths = [
-            "stonehearth/entities/gizmos/party_command_marker/party_command_marker_1.qb",
-            "stonehearth/entities/gizmos/party_command_marker/party_command_marker_2.qb",
-            "stonehearth/entities/gizmos/party_command_marker/party_command_marker_3.qb",
-            "stonehearth/entities/gizmos/party_command_marker/party_command_marker_4.qb",
-        ];
-        let party_banners: [Option<GpuMesh>; 4] = std::array::from_fn(|pi| {
-            load_centered_qb_mesh(device, assets, party_banner_paths[pi], &format!("party_banner_{pi}")).ok()
-        });
+        let [red, blue, green, purple] = ecology.party_banners.each_ref()
+            .map(|path| load_centered_qb_mesh(device, assets, path, path));
+        let party_banners = [red?, blue?, green?, purple?];
         let firepit = load_static_qb_mesh(
             device,
             assets,
@@ -562,30 +530,11 @@ impl ModelCache {
         let mut body = BodyMeshes::default();
         let mut citizen_templates = Vec::with_capacity(APPEARANCE_PRESETS.len());
         let mut citizen_variant_map = HashMap::new();
-        for (idx, preset) in APPEARANCE_PRESETS.iter().enumerate() {
-            let rk = if preset.is_female { CitizenRigKind::HumanFemale } else { CitizenRigKind::HumanMale };
-            citizen_templates.push(build_citizen_template(device, assets, &rigs[rk as usize], &mut body, preset, false, None, &[])?);
-            citizen_variant_map.insert(
-                CitizenVisualKey {
-                    race: sh_sim::CitizenRace::Human,
-                    goblin_profile: None,
-                    child: false,
-                    golem: None,
-                    is_female: preset.is_female,
-                    variant: 0,
-                    human_spec: Some(HumanAppearanceSpec::decode(idx)),
-                    hair_dye: None,
-                    symptom: None,
-                    epic_beard: false,
-                    kingdom: 0,
-                    armor: None,
-                    boots: None,
-                    covered_hair: false,
-                    job: sh_sim::JobId::Worker,
-                    outfit: sh_sim::OutfitStyle::JobDefault,
-                },
-                idx,
-            );
+        for idx in 0..APPEARANCE_PRESETS.len() {
+            let key = CitizenVisualKey::preset(idx);
+            let rk = CitizenRigKind::for_model(key);
+            citizen_templates.push(build_citizen_variant(device, assets, &rigs[rk as usize], rk, key, &mut body, None)?);
+            citizen_variant_map.insert(key, idx);
         }
 
         let mut harvest_models = HARVEST_MODELS.to_vec();
@@ -624,7 +573,6 @@ impl ModelCache {
         Ok(Self {
             mounts: assets.resources.biomes.iter().map(|b| b.mount.as_ref()
                 .map(|m| mount::MountRig::load(device, assets, m)).transpose()).collect::<Result<_, _>>()?,
-            camp_standard,
             camp_banners,
             custom_camps,
             party_banners,
@@ -672,12 +620,9 @@ impl ModelCache {
         })
     }
 
-    //返回指定战斗小队（0..4）对应的 3D 战术旗帜网格，缺失时回退营地主旗
+    //模型顺序与战斗小队编号一致。
     pub fn party_banner_mesh(&self, party_idx: usize) -> &GpuMesh {
-        self.party_banners
-            .get(party_idx)
-            .and_then(|m| m.as_ref())
-            .unwrap_or(&self.camp_standard)
+        &self.party_banners[party_idx]
     }
 
     //对通过视锥检查的居民查询一次模板，只有尚未处理过的外观才占用本帧预算。
@@ -692,7 +637,7 @@ impl ModelCache {
         *budget -= 1;
         let rk = CitizenRigKind::for_model(key);
         let rig = &self.rigs[rk as usize];
-        let idx = match build_citizen_variant(device, assets, rig, rk, key, &mut self.body) {
+        let idx = match build_citizen_variant(device, assets, rig, rk, key, &mut self.body, None) {
             Ok(tpl) if !tpl.parts.is_empty() => {
                 self.citizen_templates.push(tpl);
                 self.citizen_templates.len() - 1
@@ -704,20 +649,32 @@ impl ModelCache {
         idx
     }
 
+    //穿戴指定服饰的来客与居民共用同一条身体、发型和衣物绑定流程。
+    fn visitor_template(&mut self, device: &wgpu::Device, assets: &AssetDatabase, base: usize,
+        layers: &[String], hat: Option<&str>) -> usize {
+        let key = CitizenVisualKey::preset(base);
+        let rk = self.citizen_templates[base].rig_kind;
+        match build_citizen_variant(device, assets, &self.rigs[rk as usize], rk, key, &mut self.body, Some((layers, hat))) {
+            Ok(tpl) => {
+                self.citizen_templates.push(tpl);
+                self.citizen_templates.len() - 1
+            }
+            Err(e) => {
+                log::warn!("{}", lang::trf("client.model_cache.failed_load_traveller_s_clothing", &[format_args!("{e}")]));
+                base
+            }
+        }
+    }
+
     //按外貌和帽饰缓存旅商服装，男女款共用同一帽饰编号。
     pub fn traveler_template(&mut self, device: &wgpu::Device, assets: &AssetDatabase, t: &sh_sim::Traveler) -> usize {
         let base = t.appearance_id % APPEARANCE_PRESETS.len();
         let key = (base, t.hat);
         if let Some(&idx) = self.traveler_templates.get(&key) { return idx; }
         let preset = &APPEARANCE_PRESETS[base];
-        let rig = &self.rigs[self.citizen_templates[base].rig_kind as usize];
-        let idx = self.citizen_templates.len();
         let hat = t.hat.and_then(|id| assets.resources.encounters.traveler_hats.get(usize::from(id)))
             .and_then(|h| h.models.as_ref()).map(|m| m[usize::from(preset.is_female)].as_str());
-        let index = match build_citizen_template(device, assets, rig, &mut self.body, preset, true, hat, &[]) {
-            Ok(tpl) => { self.citizen_templates.push(tpl); idx }
-            Err(e) => { log::warn!("{}", lang::trf("client.model_cache.failed_load_traveller_s_clothing", &[format_args!("{e}")])); base }
-        };
+        let index = self.visitor_template(device, assets, base, &[], hat);
         self.traveler_templates.insert(key, index);
         index
     }
@@ -726,13 +683,7 @@ impl ModelCache {
     pub fn merchant_template(&mut self, device: &wgpu::Device, assets: &AssetDatabase,
         outfit: &sh_sim::campaigns_visitors::ShopOutfit) -> usize {
         if let Some(&idx) = self.merchant_templates.get(outfit) { return idx; }
-        let base = outfit.appearance;
-        let preset = &APPEARANCE_PRESETS[base];
-        let rig = &self.rigs[self.citizen_templates[base].rig_kind as usize];
-        let index = match build_citizen_template(device, assets, rig, &mut self.body, preset, true, None, &outfit.layers) {
-            Ok(tpl) => { self.citizen_templates.push(tpl); self.citizen_templates.len() - 1 }
-            Err(e) => { log::warn!("{}", lang::trf("client.model_cache.failed_load_market_clothing", &[format_args!("{e}")])); base }
-        };
+        let index = self.visitor_template(device, assets, outfit.appearance, &outfit.layers, None);
         self.merchant_templates.insert(outfit.clone(), index);
         index
     }
@@ -742,21 +693,9 @@ impl ModelCache {
         let camp = profile.and_then(|slot| self.custom_camps[slot as usize].as_ref());
         match kind {
             PropKind::CampStandard => {
-                let ki = match kingdom {
-                    KingdomKind::Ascendancy => 0,
-                    KingdomKind::RayyasChildren => 1,
-                    KingdomKind::NorthernAlliance => 2,
-                };
-                let bi = match banner_buff {
-                    TownBannerBuff::None => 0,
-                    TownBannerBuff::Vitality => 1,
-                    TownBannerBuff::Strength => 2,
-                    TownBannerBuff::Cunning => 3,
-                };
-                camp.and_then(|(banners, _)| banners[bi].as_ref())
-                    .or_else(|| self.camp_banners[ki][bi].as_ref())
-                    .or_else(|| self.camp_banners[ki][0].as_ref())
-                    .unwrap_or(&self.camp_standard)
+                let slot = banner_buff as usize;
+                camp.and_then(|(banners, _)| banners[slot].as_ref())
+                    .unwrap_or(&self.camp_banners[kingdom as usize][slot])
             }
             PropKind::Firepit => camp.map_or(&self.firepit, |(_, firepit)| firepit),
         }
@@ -774,7 +713,8 @@ impl ModelCache {
     //资源包未提供专用外观时仍用对应的基础模型。
     fn base_harvest_mesh(&self, kind: HarvestKind, depleted: bool, season: Season) -> Option<&GpuMesh> {
         Some(match kind {
-            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => return None,
+            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } | HarvestKind::EvilRoot
+            | HarvestKind::Bramble(_) => return None,
             HarvestKind::OakTree(v) => self
                 .oak_trees
                 .get(&(season, v % 3))
@@ -793,7 +733,6 @@ impl ModelCache {
                     &self.silkweed_full
                 }
             }
-            HarvestKind::EvilRoot | HarvestKind::Bramble(_) => return None,
         })
     }
 
@@ -1200,12 +1139,33 @@ fn load_static_qb_mesh(
     let model = assets
         .load_qb(uri)
         .map_err(|e| lang::trf("client.model_cache.load_static_models_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
-    let mut combined = MeshData::default();
+    Ok(GpuMesh::upload(device, &model_geometry(&model), label))
+}
+
+//静态物件的各矩阵共用模型坐标系。
+fn model_geometry(model: &sh_assets::qb::QbModel) -> MeshData {
+    let mut mesh = MeshData::default();
     for matrix in &model.matrices {
-        let part = build_qb_matrix_mesh(matrix, Vec3::ZERO);
-        append_mesh(&mut combined, &part);
+        append_mesh(&mut mesh, &build_qb_matrix_mesh(matrix, Vec3::ZERO));
     }
-    Ok(GpuMesh::upload(device, &combined, label))
+    mesh
+}
+
+//以底面中心为原点，返回附件需要同步扣除的偏移。
+fn center_mesh(mesh: &mut MeshData) -> Vec3 {
+    let Some(first) = mesh.vertices.first() else { return Vec3::ZERO };
+    let mut low = Vec3::from(first.position);
+    let mut high = low;
+    for v in &mesh.vertices[1..] {
+        let p = Vec3::from(v.position);
+        low = low.min(p);
+        high = high.max(p);
+    }
+    let center = ((low + high) * 0.5).with_y(low.y);
+    for v in &mut mesh.vertices {
+        v.position = (Vec3::from(v.position) - center).to_array();
+    }
+    center
 }
 
 //将模型的水平中心移到原点，底面贴齐 y = 0。
@@ -1228,35 +1188,12 @@ fn centered_geometry(assets: &AssetDatabase, uri: &str) -> Result<(MeshData, Vec
     let model = assets
         .load_qb(uri)
         .map_err(|e| lang::trf("client.model_cache.loading_central_models_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
-    let mut min_x = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut min_z = f32::INFINITY;
-    let mut max_z = f32::NEG_INFINITY;
-
-    let mut raw = MeshData::default();
-    for matrix in &model.matrices {
-        let part = build_qb_matrix_mesh(matrix, Vec3::ZERO);
-        for v in &part.vertices {
-            min_x = min_x.min(v.position[0]);
-            max_x = max_x.max(v.position[0]);
-            min_y = min_y.min(v.position[1]);
-            min_z = min_z.min(v.position[2]);
-            max_z = max_z.max(v.position[2]);
-        }
-        append_mesh(&mut raw, &part);
-    }
-    let mut center = Vec3::ZERO;
-    if min_x.is_finite() {
-        center = Vec3::new((min_x + max_x) * 0.5, min_y, (min_z + max_z) * 0.5);
-        for v in &mut raw.vertices {
-            v.position = (Vec3::from(v.position) - center).to_array();
-        }
-    }
-    Ok((raw, center))
+    let mut mesh = model_geometry(&model);
+    let center = center_mesh(&mut mesh);
+    Ok((mesh, center))
 }
 
-//从 scaffolding.qb 中拆出立柱格 (scaffold_0_0_0) 与顶部踏板格 (scaffold_0_top_0)
+//脚手架按部件名区分立柱和顶部踏板。
 fn load_scaffolding_meshes(
     device: &wgpu::Device,
     assets: &AssetDatabase,
@@ -1264,145 +1201,17 @@ fn load_scaffolding_meshes(
     let model = assets
         .load_qb("stonehearth/data/build/prototypes/building2/scaffolding.qb")
         .map_err(|e| lang::trf("client.model_cache.failed_load_original_scaffold_model", &[format_args!("{e}")]))?;
-    let build_one = |target_name: &str, index: usize, label: &str| -> Result<GpuMesh, String> {
+    let build_one = |target_name: &str, label: &str| -> Result<GpuMesh, String> {
         let mat = model.matrices.iter().find(|m| m.name == target_name)
-            .or_else(|| model.matrices.get(index))
             .ok_or_else(|| lang::trf("client.model_cache.scaffold_model_missing_widgets", &[format_args!("{target_name}")]))?;
         let mut mesh = build_qb_matrix_mesh(mat, Vec3::ZERO);
-        let mut min_x = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut min_z = f32::INFINITY;
-        let mut max_z = f32::NEG_INFINITY;
-        for v in &mesh.vertices {
-            min_x = min_x.min(v.position[0]);
-            max_x = max_x.max(v.position[0]);
-            min_y = min_y.min(v.position[1]);
-            min_z = min_z.min(v.position[2]);
-            max_z = max_z.max(v.position[2]);
-        }
-        if min_x.is_finite() {
-            let cx = (min_x + max_x) * 0.5;
-            let cz = (min_z + max_z) * 0.5;
-            for v in &mut mesh.vertices {
-                v.position[0] -= cx;
-                v.position[1] -= min_y;
-                v.position[2] -= cz;
-            }
-        }
+        center_mesh(&mut mesh);
         Ok(GpuMesh::upload(device, &mesh, label))
     };
     Ok((
-        build_one("scaffold_0_0_0", 1, "scaffold_body")?,
-        build_one("scaffold_0_top_0", 0, "scaffold_top")?,
+        build_one("scaffold_0_0_0", "scaffold_body")?,
+        build_one("scaffold_0_top_0", "scaffold_top")?,
     ))
-}
-
-//共用居民骨骼，旅客按行程携带指定服装和帽饰。
-fn build_citizen_template(
-    device: &wgpu::Device,
-    assets: &AssetDatabase,
-    rig: &RigSkeleton,
-    meshes: &mut BodyMeshes,
-    appearance: &CitizenAppearance,
-    trader: bool,
-    hat: Option<&str>,
-    layers: &[String],
-) -> Result<CitizenTemplate, String> {
-    let remap = assets
-        .build_color_remap(
-            "stonehearth:color_map:human",
-            &[
-                appearance.hair_material,
-                appearance.skin_material,
-                appearance.eyes_material,
-            ],
-        )
-        .map_err(|e| lang::trf("client.model_cache.failed_construct_colour_map_resident", &[format_args!("{e}")]))?;
-
-    let outfit_path = match (trader, appearance.is_female) {
-        (true, female) => trader_outfit(female),
-        (false, true) => "stonehearth/jobs/worker/worker_outfit/worker_outfit_female.qb",
-        (false, false) => "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb",
-    };
-    let outfit_path = layers.first().map_or(outfit_path, String::as_str);
-    let mut outfit = assets.load_qb(outfit_path).map_err(|e| lang::trf("client.model_cache.loading_clothing_failed", &[format_args!("{outfit_path}"), format_args!("{e}")]))?;
-    for layer in layers.iter().skip(1) {
-        let clothing = assets.load_qb(layer).map_err(|e| lang::trf("client.model_cache.loading_clothing_failed", &[format_args!("{layer}"), format_args!("{e}")]))?;
-        outfit.matrices.extend(clothing.matrices);
-    }
-    remap.apply_to_model(&mut outfit);
-
-    let outfit_bones: HashSet<String> = outfit
-        .matrices
-        .iter()
-        .map(|m| normalize_bone_name(&m.name).to_string())
-        .collect();
-
-    let gender_dir = if appearance.is_female { "female" } else { "male" };
-    let mut body = assets
-        .load_qb(&format!("stonehearth/entities/humans/{gender_dir}/body.qb"))
-        .map_err(|e| lang::trf("client.model_cache.failed_load_body_model", &[format_args!("{e}")]))?;
-    remap.apply_to_model(&mut body);
-
-    let mut head = assets
-        .load_qb(&format!("stonehearth/entities/humans/{gender_dir}/head.qb"))
-        .map_err(|e| lang::trf("client.model_cache.failed_load_head_model", &[format_args!("{e}")]))?;
-    remap.apply_to_model(&mut head);
-
-    let mut eyes = assets
-        .load_qb(&format!("stonehearth/entities/humans/{gender_dir}/eyes.qb"))
-        .map_err(|e| lang::trf("client.model_cache.failed_load_eye_model", &[format_args!("{e}")]))?;
-    remap.apply_to_model(&mut eyes);
-
-    let mut hair = assets
-        .load_qb(appearance.hair_model)
-        .map_err(|e| lang::trf("client.model_cache.failed_load_hair_model", &[format_args!("{e}")]))?;
-    remap.apply_to_model(&mut hair);
-
-    let mut grouped: HashMap<String, Vec<QbMatrix>> = HashMap::new();
-    let push_matrix = |map: &mut HashMap<String, Vec<QbMatrix>>, m: QbMatrix| {
-        let mut bone = normalize_bone_name(&m.name).to_string();
-        if bone == "hat" {
-            bone = "head".to_string();
-        }
-        map.entry(bone).or_default().push(m);
-    };
-
-    for m in outfit.matrices {
-        push_matrix(&mut grouped, m);
-    }
-    for m in body.matrices {
-        let bone = normalize_bone_name(&m.name);
-        if !outfit_bones.contains(bone) {
-            push_matrix(&mut grouped, m);
-        }
-    }
-    for m in head.matrices {
-        push_matrix(&mut grouped, m);
-    }
-    for m in eyes.matrices {
-        push_matrix(&mut grouped, m);
-    }
-    for m in hair.matrices {
-        push_matrix(&mut grouped, m);
-    }
-    if let Some(path) = hat {
-        let mut model = assets.load_qb(path).map_err(|e| lang::trf("client.model_cache.loading_traveler_s_hat_failed", &[format_args!("{e}")]))?;
-        remap.apply_to_model(&mut model);
-        for m in model.matrices { push_matrix(&mut grouped, m); }
-    }
-
-    let parts = meshes.bind(device, rig, grouped);
-
-    let rig_kind = if appearance.is_female { CitizenRigKind::HumanFemale } else { CitizenRigKind::HumanMale };
-    Ok(CitizenTemplate { rig_kind, render_scale: 0.1, parts })
-}
-
-//旅客的场景模型和肖像使用同一套男女装束。
-pub(crate) fn trader_outfit(female: bool) -> &'static str {
-    if female { "stonehearth/entities/outfits/trader_outfit/trader_outfit_female.qb" }
-    else { "stonehearth/entities/outfits/trader_outfit/trader_outfit.qb" }
 }
 
 //将部件的局部三角形索引接到目标网格的顶点之后。

@@ -678,8 +678,8 @@ pub(crate) fn pick_next_build_job(world: &mut GameWorld, worker_idx: usize, sear
             ConstructionPhase::PlacingFixtures => {
                 if let Some(job) = access::for_installers(world, s_idx, citizen_id, start) { return Some(job); }
             }
-            ConstructionPhase::TeardownScaffolding | ConstructionPhase::Demolishing => {}
-            ConstructionPhase::Designing | ConstructionPhase::Completed | ConstructionPhase::Paused => {}
+            ConstructionPhase::TeardownScaffolding | ConstructionPhase::Demolishing
+            | ConstructionPhase::Designing | ConstructionPhase::Completed | ConstructionPhase::Paused => {}
         }
     }
     None

@@ -18,10 +18,8 @@ impl HaulOffers {
     }
 
     //同一派工轮次只会新增货位预约。按输入箱和普通仓分别缓存，满载后重选最近可达位置。
-    pub(super) fn destination(&mut self, world: &GameWorld, feet: IVec3, idx: usize, input: bool) -> Option<(usize, f32)> {
+    pub(super) fn destination(&mut self, world: &GameWorld, region: u32, idx: usize, input: bool) -> Option<(usize, f32)> {
         let p = &self.pickups[idx];
-        let region = world.topology.region_of(feet);
-        if region == 0 { return None; }
         let key = (idx, region, input);
         if let Some(&cached) = self.destinations.get(&key) {
             let (slot, d) = cached?;
@@ -40,7 +38,7 @@ impl HaulOffers {
             if dist >= nearest { continue; }
             let st = world.furniture[oc.furn_idx].storage.as_ref().unwrap();
             if st.free_slots() == 0 || !st.accepts(p.kind, &world.resources)
-                || !oc.stands.iter().any(|&cell| world.topology.region_of(cell) == region) { continue; }
+                || !oc.stands(world).iter().any(|&cell| world.topology.region_of(cell) == region) { continue; }
             nearest = dist;
             best = Some(encode_container_slot(oc.furn_idx));
         }
@@ -79,7 +77,7 @@ impl HaulOffers {
     }
 
     //先查地面，再查公共箱柜。只在最初货源周围搜索，不随每次拾取继续扩张范围。
-    pub(super) fn nearby(&self, world: &GameWorld, feet: IVec3, main: &Pickup, slot: usize, slots: &[usize]) -> Vec<(usize, usize)> {
+    pub(super) fn nearby(&self, world: &GameWorld, region: u32, main: &Pickup, slot: usize, slots: &[usize]) -> Vec<(usize, usize)> {
         let dest = is_container_slot(slot).then(|| &world.furniture[decode_container_idx(slot)]);
         let target = dest.and_then(|f| f.storage.as_ref());
         let filter = if target.is_none() {
@@ -112,7 +110,7 @@ impl HaulOffers {
         for pos in 0..candidates.len() {
             if pos == nearest { candidates[nearest..].sort_unstable(); }
             let (_, _, idx, units) = candidates[pos];
-            if self.pickups[idx].goals(world, feet).is_empty() { continue; }
+            if self.pickups[idx].goals(world, region).next().is_none() { continue; }
             for _ in 0..units {
                 extra.push((idx, slots[extra.len()]));
                 if extra.len() == slots.len() { return extra; }

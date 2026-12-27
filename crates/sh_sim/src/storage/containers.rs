@@ -151,6 +151,21 @@ pub struct CarriedItem {
 }
 
 impl CarriedItem {
+    //只在新物品生成时抽取保质期，搬运和归还直接沿用实物。
+    pub(crate) fn fresh(world: &mut crate::GameWorld, kind: ResourceId, quality: ItemQuality) -> Self {
+        Self { food: crate::scheduler::fresh_food(world, kind), ..Self::new(kind, quality, 1) }
+    }
+
+    //同堆中只有第一件可能已开封，后面的整件沿用该堆的保质期。
+    pub(crate) fn unopened_unit(self, catalog: &ResourceCatalog) -> Self {
+        let mut unit = Self { stacks_left: 1, ..self };
+        if let Some(food) = catalog.get(unit.resource_id()).meta.food.as_ref() {
+            unit.food.portions = unit.food.full_portions(food);
+        }
+        unit
+    }
+
+    //构造给定数量的同类物品。
     #[inline]
     pub fn new(kind: ResourceId, quality: ItemQuality, stacks_left: u16) -> Self {
         Self {
@@ -221,10 +236,7 @@ impl ContainerStorage {
 
     //从已核对过的货位取一整件。开过的食物留在原堆，只取后面的完整份。
     pub(crate) fn take_unit_at(&mut self, slot: usize, catalog: &ResourceCatalog) -> CarriedItem {
-        let mut unit = CarriedItem { stacks_left: 1, ..self.items[slot] };
-        if let Some(food) = catalog.get(unit.resource_id()).meta.food.as_ref() {
-            unit.food.portions = unit.food.full_portions(food);
-        }
+        let unit = self.items[slot].unopened_unit(catalog);
         self.items[slot].stacks_left -= 1;
         if self.items[slot].stacks_left == 0 { self.items.swap_remove(slot); }
         unit

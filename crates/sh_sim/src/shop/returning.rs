@@ -62,8 +62,7 @@ impl ReturnTrade {
         let id = self.reward;
         let mut items = Vec::new();
         for _ in 0..self.amount {
-            let food = crate::scheduler::fresh_food(world, id);
-            items.push(CarriedItem { food, ..CarriedItem::new(id, ItemQuality::Normal, 1) });
+            items.push(CarriedItem::fresh(world, id, ItemQuality::Normal));
         }
         world.deliver_trader_goods(owner, items, 1..=3);
     }

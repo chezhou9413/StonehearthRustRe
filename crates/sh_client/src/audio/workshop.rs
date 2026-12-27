@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use sh_assets::AssetDatabase;
-use sh_sim::{GameWorld, HeldTool, JobId};
+use sh_sim::{GameWorld, JobId};
 use crate::motion::craft_action;
 
 use super::effects::{self, Cue, Layer};
@@ -23,14 +23,13 @@ struct Playing {
 //配方和职业的效果在载入时去重，活动工单只保存声音编号。
 pub(super) struct WorkshopAudio {
     recipes: Vec<Option<Cue>>,
-    defaults: [Vec<Option<Cue>>; 3],
     rabbit_geomancer: Option<(Cue, Cue)>,
     workers: HashMap<u32, Playing>,
     next_token: u64,
 }
 
 impl WorkshopAudio {
-    //配方目录已合并所属阵营的职业动作和配方覆盖，内置简表沿用职业默认值。
+    //职业动作和配方覆盖已在加载时合并，按配方编号登记音效。
     pub(super) fn load(
         assets: &AssetDatabase,
         media: &mut HashMap<String, Arc<[u8]>>,
@@ -51,11 +50,6 @@ impl WorkshopAudio {
             Some(cue)
         };
         let recipes = assets.vanilla.recipes.recipes.iter().map(|r| register(&r.work_effect)).collect();
-        let defaults = std::array::from_fn(|kingdom| JobId::all(&assets.resources).map(|job| {
-            if !job.is_crafter(&assets.resources) { return None; }
-            let desc = assets.vanilla.jobs.get(kingdom as u8, job.catalog_alias(&assets.vanilla.jobs))?;
-            register(desc.work_effect.as_deref()?)
-        }).collect());
         //兔人的地术制作按动作周期重播，其他自定义配方仍然使用各自的声轨。
         let rabbit_geomancer = actions.get("work_geomancer").map(|&human| {
             let rabbit = Cue::Craft(actions.len());
@@ -91,7 +85,7 @@ impl WorkshopAudio {
             }
         }
         layers.extend(effects::load_tracks(assets, media, definitions));
-        Self { recipes, defaults, rabbit_geomancer, workers: HashMap::new(), next_token: 0 }
+        Self { recipes, rabbit_geomancer, workers: HashMap::new(), next_token: 0 }
     }
 
     //离开世界时解除工单编号和工作台的关联。
@@ -111,11 +105,7 @@ impl WorkshopAudio {
                 Playing { slot, ..old }
             } else {
                 let Some(recipe) = world.workshop_recipe(c.owner, job, &order.recipe_id) else { continue };
-                let mut cue = match recipe.source_id {
-                    Some(id) => self.recipes[id.0 as usize],
-                    None if c.held_tool == Some(HeldTool::Hammer) => Some(Cue::WorkerHammer),
-                    None => self.defaults[world.player_kingdom(c.owner) as usize][job.index()],
-                };
+                let mut cue = self.recipes[recipe.source_id.0 as usize];
                 if c.race == sh_sim::CitizenRace::Rabbit && let Some((human, rabbit)) = self.rabbit_geomancer
                     && cue == Some(human) {
                     cue = Some(rabbit);

@@ -75,8 +75,11 @@ impl GameWorld {
     //每步只推进一个在线城镇的队伍，末尾续排。读档和重连时从剩余次数继续。
     pub(super) fn advance_raid_search(&mut self) {
         let queue = &mut self.campaigns.raid_searches;
-        let Some(index) = queue.iter().position(|r|
-            self.players.iter().any(|p| p.player_id == r.owner && p.online && p.is_camp_placed)) else { return };
+        let Some(index) = queue.iter().position(|r| {
+            self.players.iter().any(|p| p.player_id == r.owner && p.online && p.is_camp_placed)
+                && (r.announcement.is_some() || self.tick_count >= self.towns[r.owner as usize].raid_rest_until
+                    && !self.campaigns.raiders.iter().any(|active| active.band.owner == r.owner))
+        }) else { return };
         let mut req = queue.remove(index).expect_text("sim.campaigns_raids.team_still_line");
         let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.attack_requires_data_formation");
         let rules = &data.raid_parties;
@@ -89,6 +92,7 @@ impl GameWorld {
         } else { (&rules.forest.wrath, rules.forest.departure) };
         if let Some(origin) = req.search.entrance(self, req.owner, party.distance, spread(party))
             && let Some((wave, pos)) = self.deploy_ambient_party(req.owner, party, origin, req.announcement.is_some(), departure) {
+            self.mark_raid(req.owner);
             if let Some(text) = req.announcement {
                 self.announce_raid(req.owner, wave, None, "i18n(sim.campaigns_raids.contact_alert)".into(), text, pos, true);
             }
@@ -134,7 +138,6 @@ impl GameWorld {
         let home = Vec3::from_array(town.camp_center);
         let worth = self.town(owner).scores.net_worth();
         let region = self.topology.region_of(origin);
-        let mut squad = Vec::new();
         let mut members = Vec::new();
         let mut occupied = std::collections::HashSet::new();
         for group in groups {
@@ -152,29 +155,26 @@ impl GameWorld {
                 if area != region || self.is_plot_blocked_by_obstacle(Vec3::from_array(pos).floor().as_ivec3())
                     || !occupied.insert((p.x, p.z)) { continue; }
                 members.push((pos, group));
-                squad.push(kind(group.role));
             }
             if members.len() != end { return None; }
         }
-        if squad.is_empty() { return None; }
-        let center = (origin.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
-        let start = self.hostiles.len();
-        let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
-        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_raids.field_team_needs_monster_template");
-        //军力成长的成员只计算一次本城军力，其余怪物沿用出场时的城镇净值。
-        let military = groups.iter().any(|g| data.monsters_gm.monsters[&g.template].military.is_some())
-            .then(|| self.town_military_strength(owner));
-        for (h, (pos, group)) in self.hostiles.iter_mut().skip(start).zip(members) {
-            let key = &group.template;
+        let count = members.len();
+        if count == 0 { return None; }
+        self.wave_counter += 1;
+        let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.field_team_needs_monster_template");
+        //只有按军力成长的兵种才需要统计本城军力，同队只清点一次。
+        let mut military = None;
+        for (i, (pos, group)) in members.into_iter().enumerate() {
+            let def = &data.monsters_gm.monsters[&group.template];
+            let score = if def.military.is_some() {
+                *military.get_or_insert_with(|| self.town_military_strength(owner))
+            } else { worth };
+            let mut h = self.raid_member(Some(owner), kind(group.role), pos, score, Some(def.key.clone()), i);
             h.guard = group.leash.map(|leash| crate::combat::Guard { leash, leave: None });
             h.raiding = h.guard.is_none();
-            let unit = &data.monsters_gm.monsters[key];
-            h.pos = pos;
-            h.spawn_pos = pos;
             h.yaw = (home.x - pos[0]).atan2(home.z - pos[2]);
-            let score = if unit.military.is_some() { military.unwrap() } else { worth };
-            h.assign_template(unit, score, self.game_mode, data);
+            self.hostiles.push(h);
         }
-        Some((wave, squad.len()))
+        Some((self.wave_counter, count))
     }
 }

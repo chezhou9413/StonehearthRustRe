@@ -31,7 +31,7 @@ pub struct TownState {
     pub town_alert: bool,
     pub(crate) combat: combat::TownCombat,
     pub(crate) safety: safety::Alert,
-    //只决定之后倒地的居民是否主动求救，单人指令另行保留。
+    //倒地立即求救，此项决定地面安置后是否继续等待转床。
     pub auto_rescue: bool,
     #[serde(default)]
     pub preferences: crate::quests::TownPreferences,
@@ -60,6 +60,9 @@ pub struct TownState {
     //面向本城玩家的敌袭序号，与全局战斗编队编号分开。
     #[serde(default)]
     pub(crate) raid_number: u32,
+    //自然袭击和营地出兵共用本城的下一次出击时间。
+    #[serde(default)]
+    pub(crate) raid_rest_until: u64,
     pub cheer_day: Option<crate::buffs::BuffKind>,
     pub(crate) cheer_expires: u64,
     pub(crate) next_cheer_pulse: Option<u64>,
@@ -97,7 +100,7 @@ impl TownState {
             town_alert: false,
             combat: Default::default(),
             safety: Default::default(),
-            auto_rescue: false,
+            auto_rescue: true,
             preferences: Default::default(),
             work_enabled: crate::WorkOrderFlags::default(),
             medic_requests: Vec::new(),
@@ -117,6 +120,7 @@ impl TownState {
             raid_pending: None,
             raid_runs: Default::default(),
             raid_number: 0,
+            raid_rest_until: 0,
             cheer_day: None,
             cheer_expires: 0,
             next_cheer_pulse: None,

@@ -474,8 +474,8 @@ impl MovingObjects {
         let has_critter_trap = world.trapping_zones.iter().any(|tz| !tz.traps.is_empty());
         for path in camps
             .chain([true, false].into_iter().filter(|_| has_critter_trap).map(|armed| world.trapping_model(armed)))
-            .chain(world.pasture_zones.iter().filter(|p| !p.feed_piles.is_empty())
-                .filter_map(|p| p.definition(&world.resources).map(|d| d.feed_model.as_str())))
+            .chain(world.pasture_zones.iter().flat_map(|p| p.feed_piles.iter()
+                .map(move |pile| pile.food(p.definition(&world.resources).unwrap()).model.as_str())))
         {
             if budget == 0 { break; }
             if !models.has_entity_mesh(path) {

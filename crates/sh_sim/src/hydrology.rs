@@ -193,19 +193,26 @@ fn step_flow(world: &mut GameWorld) {
         }
 
         //向低于当前水位的开放邻格分流。
-        let mut open_nbs: [(IVec3, u8); 4] = [(IVec3::ZERO, 0); 4];
+        let mut open_nbs = [(IVec3::ZERO, 0u8, false); 4];
         let mut open_cnt = 0usize;
         let mut total_m = u32::from(mass);
         let mut higher_neighbor = false;
+        let mut dry_front = false;
 
         for d in HORIZ {
             let nb = cell + d;
             if blocked(world, nb) { continue; }
             let nm = get_mass(world, nb);
             higher_neighbor |= nm > mass;
-            if nm == 0 && mass <= rules.wetting { continue; }
             if nm < mass {
-                open_nbs[open_cnt] = (nb, nm);
+                let lower = nm == 0 && !blocked(world, nb - IVec3::Y)
+                    && get_mass(world, nb - IVec3::Y) < MAX_WATER_MASS;
+                if nm == 0 && mass < rules.wetting && !lower {
+                    //沟口尚不足以润湿下一格时，让连通湖面参与补水。
+                    dry_front = true;
+                    continue;
+                }
+                open_nbs[open_cnt] = (nb, nm, lower);
                 open_cnt += 1;
                 total_m += u32::from(nm);
             }
@@ -214,19 +221,23 @@ fn step_flow(world: &mut GameWorld) {
         if open_cnt > 0 {
             let avg = (total_m / (open_cnt as u32 + 1)) as u8;
             let before = mass;
-            for &(nb, nm) in &open_nbs[..open_cnt] {
+            for &(nb, nm, lower) in &open_nbs[..open_cnt] {
+                if lower && mass <= rules.wetting {
+                    //低处还有容量时，浅水也能越过沟沿，落入下一层后再横向铺开。
+                    set_mass(world, nb, 0, mass);
+                    enqueue_water(world, nb);
+                    mass = 0;
+                    break;
+                }
                 if mass <= nm + 1 {
                     continue;
                 }
                 let want = avg.saturating_sub(nm).max(1).min(rules.pressure_flow(i32::from(mass - nm)));
                 let flow = if nm == 0 {
-                    //瀑布口先蓄足初始水量，平地只需润湿相邻地面。
-                    let edge = if blocked(world, nb - IVec3::Y) || get_mass(world, nb - IVec3::Y) > 0 {
-                        rules.wetting
-                    } else { rules.waterfall };
-                    //只要求新格达到润湿量，入口保留一份水量维持连通，余量由湖面补齐。
-                    if want == 0 || mass <= rules.wetting { continue; }
-                    want.max(edge.min(mass - 1))
+                    if want == 0 || mass < rules.wetting { continue; }
+                    //平地保留一半给入口，避免刚流入的水又回流。瀑布口按设定流量注水。
+                    let edge = if lower { rules.waterfall.min(mass - 1) } else { rules.wetting.min(mass / 2) };
+                    want.max(edge)
                 } else { want };
                 if flow > 0 {
                     mass -= flow;
@@ -243,7 +254,7 @@ fn step_flow(world: &mut GameWorld) {
         }
 
         //相邻水位只差一份时局部分流已经停止，但远处湖面可能仍有余量。
-        if blocked(world, cell + IVec3::Y) || (higher_neighbor && get_mass(world, cell + IVec3::Y) == 0) {
+        if blocked(world, cell + IVec3::Y) || ((higher_neighbor || dry_front) && get_mass(world, cell + IVec3::Y) == 0) {
             channels[count] = cell;
             count += 1;
         }

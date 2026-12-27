@@ -3,7 +3,7 @@ use sh_sim::{EmbarkConfig, GameWorld, QuestObjective, Season, quests::QuestRequi
 
 //独立城镇不继承上一场节日的季节锁或来信。
 fn town(db: &sh_assets::AssetDatabase, season: Season) -> GameWorld {
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(57, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(57, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     world.players[0].is_camp_placed = true;
     world.players[0].online = true;
@@ -119,7 +119,7 @@ fn supplies(world: &mut GameWorld, festival: &str) -> u32 {
 pub(super) fn spring(db: &sh_assets::AssetDatabase) {
     let key = "stonehearth_ace:firstbloom";
     //菜单地形只有两个区块，无法容纳间距超过十五格的十六个藏点。
-    let cfg = EmbarkConfig::new(1702, 2);
+    let cfg = EmbarkConfig::new(1702, 2, &db.vanilla);
     let mut world = GameWorld::new_from_embark(&cfg, db.resources.clone(), db.crops.clone(), |_, _| {}).unwrap();
     let landing = world.initial_camp_cell().unwrap();
     world.finalize_camp_placement(landing, 0, 0);

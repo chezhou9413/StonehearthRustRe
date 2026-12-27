@@ -107,7 +107,7 @@ impl GameWorld {
 
     //把警报与实体位置关联，便于在战斗中定位。
     fn titan_alert(&mut self, recipient: Option<u8>, title: String, text: String, pos: Vec3) {
-        self.push_bulletin(BulletinKind::Alert, title, text, None, Vec::new());
+        self.push_bulletin(BulletinKind::Combat, title, text, None, Vec::new());
         self.bulletins[0].recipient = recipient;
         self.bulletins[0].focus_pos = Some(pos.to_array());
     }

@@ -22,6 +22,7 @@ pub(super) struct PointerGesture {
     buttons: HashSet<MouseButton>,
     owner: PointerOwner,
     right_click_origin: Option<Vec2>,
+    drag_origin: Option<(winit::keyboard::KeyCode, Vec2)>,
     right_attack: Option<SelectedTarget>,
 }
 
@@ -146,11 +147,30 @@ impl RunningState {
     //切换窗口或打开模态界面时终止地图手势和按键。
     pub(super) fn reset_world_input(&mut self) {
         self.keys_down.clear();
+        self.pointer_gesture.drag_origin = None;
         self.right_dragging = false;
         self.middle_dragging = false;
         self.clear_marquee();
         self.hover_hit = None;
         self.camera.stop_keyboard_motion();
+    }
+
+    //按住拖动画面，点按同一个键按原倍率暂停或继续。
+    pub(super) fn begin_camera_drag(&mut self, code: winit::keyboard::KeyCode) {
+        self.pointer_gesture.drag_origin = self.cursor_pixels().map(|pos| (code, pos));
+    }
+
+    //失焦、编辑文字或切换到漫步时不触发松键动作。
+    pub(super) fn release_game_key(&mut self, code: winit::keyboard::KeyCode, synthetic: bool) {
+        let actions = self.keys_down.remove(&code);
+        if !self.pointer_gesture.drag_origin.is_some_and(|(key, _)| key == code) { return; }
+        self.pointer_gesture.drag_origin = None;
+        if !synthetic && actions.is_some_and(|a| a.contains(&Hold::Drag))
+            && self.walk.is_none() && self.world_input_enabled() && !self.popup_open() && !self.editing_text()
+            && self.tool != ToolMode::PlaceCampBanner
+        {
+            self.toggle_playback();
+        }
     }
 
     //当前窗口的拖动阈值以逻辑像素计。
@@ -186,6 +206,11 @@ impl RunningState {
             }
         } else if !held(&self.keys_down, Hold::Drag) || !self.pointer_in_world() {
             return;
+        }
+        if let Some((_, origin)) = self.pointer_gesture.drag_origin {
+            if current.distance(origin) < self.drag_threshold() { return; }
+            self.pointer_gesture.drag_origin = None;
+            if !self.right_dragging && !self.middle_dragging { self.clear_marquee(); }
         }
         let delta = (current - previous) / self.window.scale_factor() as f32;
         if self.right_dragging {
@@ -275,7 +300,7 @@ impl RunningState {
                     self.update_world_pointer();
                     self.issue_order(party, citizen, mode, enemy);
                 } else if let Some(SelectedTarget::Citizen(id)) = self.selected
-                    && self.world.citizens.iter().any(|c| c.id == id && c.owner == self.world.viewer) {
+                    && self.world.citizens.by_id(id).is_some_and(|c| c.owner == self.world.viewer) {
                     self.update_world_pointer();
                     if let Some(hit) = self.hover_hit
                         && self.world.command_move_citizen(id, hit.cell + IVec3::Y)
@@ -331,6 +356,7 @@ impl RunningState {
         }
         if self.editing_text() || self.popup_open() {
             self.keys_down.clear();
+            self.pointer_gesture.drag_origin = None;
             self.camera.stop_keyboard_motion();
             return;
         }

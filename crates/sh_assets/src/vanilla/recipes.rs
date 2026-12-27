@@ -28,11 +28,21 @@ fn recipe_id(job: &str, key: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecipeId(pub u16);
 
-// 单个配方原料要求（支持按具体物品 URI 或按材质标签位掩码匹配）
-#[derive(Debug, Clone)]
+//原料可指定一种物品，或按材质匹配一组可替代的物品。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecipeIngredientMatcher {
     Exact(ResourceId),
     Material(Arc<[ResourceId]>),
+}
+
+impl RecipeIngredientMatcher {
+    //指定物品也作为单元素切片，供工坊和联机校验直接读取。
+    pub fn items(&self) -> &[ResourceId] {
+        match self {
+            Self::Exact(id) => std::slice::from_ref(id),
+            Self::Material(ids) => ids,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -239,11 +249,7 @@ impl RecipeCatalog {
     pub(crate) fn simulation_data(&self) -> impl serde::Serialize + '_ {
         let rows: Vec<_> = self.recipes.iter().map(|r| {
             let ingredients: Vec<_> = r.ingredients.iter().map(|i| {
-                let ids = match &i.matcher {
-                    RecipeIngredientMatcher::Exact(id) => std::slice::from_ref(id),
-                    RecipeIngredientMatcher::Material(group) => group.as_ref(),
-                };
-                (&i.material, ids, i.count)
+                (&i.material, i.matcher.items(), i.count)
             }).collect();
             (&r.full_id, r.kingdom_mask, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
                 &r.work_effect, r.effort, r.work_units, ingredients, &r.produces, &r.quality_scale,

@@ -27,6 +27,7 @@ struct Pickup {
     accepts_input: bool,
     input_only: bool,
     rating: f32,
+    stands: std::cell::OnceCell<Vec<IVec3>>,
 }
 
 impl Pickup {
@@ -42,13 +43,11 @@ impl Pickup {
     }
 
     //从箱柜外沿或散货旁取件，货源和目的地都要与工人连通。
-    fn goals(&self, world: &GameWorld, feet: IVec3) -> Vec<IVec3> {
-        let mut goals = match self.source {
+    fn goals<'a>(&'a self, world: &'a GameWorld, region: u32) -> impl Iterator<Item = IVec3> + 'a {
+        self.stands.get_or_init(|| match self.source {
             HaulSource::Ground(_) => adjacent_or_self_cells(&world.terrain, self.cell),
             HaulSource::Box { .. } | HaulSource::Deployed { .. } => world.installation_stands(&world.furniture[self.index]),
-        };
-        goals.retain(|p| world.topology.are_connected(feet, *p));
-        goals
+        }).iter().copied().filter(move |&p| world.topology.region_of(p) == region)
     }
 }
 
@@ -64,6 +63,7 @@ pub(crate) struct HaulOffers {
     //每座城普通仓、输入箱尚可分配的货位上限。
     slots: Vec<[usize; 2]>,
     boxes: FastMap<u8, BoxStock>,
+    source_cabinets: Vec<bool>,
     //本轮工人共享最近货位和各货位的交接连通域，预约变化按命中时的状态复核。
     destinations: FastMap<(usize, u32, bool), Option<(usize, f32)>>,
     regions: Vec<std::cell::OnceCell<[u32; 5]>>,
@@ -99,12 +99,16 @@ impl HaulOffers {
         for c in &containers {
             slots[c.owner as usize][c.is_input_bin as usize] += world.furniture[c.furn_idx].storage.as_ref().unwrap().free_slots();
         }
-        let mut input_filters = FastMap::default();
-        let mut accepts_input = |owner: u8, kind| slots[owner as usize][1] > 0
-            && *input_filters.entry((owner, kind)).or_insert_with(|| containers.iter().any(|c| {
+        let mut input_filters: Vec<Vec<Option<bool>>> = slots.iter().map(|free| {
+            if free[1] == 0 { Vec::new() } else { vec![None; world.resources.len()] }
+        }).collect();
+        let mut accepts_input = |owner: u8, kind: ResourceId| {
+            let filters = &mut input_filters[owner as usize];
+            !filters.is_empty() && *filters[usize::from(kind.0)].get_or_insert_with(|| containers.iter().any(|c| {
                 c.owner == owner && c.is_input_bin
                     && world.furniture[c.furn_idx].storage.as_ref().unwrap().accepts(kind, &world.resources)
-            }));
+            }))
+        };
         let constants = world.resources.vanilla.as_ref().map(|v| &v.constants);
         let (novel, plenty, length) = constants.map_or((0, 50, 1000.0), |c|
             (c.restock_novel_max, c.restock_plentiful_min, c.restock_path_length));
@@ -127,7 +131,7 @@ impl HaulOffers {
             if let Some(&slot) = world.stockpile_lookup.get(&item.cell) {
                 loose[slot] = loose[slot].saturating_add(1);
             }
-            if item.ready_for_haul(world.sim_time) && !item.food.expired(world.tick_count)
+            if cargo.can_haul_loose(world, index) && !item.food.expired(world.tick_count)
                 && let Some(owner) = world.haul_owner(item) {
                 ground.push((index, owner, false));
             }
@@ -152,16 +156,21 @@ impl HaulOffers {
         //统计库存时顺便排除整城没有可搬箱货的情况，免去对工单和居民预约的复核。
         let mut box_sources = [false; crate::MAX_TOWNS];
         let mut public = vec![false; world.furniture.len()];
+        let mut source_cabinets = vec![false; world.furniture.len()];
         for (idx, f) in world.furniture.iter().enumerate() {
             let Some(st) = f.storage.as_ref().filter(|_| f.built) else { continue; };
             public[idx] = world.public_cabinet(f);
             let owner = f.owner as usize;
-            if !box_sources[owner] && (public[idx] || st.is_output_box) && !closed.contains(&f.id) {
-                box_sources[owner] = st.can_supply_haul(world, slots[owner][1] > 0);
+            if !public[idx] && !st.is_output_box { continue; }
+            let mut source = st.is_output_box && !st.items.is_empty();
+            for it in &st.items {
+                let kind = it.resource_id();
+                if public[idx] { add(f.owner, kind, u32::from(it.stacks_left)); }
+                if !source && (!st.is_input_bin && accepts_input(f.owner, kind)
+                    || !st.accepts(kind, &world.resources)) { source = true; }
             }
-            if public[idx] {
-                for it in &st.items { add(f.owner, it.resource_id(), u32::from(it.stacks_left)); }
-            }
+            source_cabinets[idx] = source && !closed.contains(&f.id);
+            box_sources[owner] |= source_cabinets[idx];
         }
         let rating = |owner: u8, kind: ResourceId, loot| {
             let n = stored.get(usize::from(owner)).and_then(|v| v.get(usize::from(kind.0))).copied().unwrap_or(0);
@@ -170,7 +179,7 @@ impl HaulOffers {
         let mut pickups = Vec::with_capacity(ground.len());
         for (index, owner, input_only) in ground {
             let item = &world.dropped_items[index];
-            pickups.push(Pickup { source: HaulSource::Ground(item.id), index, owner, kind: item.kind, cell: item.cell,
+            pickups.push(Pickup { stands: Default::default(), source: HaulSource::Ground(item.id), index, owner, kind: item.kind, cell: item.cell,
                 accepts_input: accepts_input(owner, item.kind), input_only,
                 rating: rating(owner, item.kind, item.loot_requested_by.is_some()) });
         }
@@ -181,7 +190,7 @@ impl HaulOffers {
                 || world.dismantling_fixture(f) || world.traveler_has_bed(f.id)
                 || world.summoner_locked(f.id) { continue; }
             let Some(kind) = world.resources.find(&f.uri) else { continue; };
-            pickups.push(Pickup {
+            pickups.push(Pickup { stands: Default::default(),
                 source: HaulSource::Deployed { id: f.id, kind }, index, owner: f.owner, kind, cell: f.cell,
                 accepts_input: accepts_input(f.owner, kind), input_only: false, rating: rules.undeploy_rating,
             });
@@ -190,10 +199,9 @@ impl HaulOffers {
         for player in &world.players {
             let owner = player.player_id;
             if !box_sources[owner as usize] { continue; }
-            for lot in world.free_box_items(owner) {
+            for lot in world.box_items_in(owner, None, None, true, Some(&source_cabinets)) {
                 if lot.units == 0 && lot.build_voxels == 0 { continue; }
                 let f = &world.furniture[lot.furniture];
-                if closed.contains(&f.id) { continue; }
                 let st = f.storage.as_ref().unwrap();
                 let Some(input_only) = restock_source(public[lot.furniture], st.is_output_box, st.is_input_bin,
                     st.accepts(lot.kind, &world.resources)) else { continue };
@@ -204,7 +212,7 @@ impl HaulOffers {
                 let first = *units == 0;
                 *units += lot.units as usize + usize::from(lot.build_voxels > 0);
                 if !first { continue; }
-                pickups.push(Pickup { source, index: lot.furniture, owner, kind: lot.kind, cell: f.cell,
+                pickups.push(Pickup { stands: Default::default(), source, index: lot.furniture, owner, kind: lot.kind, cell: f.cell,
                     accepts_input, input_only, rating: rating(owner, lot.kind, false) });
             }
         }
@@ -216,7 +224,7 @@ impl HaulOffers {
             if !eligible[1] { free[1] = 0; }
         }
         sh_assets::profile::count("sim.hauling.number_candidate_files_removed", pickups.len());
-        Self { zones, containers, pickups, grid, slots, boxes, distance_sq: length * length,
+        Self { zones, containers, pickups, grid, slots, boxes, source_cabinets, distance_sq: length * length,
             regions, max_extra: constants.map_or(3, |c| c.restock_max_extra), ..Self::default() }
     }
 
@@ -234,7 +242,7 @@ impl HaulOffers {
         }
         sh_assets::profile::count("sim.hauling.inventory_review_moving_containers", 1);
         stock.units.clear();
-        for lot in world.free_box_items(owner) {
+        for lot in world.box_items_in(owner, None, None, true, Some(&self.source_cabinets)) {
             let units = lot.units as usize + usize::from(lot.build_voxels > 0);
             if units == 0 { continue; }
             let source = HaulSource::Box { id: world.furniture[lot.furniture].id, kind: lot.kind,
@@ -255,7 +263,8 @@ impl HaulOffers {
         let worker = &world.citizens[i];
         let (feet, owner) = (worker.cell_pos(), worker.work_player());
         let free = *self.slots.get(owner as usize)?;
-        if free == [0, 0] || world.topology.region_of(feet) == 0 { return None; }
+        let region = world.topology.region_of(feet);
+        if free == [0, 0] || region == 0 { return None; }
         let limit = worker.extra_pickups(world)?;
         self.refresh_boxes(world, owner);
         let mut ranking = std::mem::take(&mut self.ranking);
@@ -277,9 +286,8 @@ impl HaulOffers {
                 let p = &self.pickups[idx];
                 if input && !p.accepts_input || !input && p.input_only { continue; }
                 //矿坑分层后先排除不可达的货源，免去逐件遍历整座堆场。
-                let goals = p.goals(world, feet);
-                if goals.is_empty() { continue; }
-                let Some((slot, distance)) = self.destination(world, feet, idx, input) else { continue; };
+                if p.goals(world, region).next().is_none() { continue; }
+                let Some((slot, distance)) = self.destination(world, region, idx, input) else { continue; };
                 let p = &self.pickups[idx];
                 let score = base + rules.storage_distance_weight * self.proximity(distance);
                 if priority(score + rules.extra_items_weight * max_fill) <= high { continue; }
@@ -287,11 +295,11 @@ impl HaulOffers {
                     capacity.entry(slot).or_insert_with(|| self.extra_slots(world, slot, feet, limit)).as_slice()
                 };
                 if priority(score + rules.extra_items_weight * extra_fraction(slots.len(), self.max_extra)) <= high { continue; }
-                let extras = if slots.is_empty() { Vec::new() } else { self.nearby(world, feet, p, slot, slots) };
+                let extras = if slots.is_empty() { Vec::new() } else { self.nearby(world, region, p, slot, slots) };
                 let rating = priority(score + rules.extra_items_weight * extra_fraction(extras.len(), self.max_extra));
                 if rating > high {
                     high = rating;
-                    best = Some(HaulPlan { main: idx, slot_idx: slot, goals, extras, rating });
+                    best = Some(HaulPlan { main: idx, slot_idx: slot, goals: p.goals(world, region).collect(), extras, rating });
                 }
             }
         }

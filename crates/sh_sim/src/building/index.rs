@@ -175,13 +175,12 @@ impl GameWorld {
 
     //编号不存在时表示建筑已经被拆除。
     pub fn building(&self, id: u32) -> Option<&ConstructionSite> {
-        self.building_index(id).map(|i| &self.buildings[i])
+        self.buildings.by_id(id)
     }
 
     //取消工单时按编号释放目标建筑上的预约。
     pub(crate) fn building_mut(&mut self, id: u32) -> Option<&mut ConstructionSite> {
-        let i = self.building_index(id)?;
-        Some(&mut self.buildings[i])
+        self.buildings.by_id_mut(id)
     }
 
     //只筛选占地覆盖查询范围的桶，精确碰撞仍由调用方按体素或设施判断。

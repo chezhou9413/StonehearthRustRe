@@ -72,7 +72,7 @@ impl GameWorld {
 
     //命令只改变本人的选择，不凭空发放物品，也不打断战斗或其他作业。
     pub(crate) fn select_gear(&mut self, owner: u8, id: u32, slot: GearSlot, kind: Option<ResourceId>) {
-        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == id) else { return };
+        let Some(i) = self.owned_citizen_index(owner, id) else { return };
         let c = &self.citizens[i];
         if c.race == CitizenRace::Construct || c.gear.selected[slot as usize] == kind { return; }
         if let Some(id) = kind {

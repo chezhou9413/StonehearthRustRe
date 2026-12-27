@@ -122,16 +122,6 @@ impl ParticleSystem {
             defs.push(def);
             Ok(idx)
         };
-        let push_or = |defs: &mut Vec<CubemitterDef>, uri: &str, fallback: usize| -> usize {
-            match assets.load_cubemitter(uri) {
-                Ok(def) => {
-                    let idx = defs.len();
-                    defs.push(def);
-                    idx
-                }
-                Err(_) => fallback,
-            }
-        };
 
         //仅供没有独立灯光轨道的炉具使用，营地火塘读取实体的完整效果。
         let flame = push(&mut defs, "stonehearth/data/horde/particles/fire/fire_red/fire.red.main.cubemitter.json")?;
@@ -150,25 +140,22 @@ impl ParticleSystem {
             push(&mut defs, "stonehearth/data/horde/particles/water/waterfall_base_ripples.flat.cubemitter.json")?,
         ];
         let idx_dust_poof = push(&mut defs, "stonehearth/data/horde/particles/dust_poof/dust_poof.cubemitter.json")?;
-        let idx_grey_dust = push(&mut defs, "stonehearth/data/horde/particles/dust_poof/grey_dust_poof.cubemitter.json")?;
-        let idx_level_up = push_or(&mut defs, "stonehearth/data/horde/particles/level_up/level_up.cubemitter.json", idx_dust_poof);
-        let idx_level_up_spiral = push_or(&mut defs, "stonehearth/data/horde/particles/level_up/level_up_spiral.cubemitter.json", idx_level_up);
-        let idx_firework_orange = push_or(&mut defs, "stonehearth/data/horde/particles/fireworks/fireworks.flower.orange.cubemitter.json", idx_level_up);
-        let idx_firework_blue = push_or(&mut defs, "stonehearth/data/horde/particles/fireworks/fireworks.flower.blue.cubemitter.json", idx_firework_orange);
-        let idx_heal_single = push_or(&mut defs, "stonehearth/data/horde/particles/heal/single_target_heal.cubemitter.json", idx_level_up);
-        let idx_combat_hit = push_or(&mut defs, "stonehearth/data/horde/particles/combat/hit.cubemitter.json", idx_dust_poof);
-        let idx_combat_slam = push_or(&mut defs, "stonehearth/data/horde/particles/combat/slam.cubemitter.json", idx_combat_hit);
-        let idx_death_poof = push_or(&mut defs, "stonehearth/data/horde/particles/death/death_poof.cubemitter.json", idx_grey_dust);
-        let idx_bs_sparks = push_or(&mut defs, "stonehearth/data/horde/particles/work/blacksmith/sparks.cubemitter.json", idx_combat_hit);
-        let idx_trap_spark = push_or(&mut defs, "stonehearth/data/horde/particles/sparks/clamp_trap_spark.cubemitter.json", idx_bs_sparks);
-        let idx_trap_poof = push_or(&mut defs, "stonehearth/data/horde/particles/dust_poof/critter_trap_poof.cubemitter.json", idx_dust_poof);
-        let idx_tonic_stamina = push_or(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_stamina_large.cubemitter.json", idx_level_up);
-        let idx_tonic_courage = push_or(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_courage_large.cubemitter.json", idx_level_up);
-        let idx_tonic_energy = push_or(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_energy_large.cubemitter.json", idx_level_up);
-        let idx_tonic_strength = push_or(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_strength_large.cubemitter.json", idx_level_up);
-        let idx_talisman = push_or(&mut defs, "stonehearth/data/horde/particles/talisman/talisman.cubemitter.json", idx_level_up);
-        let idx_torch_fire = push_or(&mut defs, "stonehearth/data/horde/particles/fire/torch/torch_fire.cubemitter.json", flame);
-        let idx_forge_coals = push_or(&mut defs, "stonehearth/data/horde/particles/fire/forge_coals.cubemitter.json", embers);
+        let idx_level_up = push(&mut defs, "stonehearth/data/horde/particles/level_up/level_up.cubemitter.json")?;
+        let idx_level_up_spiral = push(&mut defs, "stonehearth/data/horde/particles/level_up/level_up_spiral.cubemitter.json")?;
+        let idx_firework_orange = push(&mut defs, "stonehearth/data/horde/particles/fireworks/fireworks.flower.orange.cubemitter.json")?;
+        let idx_firework_blue = push(&mut defs, "stonehearth/data/horde/particles/fireworks/fireworks.flower.blue.cubemitter.json")?;
+        let idx_heal_single = push(&mut defs, "stonehearth/data/horde/particles/heal/single_target_heal.cubemitter.json")?;
+        let idx_combat_slam = push(&mut defs, "stonehearth/data/horde/particles/combat/slam.cubemitter.json")?;
+        let idx_death_poof = push(&mut defs, "stonehearth/data/horde/particles/death/death_poof.cubemitter.json")?;
+        let idx_trap_spark = push(&mut defs, "stonehearth/data/horde/particles/sparks/clamp_trap_spark.cubemitter.json")?;
+        let idx_trap_poof = push(&mut defs, "stonehearth/data/horde/particles/dust_poof/critter_trap_poof.cubemitter.json")?;
+        let idx_tonic_stamina = push(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_stamina_large.cubemitter.json")?;
+        let idx_tonic_courage = push(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_courage_large.cubemitter.json")?;
+        let idx_tonic_energy = push(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_energy_large.cubemitter.json")?;
+        let idx_tonic_strength = push(&mut defs, "stonehearth/data/horde/particles/buff/tonic/buff_tonic_strength_large.cubemitter.json")?;
+        let idx_talisman = push(&mut defs, "stonehearth/data/horde/particles/talisman/talisman.cubemitter.json")?;
+        let idx_torch_fire = push(&mut defs, "stonehearth/data/horde/particles/fire/torch/torch_fire.cubemitter.json")?;
+        let idx_forge_coals = push(&mut defs, "stonehearth/data/horde/particles/fire/forge_coals.cubemitter.json")?;
 
         let effects = tracks::SceneEffects::load(assets, models, &mut defs);
         Ok(Self {
@@ -317,19 +304,14 @@ impl ParticleSystem {
             SimEvent::HarvestComplete { pos, kind: HarvestKind::OakTree(_), .. } => {
                 self.effects.tree_harvest.attach(&mut self.active_emitters, pos, 0.0, false);
             }
-            SimEvent::HarvestHit { .. } | SimEvent::HarvestComplete { .. } => {}
-            SimEvent::ItemDelivered { animated: true, .. } => {}
-            SimEvent::ItemPickedUp { pos } | SimEvent::ItemDelivered { pos, .. } => {
+            SimEvent::ItemPickedUp { pos } | SimEvent::ItemDelivered { pos, animated: false, .. } => {
                 self.spawn_burst_from_def(self.idx_dust_poof, pos + Vec3::new(0.0, 0.2, 0.0), 4, 0.42);
             }
-            SimEvent::Waterfall { .. } | SimEvent::FlightStart { .. } | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } => {}
             SimEvent::GizmoAction { kind, pos, yaw } => {
                 if let Some(track) = self.effects.gizmos.get(&kind) {
                     track.attach(&mut self.active_emitters, pos, yaw, false);
                 }
             }
-            //扬尘随挥镐动作挂在主手，地形变更不重复喷发。
-            SimEvent::TerrainDug { .. } => {}
             SimEvent::DrakeImpact { pos, normal, radius, shattered } => {
                 let blast = radius > 0.0;
                 let at = pos + normal * 0.1;
@@ -363,18 +345,12 @@ impl ParticleSystem {
                     }
                 }
             }
-            //作物生长直接切换模型，采摘动作只播放人物动画。
-            SimEvent::FarmWaterChanged { .. } | SimEvent::FarmSoilTilled { .. } | SimEvent::FarmCropPlanted { .. }
-            | SimEvent::FarmCropGrown { .. } | SimEvent::FarmCropHarvested { .. } => {}
             SimEvent::BuildHammerHit { pos, yaw, at, .. } => {
                 self.effects.hammer[0].hammer_hit(&mut self.active_emitters, pos, yaw, at);
             }
             SimEvent::ScaffoldChanged { pos } => {
                 self.spawn_burst_from_def(self.idx_dust_poof, pos, 4, 0.38);
             }
-            SimEvent::FurnitureBuilt { .. } | SimEvent::SummonStonePlaced { .. } | SimEvent::MedicineUsed { .. } => {}
-            SimEvent::BuildingCompleted { .. } | SimEvent::BuildingCelebration { .. }
-            | SimEvent::CitizenEmote { .. } => {}
             SimEvent::GoblinWork { pos, yaw } => {
                 self.effects.goblin_work.attach(&mut self.active_emitters, pos, yaw, false);
             }
@@ -387,7 +363,6 @@ impl ParticleSystem {
             SimEvent::SupportRemoved { pos } | SimEvent::ObjectDestroyed { pos } => {
                 self.effects.destroyed.attach(&mut self.active_emitters, pos, 0.0, false);
             }
-            SimEvent::BuildingDemolished { .. } => {}
             SimEvent::BuildingDebris { pos, first, offset, size, color } => self.scatter(pos, first, offset, size, color),
             SimEvent::CitizenPromoted { pos, .. } => {
                 //换装瞬间在居民脚下启动上升、辉光和螺旋三条轨道。
@@ -405,7 +380,6 @@ impl ParticleSystem {
             SimEvent::JackoTransformed { pos } => {
                 self.effects.jacko_flash.attach(&mut self.active_emitters, pos, 0.0, false);
             }
-            SimEvent::JackoSwipe { .. } => {}
             SimEvent::StoryArrival { pos } => {
                 self.effects.story_pet_arrived.attach(&mut self.active_emitters, pos, 0.0, false);
             }
@@ -450,7 +424,6 @@ impl ParticleSystem {
                 let mix = self.rand_f32();
                 self.relic_flashes.push(relic::Active::new(relic::Source::Relic(index), pos, mix));
             }
-            SimEvent::TentacleClose { .. } | SimEvent::TentacleDeath { vanished: false, .. } => {}
             SimEvent::TentacleDeath { pos, vanished: true } => {
                 self.effects.tentacle_vanish.attach(&mut self.active_emitters, pos, 0.0, false);
             }
@@ -470,7 +443,6 @@ impl ParticleSystem {
                 }
                 self.lightning = 0.35;
             }
-            SimEvent::TownTierUp { .. } => {}
             SimEvent::MarketStall { pos, effect } => {
                 self.effects.market[usize::from(effect)].attach(&mut self.active_emitters, pos, 0.0, false);
             }
@@ -542,20 +514,24 @@ impl ParticleSystem {
                 self.effects.summon[usize::from(slayer)].attach(&mut self.active_emitters, pos, 0.0, false);
                 self.lightning = 0.35;
             }
-            SimEvent::QuestFailed { .. }
-            | SimEvent::ShopTraded { .. }
-            | SimEvent::CropSeedUsed { .. }
-            | SimEvent::TownTonicResult { .. }
-            | SimEvent::StockpileCreated { .. }
-            | SimEvent::FarmCreated { .. }
-            | SimEvent::FarmChangeRejected { .. }
-            | SimEvent::AnimalZoneCreated { .. }
-            | SimEvent::BuildingPlaced { .. }
-            | SimEvent::SeasonChanged { .. }
-            | SimEvent::ModWorkFinished { .. } | SimEvent::DayPhaseChanged { .. }
-            | SimEvent::TownAlertToggled { .. }
-            | SimEvent::WeatherChanged { .. }
-            | SimEvent::ChatReceived => {}
+            //作物直接切换模型，采摘、扬尘和取放特效由人物动作播放。
+            SimEvent::HarvestHit { .. } | SimEvent::HarvestComplete { .. }
+            | SimEvent::ItemDelivered { animated: true, .. } | SimEvent::Waterfall { .. }
+            | SimEvent::FlightStart { .. } | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. }
+            | SimEvent::TerrainDug { .. } | SimEvent::FarmWaterChanged { .. } | SimEvent::FarmSoilTilled { .. }
+            | SimEvent::FarmCropPlanted { .. } | SimEvent::FarmCropGrown { .. }
+            | SimEvent::FarmCropHarvested { .. } | SimEvent::FurnitureBuilt { .. }
+            | SimEvent::SummonStonePlaced { .. } | SimEvent::MedicineUsed { .. }
+            | SimEvent::BuildingCompleted { .. } | SimEvent::BuildingCelebration { .. }
+            | SimEvent::CitizenEmote { .. } | SimEvent::BuildingDemolished { .. } | SimEvent::JackoSwipe { .. }
+            | SimEvent::TentacleClose { .. } | SimEvent::TentacleDeath { vanished: false, .. }
+            | SimEvent::TownTierUp { .. } | SimEvent::QuestFailed { .. } | SimEvent::ShopTraded { .. }
+            | SimEvent::CropSeedUsed { .. } | SimEvent::TownTonicResult { .. }
+            | SimEvent::StockpileCreated { .. } | SimEvent::FarmCreated { .. }
+            | SimEvent::FarmChangeRejected { .. } | SimEvent::AnimalZoneCreated { .. }
+            | SimEvent::BuildingPlaced { .. } | SimEvent::SeasonChanged { .. } | SimEvent::ModWorkFinished { .. }
+            | SimEvent::DayPhaseChanged { .. } | SimEvent::TownAlertToggled { .. }
+            | SimEvent::WeatherChanged { .. } | SimEvent::ChatReceived => {}
         }
     }
 
@@ -581,12 +557,9 @@ impl ParticleSystem {
                 self.effects.impact.attach(&mut self.active_emitters, pos, 0.0, false);
                 for em in &mut self.active_emitters[first..] { em.origin = pos; }
             }
-            CombatEffect::Block { .. } | CombatEffect::Parry { .. } | CombatEffect::Dodge { .. } => {}
             CombatEffect::Cleave { pos } => {
                 self.spawn_burst_from_def(self.idx_combat_slam, pos + Vec3::new(0.0, 0.7, 0.0), 12, 0.62);
             }
-            //战吼由实际受嘲讽的敌人在头顶显示警戒动画。
-            CombatEffect::TauntShout { .. } => {}
             CombatEffect::Heal { pos } => {
                 self.spawn_burst_from_def(self.idx_heal_single, pos + Vec3::new(0.0, 0.9, 0.0), 10, 0.52);
             }
@@ -600,8 +573,9 @@ impl ParticleSystem {
             CombatEffect::Defeat { pos, .. } => {
                 self.spawn_one_shot(self.idx_death_poof, pos + Vec3::new(0.0, 0.6, 0.0), 0.70);
             }
-            CombatEffect::Attack { .. }
-            | CombatEffect::MonsterAttack { .. }
+            //战吼由受影响的敌人显示警戒动画。
+            CombatEffect::Block { .. } | CombatEffect::Parry { .. } | CombatEffect::Dodge { .. }
+            | CombatEffect::TauntShout { .. } | CombatEffect::Attack { .. } | CombatEffect::MonsterAttack { .. }
             | CombatEffect::Cast { .. } => {}
         }
         for em in &mut self.active_emitters[first..] { em.elapsed -= delay; }
@@ -669,7 +643,7 @@ impl ParticleSystem {
             for &pos in world.landmark_lights(owner) {
                 self.effects.night[slot].1.attach(&mut self.active_emitters, pos.into(), 0.0, true);
             }
-            for index in 0..world.immigration_capacity(owner).0 as usize {
+            for index in 0..world.immigration_capacity(owner).0 {
                 if let Some(pos) = world.night_swarm(owner, index) {
                     self.effects.night[slot].1.attach(&mut self.active_emitters, pos, 0.0, true);
                 }

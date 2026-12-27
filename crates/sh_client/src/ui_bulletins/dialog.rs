@@ -294,11 +294,7 @@ pub(super) fn draw(
             }
             let close = Rect::from_min_size(frame.right_top() + vec2(-38.0, 12.0), Vec2::splat(24.0));
             if sh_close_button(ui, tex, close) && !just_switched {
-                state.active_bulletin_id = None;
-                state.story_reveal = None;
-                state.pending_visit_dialog = None;
-                actions.clicked_ui = true;
-                actions.extra_sfx.push(SfxKind::BulletinPageUp);
+                super::leave_bulletin(state, actions, SfxKind::BulletinPageUp);
                 return;
             }
 
@@ -355,12 +351,7 @@ pub(super) fn draw(
                             let btn = skin_button(ui, tex, assets, lang::tr("ui.bulletins.open_message"), vec2(146.0, 28.0), true);
                             hover_sound(&btn, actions);
                             if !just_switched && btn.clicked() {
-                                state.active_bulletin_id = None;
-                                state.active_quest_id = Some(q.id);
-                                state.pending_visit_dialog = None;
-                                state.story_reveal = None;
-                                actions.clicked_ui = true;
-                                actions.extra_sfx.push(SfxKind::BulletinPageDown);
+                                super::open_quest(q.id, state, actions);
                                 opened_quest = true;
                             }
                         }

@@ -206,7 +206,7 @@ impl GameWorld {
             //中断或载入后只保留仍由对应安装任务持有的预约，蓝图已锁定的货物不改派给其他订单。
             if let Some(who) = f.reserved_by {
                 let id = f.id;
-                if !self.citizens.iter().any(|c| c.id == who && matches!(c.task, crate::CitizenTask::BuildWork {
+                if !self.citizens.by_id(who).is_some_and(|c| matches!(c.task, crate::CitizenTask::BuildWork {
                     kind: crate::BuildWorkKind::BuildStandaloneFurniture { furn_id }, ..
                 } if furn_id == id)) {
                     let owner = f.owner;
@@ -269,8 +269,8 @@ impl GameWorld {
         let (source, quality, maker) = match source {
             PlacementStock::Reserve { key, cell } => {
                 let owner = self.furniture[index].owner;
-                *self.reserve_entry(owner, &key) -= 1;
-                let at = crate::scheduler::place_owned_resource(self, kind, cell, None, Some(owner));
+                self.take_reserve(owner, &key, 1);
+                let at = crate::scheduler::place_owned_resource(self, kind, cell, ItemQuality::Normal, Some(owner));
                 let item = &mut self.dropped_items[at];
                 item.reserved_by = Some(id);
                 (ItemSource::Ground(item.id), item.quality, item.maker)

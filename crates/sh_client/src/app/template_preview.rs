@@ -86,14 +86,10 @@ impl TemplatePreview {
 
 //选中其他模板时清空贴边记录，只转动同一模板则保留上一次抓住的世界格。
 pub(super) fn update_preview(state: &mut RunningState, assets: &AssetDatabase) {
-    if state.tool != ToolMode::PlaceTemplate || state.screen != ScreenState::InGame {
-        state.template_preview = None;
-        state.ui_state.blueprint_problem = None;
-        state.ui_state.template_adjusted = false;
-        state.ui_state.template_on_floor = false;
-        return;
-    }
-    let Some((custom, index, raw)) = state.ui_state.selected_blueprint(assets) else {
+    let selected = if state.tool == ToolMode::PlaceTemplate && state.screen == ScreenState::InGame {
+        state.ui_state.selected_blueprint(assets)
+    } else { None };
+    let Some((custom, index, raw)) = selected else {
         state.template_preview = None;
         state.ui_state.blueprint_problem = None;
         state.ui_state.template_adjusted = false;

@@ -1,16 +1,15 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::Vec3;
 use sh_assets::vanilla::raids::wild::Kind;
-use std::collections::VecDeque;
 
 use crate::campaigns::{
     CampKind, EnemyCamp, TitanGaryStage,
 };
-use crate::combat::{EquippedGear, HostileUnit, MonsterKind};
+use crate::combat::{HostileUnit, MonsterKind};
 use crate::ecology::BulletinKind;
 use crate::embark::{CitizenGender, GameModeKind};
-use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, APPEARANCE_PRESETS};
-use crate::jobs::{JobId, WorkOrderFlags};
+use crate::entity::{AnimState, CitizenRace, APPEARANCE_PRESETS};
+use crate::jobs::JobId;
 use crate::resources::SimEvent;
 use crate::survival::{BubbleKind, upsert_thought};
 use crate::world::GameWorld;
@@ -31,6 +30,19 @@ pub const EVT_TITAN_GONG_PROMPT: u32 = 240;
 pub(crate) const P_HERALD_ERDENE: &str = "stonehearth/data/gm/campaigns/town_progression/arcs/trigger/town_progression/encounters/images/herald_erdene.png";
 const P_REFUGEE: &str = "stonehearth/data/gm/campaigns/goblin_war/arcs/challenge/forward_scouts/encounters/images/refugee.png";
 const P_ERDENE: &str = "stonehearth/data/gm/campaigns/goblin_war/arcs/climax/ogo_invasion/encounters/images/erdene.png";
+
+impl HostileUnit {
+    //驻军面向玩家城镇，首领与各队员错开待机和巡逻时间。
+    pub(crate) fn station_at_camp(&mut self, owner: u8, wave: u32, camp: u32, i: usize, home: Vec3) {
+        self.yaw = (home.x - self.pos[0]).atan2(home.z - self.pos[2]);
+        self.wave_id = wave;
+        self.target_town = Some(owner);
+        self.camp_id = Some(camp);
+        self.attack_cd = 0.8;
+        self.anim_time = i as f32 * 0.4;
+        self.patrol_timer = i as f32 * 1.1;
+    }
+}
 
 impl GameWorld {
     //开拓队在首个完整昼夜后才接收自发的支线任务和敌袭。
@@ -59,9 +71,8 @@ impl GameWorld {
         Some(id)
     }
 
-    //首领事件按自己的队伍组成选择驻军，一般据点沿用预设。
-    pub(crate) fn place_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, center: [f32; 3],
-        garrison: Vec<(MonsterKind, Option<&'static str>)>) -> u32 {
+    //先登记营地和战利品，再按剧情或据点的编队布置驻军。
+    pub(crate) fn begin_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, center: [f32; 3]) -> u32 {
         let camp_id = self.alloc_entity_id();
         let props = kind.build_props();
         let reward_gold = match kind {
@@ -71,9 +82,8 @@ impl GameWorld {
             CampKind::OgoInvasionCamp => 950,
             CampKind::KoboldOutpost => 480,
             CampKind::OrcWarchiefFortress => 1600,
-            CampKind::UndeadCrypt | CampKind::Wild(_) => 0,
+            CampKind::UndeadCrypt | CampKind::Wild(_) | CampKind::TitanRift | CampKind::Khan(_) => 0,
             CampKind::ForestWildsLair => 360,
-            CampKind::TitanRift | CampKind::Khan(_) => 0,
         };
 
         self.enemy_camps.push(EnemyCamp {
@@ -93,15 +103,25 @@ impl GameWorld {
         });
 
         self.wave_counter += 1;
-        let wid = self.wave_counter;
-        let nw = self.town(owner).scores.net_worth();
+        self.spawn_camp_treasure(owner, kind, camp_id, center, self.town(owner).scores.net_worth(), false);
+        camp_id
+    }
+
+    //首领驻守中心，其余成员按顺序环绕营地。
+    pub(crate) fn guard_position(&self, center: [f32; 3], i: usize) -> [f32; 3] {
+        let angle = i as f32 * 1.25;
+        let radius = if i == 0 { 0.8 } else { 3.2 };
+        self.formation_ground(center, angle.cos() * radius, angle.sin() * radius).unwrap_or(center)
+    }
+
+    //普通据点和狼群前哨使用共同的环形阵地。
+    pub(crate) fn place_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, center: [f32; 3],
+        garrison: Vec<(MonsterKind, Option<&'static str>)>) -> u32 {
+        let camp_id = self.begin_enemy_camp(owner, kind, custom_name, center);
+        let worth = self.town(owner).scores.net_worth();
         let home = self.player_camp(owner);
-        self.spawn_camp_treasure(owner, kind, camp_id, center, nw, false);
         for (idx, (mk, cname)) in garrison.into_iter().enumerate() {
-            let a = (idx as f32) * 1.25;
-            let rad = if idx == 0 { 0.8 } else { 3.2 };
-            let [mx, my, mz] = self.formation_ground(center, a.cos() * rad, a.sin() * rad).unwrap_or(center);
-            let mid = self.alloc_entity_id();
+            let pos = self.guard_position(center, idx);
             let template = (kind == CampKind::GoblinWolfOutpost).then(|| {
                 let spec = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_step.forward_camp_needs_battle_data").tribute.aftermath.outpost;
                 match mk {
@@ -110,35 +130,10 @@ impl GameWorld {
                     _ => unreachable!("{}", lang::tr("sim.campaigns_step.front_line_troops_only_include")),
                 }
             });
-            let (tuned_hp, armor, stats) = self.monster_tuned_stats(mk, template.as_deref(), mid, nw);
-            self.hostiles.push(HostileUnit {
-                id: mid,
-                kind: mk,
-                pos: [mx, my, mz],
-                yaw: (home.x - mx).atan2(home.z - mz),
-                hp: tuned_hp,
-                max_hp: tuned_hp,
-                attack_cd: 0.8,
-                target_citizen: None, siege_aim: None,
-                raiding: false,
-                spawn_pos: [mx, my, mz],
-                wave_id: wid,
-                target_town: Some(owner),
-                camp_id: Some(camp_id),
-                healing_target: None,
-                custom_name: cname.map(str::to_string),
-                anim_time: (idx as f32) * 0.4,
-                moving: false,
-                attack_anim_timer: 0.0,
-                melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template, guard: None,
-                armor, stats,
-                buffs: Default::default(),
-                carried_loot: None, defeated_by: None,
-                swing_count: 0,
-                patrol_timer: (idx as f32) * 1.1,
-                retreat_goal: None, repath_timer: 0.0,
-                path: VecDeque::new(),
-            });
+            let mut unit = self.make_hostile(mk, pos, worth, template);
+            unit.station_at_camp(owner, self.wave_counter, camp_id, idx, home);
+            unit.custom_name = cname.map(str::to_owned);
+            self.hostiles.push(unit);
         }
         self.install_raid_stores(camp_id, kind);
         camp_id
@@ -196,6 +191,7 @@ impl GameWorld {
                 if let Some(owner) = h.target_town { defenders[owner as usize] += 1; }
             }
         }
+        let next_raid = self.next_raid_tick();
         for camp in &mut self.enemy_camps {
             if matches!(camp.kind, CampKind::Ruin(_)) { continue; }
             if camp.kind == CampKind::UndeadCrypt {
@@ -229,7 +225,9 @@ impl GameWorld {
                 //酋长营地的袭扰由战役控制，不能叠加普通营地的无限出兵。
                 if alive_guards && self.towns[camp.owner as usize].story.tribute.camp != Some(camp.id) {
                     camp.raid_timer += dt;
-                    if camp.raid_timer >= camp.raid_interval && defenders[camp.owner as usize] < 26 {
+                    if camp.raid_timer >= camp.raid_interval && defenders[camp.owner as usize] < 26
+                        && self.tick_count >= self.towns[camp.owner as usize].raid_rest_until {
+                        self.towns[camp.owner as usize].raid_rest_until = next_raid;
                         camp.raid_timer = 0.0;
                         spawn_raiders.push((camp.id, camp.kind.raid_unit(), camp.center, None));
                     }
@@ -248,34 +246,10 @@ impl GameWorld {
             let mid = self.alloc_entity_id();
             let template = assigned.and_then(|_| self.assign_raid_member(owner, cid, mid, pos));
             let nw = self.town(owner).scores.net_worth();
-            let (tuned_hp, armor, stats) = self.monster_tuned_stats(mk, template.as_deref(), mid, nw);
             self.hostiles.push(HostileUnit {
-                id: mid,
-                kind: mk,
-                pos,
-                yaw: 0.0,
-                hp: tuned_hp,
-                max_hp: tuned_hp,
-                attack_cd: 0.6,
-                target_citizen: None, siege_aim: None,
-                raiding: true,
-                spawn_pos: center,
-                wave_id: self.wave_counter,
-                target_town: Some(owner),
-                camp_id: Some(cid),
-                healing_target: None,
-                custom_name: None,
-                anim_time: 0.0,
-                moving: false,
-                attack_anim_timer: 0.0,
-                melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template, guard: None,
-                armor, stats,
-                buffs: Default::default(),
-                carried_loot: None, defeated_by: None,
-                swing_count: 0,
-                patrol_timer: 0.0,
-                retreat_goal: None, repath_timer: 0.0,
-                path: VecDeque::new(),
+                attack_cd: 0.6, raiding: true, spawn_pos: center, wave_id: self.wave_counter,
+                target_town: Some(owner), camp_id: Some(cid),
+                ..self.hostile_with_id(mid, mk, pos, nw, template)
             });
         }
         //先登记当帧实际出发的队员，再更新命令和移除空队，避免清掉尚未完成登记的小队。
@@ -460,107 +434,27 @@ impl GameWorld {
         let gender = if r % 2 == 0 { CitizenGender::Female } else { CitizenGender::Male };
         let name = if name.is_empty() { self.roll_kingdom_citizen_name(kingdom, gender) } else { lang::resolve_text(name) };
         let (traits, extra_traits) = self.immigrant_traits(gender);
-        let work_speed = 1.0;
-        let move_speed = self.resources.careers.hearthling_move_speed;
-        let mut hist = vec![0u8; self.workshops.len()];
-        hist[JobId::Worker.index()] = 1;
-        hist[job.index()] = level;
-        let mut c = Citizen {
-            id,
-            owner,
-            name: name.clone(),
+        let attributes = self.roll_attributes();
+        let mut c = self.new_citizen(crate::entity::CitizenStart {
+            id, owner, name: name.clone(),
             role: job.label().to_string(),
             race: CitizenRace::Rabbit,
-            outfit_style: Self::default_kingdom_outfit(kingdom),
-            job,
-            job_level: level,
-            job_xp: 0.0,
-            attributes: self.roll_attributes(),
-            protection_ticks: vec![0; hist.len()],
-            job_levels_history: hist,
-            job_xp_history: Default::default(),
-            allowed_jobs: None,
-            work_orders: WorkOrderFlags::default(),
-            working_for: None,
-            saved_work_orders: Default::default(),
-            avoid_taming: false,
-            avoid_training: false,
-            promotion_order: None,
-            gender,
-            mind,
-            body,
-            spirit,
-            trait_effects: crate::entity::TraitEffects::collect(&self.resources, &traits, &extra_traits),
-            traits,
-            work_speed,
-            appearance_id: (r as usize) % APPEARANCE_PRESETS.len(),
-            golem: None,
-            home_cell: glam::IVec3::new(cx, cy, cz),
-            pos: Vec3::new(cx as f32 + 2.0, cy as f32, cz as f32 + 2.0),
-            yaw: 0.0,
-            anim_state: AnimState::Idle,
-            anim_time: 0.0,
-            prev_anim_state: AnimState::Idle,
-            prev_anim_time: 0.0,
-            anim_blend: 1.0,
-            path: VecDeque::new(),
-            move_speed,
-            idle_timer: 0.2,
-            path_fail_streak: 0,
-            idle_rounds: 0,
-            carrying: None,
-            carrying_quality: Default::default(),
-            carrying_maker: None,
-            carrying_component: None,
-            carrying_food: Default::default(),
-            carrying_voxels: 0,
-            fertilizer_bags: Vec::new(),
-            carrying_reserve: None,
-            backpack: Vec::new(),
-            craft_pack: Vec::new(),
-            haul_stops: Vec::new(),
-            held_tool: None,
-            task: CitizenTask::Idle,
-            party: None,
-            hp: 140.0,
-            max_hp: 140.0,
-            guts_ticks: 0,
-            guts: self.resources.max_guts(),
-            rescue_reserved_by: None,
-            rescue_requested: false,
-            recuperating_on_ground: false,
-            gear: EquippedGear::default(),
-            attack_cd: 0.0,
-            cleric: Default::default(),
-            food_energy: self.resources.meal_rules().initial,
-            sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
-            happiness: 85.0,
-            morale_target: 85.0,
-            journal: Default::default(),
-            environment: Default::default(),
-            teleport_day: None,
-            thoughts: Vec::new(),
-            bubble: Some((BubbleKind::ChatPositive, 5.0)),
-            extra_traits,
-            social_satisfaction: self.resources.social_rules().human.initial(id),
-            prayer_need: 0,
-            social_timer: 0.0,
-            prayer_timer: 1.0,
-            preferences: crate::survival::ItemPreferences::generate(&self.resources, self.world_seed ^ id.wrapping_mul(2654435761)),
-            last_appeal_pos: [0.0; 3],
-            last_appeal_score: 0.0,
-            conversation: None,
-            buffs: Default::default(),
-            melee: Default::default(),
-            attack_recovery: 0.0,
-            courage_pulse: None,
-            tonic_cd_hours: 0.0,
-        };
+            outfit_style: kingdom.default_outfit_style(),
+            gender, appearance_id: (r as usize) % APPEARANCE_PRESETS.len(),
+            job, job_level: level, history: self.initial_job_levels(job, level),
+            attributes, stats: [mind, body, spirit],
+            traits, extra_traits,
+            gear: Default::default(), golem: None,
+            home_cell: glam::IVec3::new(cx, cy, cz), pos: Vec3::new(cx as f32 + 2.0, cy as f32, cz as f32 + 2.0),
+            yaw: 0.0, animation: (AnimState::Idle, 0.0),
+            idle_timer: 0.2, happiness: 60.0,
+            preferences: self.initial_preferences(id),
+        });
+        c.bubble = Some((BubbleKind::ChatPositive, 5.0));
         if let Some((cell, pos)) = self.town_arrival(owner) {
             c.home_cell = cell.floor().as_ivec3();
             c.pos = pos;
         }
-        c.reset_vitals(self);
         upsert_thought(&mut c, "amberstone_ally", "i18n(sim.campaigns_step.s_pleasure_join_friendly_town)", 18, 24.0);
         self.init_personality(&mut c);
         self.citizens.push(c);

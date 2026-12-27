@@ -217,7 +217,7 @@ impl GameWorld {
         for wi in 0..self.wild_critters.len() {
             let w = &self.wild_critters[wi];
             let (Some(who), Some(mut pet)) = (w.pet_of, w.pet) else { continue };
-            let ci = self.citizens.iter().position(|c| c.id == who);
+            let ci = self.citizens.index_of(who);
             //外派期间主人仍属于原城镇。只有主人确已离开名册时才解除关系。
             let owner = ci.map(|i| self.citizens[i].owner)
                 .or_else(|| self.away_citizens().find(|c| c.id == who).map(|c| c.owner));

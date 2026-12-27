@@ -1,7 +1,7 @@
 use glam::{Mat4, Vec3};
 use sh_assets::biomes::Mount;
 use sh_net::protocol::SNAPSHOT_SECS;
-use sh_sim::walk::mount::{MountPose, flight::angle};
+use sh_sim::walk::{lerp_yaw, mount::MountPose};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
@@ -66,7 +66,7 @@ impl Ride {
         //朝向走最短弧，拍翼周期始终正向跨越零点。
         self.pose = MountPose {
             pos: a.pos.lerp(b.pos, t),
-            yaw: a.yaw + angle(b.yaw - a.yaw) * t,
+            yaw: lerp_yaw(a.yaw, b.yaw, t),
             pitch: blend(a.pitch, b.pitch),
             bank: blend(a.bank, b.bank),
             phase: a.phase + (b.phase - a.phase).rem_euclid(TAU) * t,

@@ -188,9 +188,8 @@ impl Costs<'_> {
     //同一张工单可能同时供应多行造价，配件按物品匹配，建材还可以使用同类替代品。
     fn product(&self, recipe: &ResolvedRecipe, item: ResourceId, mat: Option<BuildMaterial>) -> Option<ResourceId> {
         let accepts = |kind| kind == item || mat.is_some_and(|m| self.world.matches_build_material(kind, m));
-        if let Some(primary) = recipe.building_product(&self.world.resources) && accepts(primary) {
-            return Some(primary);
-        }
+        let primary = recipe.primary_item();
+        if accepts(primary) { return Some(primary); }
         recipe.produces.iter().find_map(|&(kind, _)| (accepts(kind) && recipe.net_output(kind) > 0).then_some(kind))
     }
 
@@ -274,7 +273,7 @@ impl Costs<'_> {
                 format_args!("{amount}")]));
             if let Some(rid) = item && let Some(output) = self.product(recipe, rid, material) {
                 let alternate = output != rid;
-                let secondary = recipe.building_product(&world.resources) != Some(output);
+                let secondary = recipe.primary_item() != output;
                 if alternate || secondary {
                     let source = match (alternate, secondary) {
                         (true, true) => lang::tr("ui.build_designer.products_alternative_building_materials"),

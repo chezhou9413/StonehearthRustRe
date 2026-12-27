@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use super::Planner;
-use crate::{ResolvedIngredient, ResolvedRecipe, ResourceId};
+use crate::{ResolvedRecipe, ResourceId};
 
 //候选配方的排序键，按字段顺序升序优先。
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
@@ -48,7 +48,9 @@ pub(super) fn choose<'a>(
                 .ingredient_shortages(owner, &recipe.ingredients, None, stock)
                 .into_iter()
                 .all(|shortage| shortage == 0);
-            let byproduct = recipe.produces.first().is_none_or(|&(pid, _)| pid != item);
+            //通用原料不自动指派本城没有合格工匠的转化工序，缺少的中间材料仍可逐级备料。
+            if choices.len() > 1 && !staff_ready { continue; }
+            let byproduct = recipe.primary_item() != item;
 
             let rank = CandidateRank {
                 full: !planner.queues.fits(&planner.plan, recipe, need.div_ceil(net), planner.before(recipe.job)),
@@ -76,11 +78,6 @@ pub(super) fn choose<'a>(
     best.map(|(_, recipe, item)| (recipe, item))
 }
 
-//返回原料允许使用的全部候选物品。
-fn ing_choices(ing: &ResolvedIngredient) -> &[ResourceId] {
-    ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice())
-}
-
 //判断配方是否已出现在当前配方及其父链中。
 fn is_ancestor(recipe: &ResolvedRecipe, ancestors: &[&ResolvedRecipe]) -> bool {
     ancestors
@@ -98,7 +95,7 @@ fn is_unstartable_cycle(
         if sub_ing.amount == 0 {
             return false;
         }
-        let choices = ing_choices(sub_ing);
+        let choices = sub_ing.choices();
         if choices.is_empty()
             || choices
                 .iter()

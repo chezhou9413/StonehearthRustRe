@@ -35,19 +35,18 @@ pub(crate) fn collapse(world: &mut GameWorld, i: usize) {
     } else if extra != 0.0 {
         (rules.guts_loss_on_collapse + extra).max(1.0)
     } else { rules.guts_loss_on_collapse };
-    let requested = world.town(world.citizens[i].owner).auto_rescue;
     let c = &mut world.citizens[i];
     //倒地直接移除怒气，已在倒计时的疲惫继续保留。
     c.buffs.active.retain(|b| b.kind != crate::buffs::BuffKind::Furious);
     c.guts_ticks = HOUR;
     c.guts = (c.guts - loss).max(1.0);
-    c.rescue_requested = requested;
+    c.rescue_requested = true;
     c.recuperating_on_ground = false;
     c.held_tool = None;
     c.set_anim(AnimState::KnockoutFall, true);
     let (id, owner, job, name) = (c.id, c.owner, c.job, c.name.clone());
     world.release_unstaffed_batches(owner, job);
-    world.push_bulletin(crate::BulletinKind::Alert, lang::message("sim.survival_tasks.down", &[format_args!("{name}")]), rescue_message(requested),
+    world.push_bulletin(crate::BulletinKind::Alert, lang::message("sim.survival_tasks.down", &[format_args!("{name}")]), rescue_message(true),
         Some(id), Vec::new());
     let alert = &mut world.bulletins[0];
     alert.recipient = Some(owner);
@@ -99,9 +98,8 @@ pub(crate) fn evacuate_patient(world: &mut GameWorld, i: usize, bed: &PlacedFurn
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 
-//首次放到床位或营地时才卸下装备，开始新的休养周期。
+//首次安置开始休养，随身装备由伤员保留，醒来即可继续使用。
 pub(super) fn begin_recuperation(world: &mut GameWorld, i: usize) {
-    world.return_personal_gear(i);
     world.citizens[i].guts_ticks = HOUR;
     restore_guts(world, i, world.resources.sleep_rules().rescue.guts_on_rescue);
 }
@@ -143,8 +141,7 @@ pub(crate) fn restore_guts(world: &mut GameWorld, i: usize, amount: f32) {
     c.hp = c.hp.max((c.max_hp * minimum).ceil()).min(c.max_hp);
     c.bubble = None;
     c.set_anim(AnimState::Idle, false);
-    add_vanilla_thought(c, world.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-        "stonehearth:thoughts:violence:saved_from_mortal_wounds", lang::tr("sim.survival_tasks.saved_serious_injuries"), 4, 96.0);
+    add_vanilla_thought(c, world.resources.thoughts(), "stonehearth:thoughts:violence:saved_from_mortal_wounds", 96.0);
     finish_alert(world, world.citizens[i].id);
     world.equipment_dirty = true;
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
@@ -160,7 +157,7 @@ impl GameWorld {
     //尚未被接起的伤员按当前流失速度估算还能等待多久。
     pub fn rescue_hours_left(&self, c: &crate::Citizen) -> Option<f32> {
         if !c.is_incapacitated() || c.recuperating_on_ground || c.anim_state == AnimState::Carried { return None; }
-        let i = self.citizens.iter().position(|p| p.id == c.id)?;
+        let i = self.citizens.index_of(c.id)?;
         if recovery_bed(self, i).is_some() { return None; }
         let hours = time_left(self, c);
         hours.is_finite().then_some(hours)
@@ -172,7 +169,7 @@ impl GameWorld {
         let rate = if c.recuperating_on_ground {
             self.resources.sleep_rules().rescue.ground_guts_per_hour
         } else {
-            let i = self.citizens.iter().position(|p| p.id == c.id)?;
+            let i = self.citizens.index_of(c.id)?;
             bed_rate(self, c.id, recovery_bed(self, i)?)
         };
         Some(hours_until(c, self.resources.max_guts() - c.guts, rate))
@@ -202,7 +199,7 @@ pub(crate) fn step_downed(world: &mut GameWorld, i: usize) -> bool {
     world.citizens[i].bubble = Some((BubbleKind::Alert, 1.0));
     let c = &world.citizens[i];
     if let Some(carrier) = c.rescue_reserved_by
-        && let Some(r) = world.citizens.iter().find(|r| r.id == carrier)
+        && let Some(r) = world.citizens.by_id(carrier)
         && let CitizenTask::Rescue { target_citizen_id, stage, .. } = r.task
         && target_citizen_id == c.id {
         if stage == 1 {
@@ -210,7 +207,12 @@ pub(crate) fn step_downed(world: &mut GameWorld, i: usize) -> bool {
             return false;
         }
         if r.anim_state.is_pickup() { return false; }
+    } else if c.rescue_reserved_by.is_some() {
+        //护送者已离开或任务已失效，允许下一轮重新派人。
+        world.citizens[i].rescue_reserved_by = None;
+        world.rev_world_state = world.rev_world_state.wrapping_add(1);
     }
+    let c = &world.citizens[i];
     let due = c.guts_ticks == 1;
     world.citizens[i].guts_ticks = if due { HOUR } else { c.guts_ticks - 1 };
     let c = &world.citizens[i];

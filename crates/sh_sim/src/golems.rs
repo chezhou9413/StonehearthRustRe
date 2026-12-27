@@ -47,17 +47,18 @@ impl GameWorld {
 
     //收起前停止工作并释放矿格、采集点和搬运货位，工具和背包里的实物都留在现场。
     pub(crate) fn undeploy_golem(&mut self, owner: u8, citizen_id: u32) {
-        let Some(i) = self.citizens.iter().position(|c| c.id == citizen_id && c.owner == owner) else { return };
+        let Some(i) = self.owned_citizen_index(owner, citizen_id) else { return };
         let Some(item) = self.citizens[i].golem else { return };
         self.stop_work(i);
         crate::survival_tasks::release_citizen_personal_locks(self, citizen_id);
         let cell = self.citizens.remove(i).cell_pos();
-        let at = crate::scheduler::place_owned_resource(self, item.kind, cell, None, Some(owner));
-        let dropped = &mut self.dropped_items[at];
-        dropped.quality = item.quality;
-        dropped.maker = item.maker;
-        dropped.component_id = item.component_id.or(dropped.component_id);
-        self.events.push(SimEvent::GolemUndeployed { pos: dropped.pos });
+        let statue = crate::storage::CarriedItem {
+            maker: item.maker,
+            component_id: item.component_id,
+            ..crate::storage::CarriedItem::new(item.kind, item.quality, 1)
+        };
+        let at = crate::scheduler::place_owned_item(self, statue, cell, None, Some(owner));
+        self.events.push(SimEvent::GolemUndeployed { pos: self.dropped_items[at].pos });
         self.refresh_player_summaries();
     }
 }

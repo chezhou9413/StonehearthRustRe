@@ -114,7 +114,7 @@ impl Walk {
         if let Some(mut r) = self.reaction {
             r.age += dt;
             let eye = self.walker.eye();
-            let active = world.citizens.iter().find(|c| c.id == r.citizen).is_some_and(|c| {
+            let active = world.citizens.by_id(r.citizen).is_some_and(|c| {
                 let to = motion.sample(c.id, Pose::citizen(c)).pos + Vec3::Y * FACE - eye;
                 let pat = r.action == AnimState::TalkDelighted;
                 let space = Space { terrain: &world.terrain, doors, plants: &self.plants.cells };
@@ -135,7 +135,7 @@ impl Walk {
                 doors.toggle(id, world, audio);
             }
             Some(Target::Citizen { id, close }) if action != Action::Pat || close => {
-                let Some(c) = world.citizens.iter().find(|c| c.id == id && c.can_respond_to_walk()) else { return };
+                let Some(c) = world.citizens.by_id(id).filter(|c| c.can_respond_to_walk()) else { return };
                 let (clip, text) = answer(world, c, action);
                 self.reply = text;
                 self.reaction = Some(Reaction { citizen: id, action: clip, age: 0.0 });

@@ -37,17 +37,16 @@ impl GameWorld {
     pub(super) fn store_purchase(&mut self, ti: usize, kind: ResourceId, quality: ItemQuality, count: u32) {
         let data = self.resources.vanilla.clone();
         for _ in 0..count {
-            let mut item = CarriedItem::new(kind, quality, 1);
-            if quality != ItemQuality::Normal && let Some(v) = &data {
+            let maker = if quality != ItemQuality::Normal && let Some(v) = &data {
                 let town = self.trade_origin(ti).unwrap_or_else(|| {
                     let kingdoms = &v.ecology.kingdoms;
                     let origin = &kingdoms[self.next_rand_u32() as usize % kingdoms.len()];
                     crate::embark::generate_town_name(origin, || self.next_rand_u32())
                 });
-                item.maker = Some(self.record_author(ItemAuthor::Town(town)));
-            }
-            item.food = crate::scheduler::fresh_food(self, kind);
-            self.traders[ti].escrow.push(item);
+                Some(self.record_author(ItemAuthor::Town(town)))
+            } else { None };
+            let item = CarriedItem::fresh(self, kind, quality);
+            self.traders[ti].escrow.push(CarriedItem { maker, ..item });
         }
         if self.traders[ti].market || self.resources.encounters.market.as_ref()
             .is_some_and(|m| self.traders[ti].merchant.as_ref().is_some_and(|key| m.handles(key))) {
@@ -80,17 +79,6 @@ impl GameWorld {
         self.deliver_trader_goods(owner, goods, near..=far);
     }
 
-    //交接整件货物时按收货方登记所有权，保留品质、署名和剩余保质期。
-    pub(crate) fn place_trade_item(&mut self, owner: u8, cell: glam::IVec3, item: CarriedItem) {
-        let at = crate::scheduler::place_owned_resource(self, item.resource_id(), cell, None, Some(owner));
-        let drop = &mut self.dropped_items[at];
-        drop.quality = item.quality;
-        drop.maker = item.maker;
-        drop.component_id = item.component_id.or(drop.component_id);
-        drop.food = item.food;
-        drop.build_voxels = item.build_voxels;
-    }
-
     //商店、回访成交和退货各自在指定范围内分散交付，宠物单独安置。
     pub(super) fn deliver_trader_goods(&mut self, owner: u8, items: Vec<CarriedItem>, radius: std::ops::RangeInclusive<i32>) {
         let cells = self.landing_cells(owner, [*radius.start(), *radius.end()]);
@@ -99,7 +87,7 @@ impl GameWorld {
             if self.resources.get(kind).meta.pet.is_some() {
                 self.deliver_shop_pet(owner, kind, cell);
             } else {
-                self.place_trade_item(owner, cell, item);
+                crate::scheduler::place_owned_item(self, item, cell, None, Some(owner));
             }
         }
         self.ledger.mark_dirty();

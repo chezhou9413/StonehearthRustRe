@@ -180,13 +180,11 @@ impl CritterKind {
             Self::Cavern { biome, index, .. } => resources.biomes[biome as usize].cavern.as_ref().unwrap().wildlife[index as usize].scale,
             Self::Boar => 0.12,
             Self::Koda => 0.075,
-            Self::DuckDuck => 0.10,
+            Self::DuckDuck | Self::CopperWhelp | Self::ShopPet(..) => 0.10,
             Self::OstrichEgg(_) => resources.get(ostriches(resources).egg).scale,
             Self::TownOstrich(_) if growth_left > 0.0 => ostriches(resources).young_scale,
             Self::Ostrich | Self::TownOstrich(_) => ostriches(resources).adult_scale,
             Self::Jacko => 0.15,
-            Self::CopperWhelp => 0.1,
-            Self::ShopPet(..) => 0.1,
             Self::Aquatic { species, fry, .. } =>
                 f32::from(resources.activities.aquatic[species as usize].stages[fry as usize].scale) * 0.0001,
             Self::Grazing(kind) => kind.pasture_definition(resources).stages.stage(growth_left).scale,
@@ -685,6 +683,7 @@ pub enum BulletinKind {
     CityTierAchieved { tier: u8 },
     TradeOffer,
     Reembark,
+    Combat,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

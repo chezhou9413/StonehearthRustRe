@@ -15,12 +15,6 @@ impl StorageLinks {
         Self { anchor: f.id, chosen: world.storage_members(f, st).map(|(member, _)| member.id).collect() }
     }
 
-    //其他组的箱子需要先退出原组，不能被全选操作带走。
-    fn candidate(&self, world: &GameWorld, f: &PlacedFurniture, group: Option<u32>) -> bool {
-        f.id != self.anchor && world.linkable_cabinet(world.viewer, f)
-            && f.storage.as_ref().unwrap().link_group.is_none_or(|g| Some(g) == group)
-    }
-
     //反复点击同一只箱子可以取消勾选，来源箱始终保留。
     fn toggle(&mut self, id: u32) {
         if !self.chosen.remove(&id) { self.chosen.insert(id); }
@@ -28,9 +22,9 @@ impl StorageLinks {
 
     //地图点选和列表使用同一组候选条件。
     pub(crate) fn toggle_map(&mut self, world: &GameWorld, id: u32) -> bool {
-        let group = world.furniture.iter().find(|f| f.id == self.anchor).and_then(|f| f.storage.as_ref())
-            .and_then(|st| st.link_group);
-        if !world.furniture.iter().any(|f| f.id == id && self.candidate(world, f, group)) { return false; }
+        if id == self.anchor { return false; }
+        let Some(source) = world.furniture.iter().find(|f| f.id == self.anchor).and_then(|f| f.storage.as_ref()) else { return false; };
+        if !world.furniture.iter().any(|f| f.id == id && world.can_link_storage(world.viewer, source, f)) { return false; }
         self.toggle(id);
         true
     }
@@ -38,7 +32,7 @@ impl StorageLinks {
     //列表按距来源箱的距离排列，定位只移动镜头，不改变当前选择。
     pub(super) fn draw(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
                       anchor: &PlacedFurniture, storage: &ContainerStorage, actions: &mut UiActions) -> bool {
-        let mut candidates: Vec<_> = world.furniture.iter().filter(|f| self.candidate(world, f, storage.link_group)).collect();
+        let mut candidates: Vec<_> = world.furniture.iter().filter(|f| f.id != anchor.id && world.can_link_storage(world.viewer, storage, f)).collect();
         candidates.sort_unstable_by_key(|f| ((f.cell - anchor.cell).length_squared(), f.id));
         let mut count = 1;
         let mut capacity = storage.capacity;

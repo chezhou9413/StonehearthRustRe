@@ -23,7 +23,7 @@ impl Citizen {
 impl GameWorld {
     //客户端与服务端共用落点判定。水平范围在居民六十四格视野之内，不要求与脚下连通。
     pub fn teleport_target(&self, owner: u8, id: u32, cell: IVec3) -> Option<usize> {
-        let i = self.citizens.iter().position(|c| c.id == id && c.owner == owner)?;
+        let i = self.owned_citizen_index(owner, id)?;
         let c = &self.citizens[i];
         if !c.can_teleport() || self.campaigns.titan.snared(id) || c.teleport_day == Some(self.calendar.elapsed_days)
             || !self.terrain.in_bounds(cell.x, cell.y, cell.z) { return None; }

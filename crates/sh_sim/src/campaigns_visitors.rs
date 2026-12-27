@@ -235,7 +235,7 @@ fn campaign_visits() {
     w.step_campaigns(0.0);
     let elapsed = 72.0 * crate::calendar::SIM_SECONDS_PER_HOUR;
     w.sim_time += elapsed;
-    w.calendar.advance(elapsed);
+    w.calendar.advance_with_biome(elapsed, w.season_starts());
     w.step_campaigns(0.0);
     assert_eq!(guard(&w).hours_left(&w), remaining);
     assert!(w.reembark_notice(1).is_none());

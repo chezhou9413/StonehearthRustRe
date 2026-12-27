@@ -55,7 +55,7 @@ pub(super) fn pick(world: &mut GameWorld, site_index: usize, who: u32, start: IV
         best = Some((item.id, item.pos, goals));
     }
     let (item_id, pos, goals) = best?;
-    world.dropped_items.iter_mut().find(|d| d.id == item_id)?.reserved_by = Some(who);
+    world.dropped_items.by_id_mut(item_id)?.reserved_by = Some(who);
     Some((BuildWorkKind::ClearSiteItem { site_id: site.id, item_id }, pos, goals))
 }
 
@@ -71,10 +71,10 @@ pub(super) fn advance(world: &mut GameWorld, worker: usize, site_id: u32, item_i
         return;
     }
     let site = world.building(site_id).filter(|s| s.owner == owner && s.phase == ConstructionPhase::Clearing);
-    let Some(index) = world.dropped_items.iter().position(|d| d.id == item_id && d.reserved_by == Some(who)
+    let Some(index) = world.ground_index_if(item_id, |d| d.reserved_by == Some(who)
         && d.stored_slot.is_none() && world.drop_owner(d) == Some(owner)
         && site.is_some_and(|s| world.site_occupies(s, d.cell))
-        && crate::hauling::within_haul_reach(feet, d.cell)) else {
+        && crate::scheduler::within_reach(feet, d.cell)) else {
         interrupt_citizen_task(world, worker, true);
         return;
     };
@@ -86,7 +86,7 @@ pub(super) fn advance(world: &mut GameWorld, worker: usize, site_id: u32, item_i
 
 //取消清障只解除本人的预约，路径受阻时短暂让位给其他可搬的物品。
 pub(super) fn release(world: &mut GameWorld, item_id: u32, who: u32, backoff: bool) {
-    if let Some(item) = world.dropped_items.iter_mut().find(|d| d.id == item_id && d.reserved_by == Some(who)) {
+    if let Some(item) = world.dropped_items.by_id_mut(item_id).filter(|d| d.reserved_by == Some(who)) {
         item.reserved_by = None;
         if backoff { world.cooldowns.mark_failed(FailureCooldowns::pack_id(2, item_id), world.tick_count); }
     }

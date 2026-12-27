@@ -69,7 +69,7 @@ impl BuildingDraft {
         if f.wall_mounted && spec.portal_cut.is_some() {
             let mut sets = Vec::new();
             for d in spec.fixture_cells(f.rotation_deg) {
-                let Some(v) = self.layout.portal_fill.get(&(f.local_pos + d)) else { return None };
+                let v = self.layout.portal_fill.get(&(f.local_pos + d))?;
                 sets.push(vec![v.structure]);
             }
             return Some(sets);

@@ -103,7 +103,7 @@ fn human_effect_seconds(vfs: &ModVfs, registry: &ModRegistry, effect: &str) -> c
 pub use constants::VanillaConstants;
 pub use crops_ecology::{
     BiomeEcologyConfig, BiomeSeasonConfig, EcologyCatalog, KingdomStartConfig, LoadoutPackDef,
-    PastureAnimalDef,
+    PastureAnimalDef, PastureFeed,
 };
 pub use trapping::TrappingConfigDef;
 pub use items::{
@@ -191,7 +191,8 @@ impl VanillaData {
         let recipes = RecipeCatalog::load(vfs, registry, resources, &materials, &jobs, &treasure.currency)?;
         recipes.validate_experience(&jobs)?;
         let reader = treasure::TableReader { vfs, registry, resources, currency: &treasure.currency };
-        let ecology = EcologyCatalog::load(&reader, crops)?;
+        let mut seeds = kingdoms::initial_crops(&reader, crops)?;
+        let ecology = EcologyCatalog::load(&reader, &mut seeds, &materials)?;
         ecology.validate_loadouts()?;
         ecology.validate_animal_zones(&constants.social)?;
         let traits_thoughts = TraitsAndThoughtsCatalog::load(vfs, registry, &jobs, resources)?;
@@ -200,14 +201,14 @@ impl VanillaData {
         constants.sleep.health.validate_thoughts(&traits_thoughts)?;
         let mut monsters_gm = MonstersAndGmCatalog::load(&reader, &materials)?;
         if let Some(rules) = &constants.sleep.health.special {
-            rules.load_attacks(vfs, registry, &constants.sleep.health.behavior.special_care.as_ref().unwrap(),
+            rules.load_attacks(vfs, registry, constants.sleep.health.behavior.special_care.as_ref().unwrap(),
                 resources, &mut monsters_gm)?;
         }
         let caravans = shop::CaravanRules::load(&monsters_gm, &reader)?;
         let animal_products = animal_products::AnimalProducts::load(&reader, &materials)?;
         let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants, crops)?;
         let races = races::load(vfs, registry, &jobs)?;
-        let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, crops, &races)?;
+        let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, &mut seeds, &races)?;
         let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;
         let hestia = hestia::Rules::load(&reader)?;
         let visits = visits::Visits::load(&reader)?;

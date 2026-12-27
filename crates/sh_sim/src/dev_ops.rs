@@ -107,9 +107,6 @@ impl GameWorld {
                 let mut items = std::collections::BTreeSet::new();
                 for job in JobId::crafters(&self.resources) {
                     for recipe in self.workshop_recipes(0, job) {
-                        if recipe.produces.is_empty() && recipe.talisman_job.is_none() {
-                            items.insert(recipe.output_key.clone());
-                        }
                         for &(id, _) in &recipe.produces {
                             let item = self.resources.get(id);
                             if item.meta.talisman_job.is_none() { items.insert(item.key.clone()); }
@@ -159,7 +156,7 @@ impl GameWorld {
                 lang::trf("sim.dev_ops.all_them_people_have_recovered", &[format_args!("{}", self.citizens.len())])
             }
             DevAction::LevelUpCitizen(cid) | DevAction::MaxCitizenExperience(cid) => {
-                let Some(i) = self.citizens.iter().position(|c| c.id == cid) else {
+                let Some(i) = self.citizens.index_of(cid) else {
                     return lang::trf("sim.dev_ops.resident_id_found", &[format_args!("{cid}")]);
                 };
                 let to_max = matches!(action, DevAction::MaxCitizenExperience(_));
@@ -279,11 +276,12 @@ impl GameWorld {
                 lang::trf("sim.dev_ops.time_adjusted", &[format_args!("{h:02.0}")])
             }
             DevAction::AdvanceOneDay => {
-                self.calendar.advance(24.0 * crate::calendar::SIM_SECONDS_PER_HOUR);
+                let (_, season, _) = self.calendar.advance_with_biome(24.0 * crate::calendar::SIM_SECONDS_PER_HOUR, self.season_starts());
+                if let Some(season) = season { self.season = season; }
                 lang::trf("sim.dev_ops.quick_forward_day_current_day", &[format_args!("{}", self.calendar.total_day())])
             }
             DevAction::KillCitizenOrHeal(cid, heal) => {
-                if let Some(i) = self.citizens.iter().position(|c| c.id == cid) {
+                if let Some(i) = self.citizens.index_of(cid) {
                     if heal {
                         self.restore_citizen_vitals(i);
                         let c = &mut self.citizens[i];

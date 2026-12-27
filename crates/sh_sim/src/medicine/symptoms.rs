@@ -10,9 +10,8 @@ impl Citizen {
 
     //无限时的想法跟随病症，其余想法按自己的时长消退。
     fn condition_thought(&mut self, resources: &ResourceCatalog, key: &str) {
-        let thoughts = &resources.vanilla.as_ref().unwrap().traits_thoughts;
-        if let Some(index) = thoughts.find_thought(key) {
-            add_defined_thought(self, thoughts.get_thought(index), f32::MAX);
+        if let Some(def) = resources.thoughts().thought(key) {
+            add_defined_thought(self, def, f32::MAX);
         }
     }
 

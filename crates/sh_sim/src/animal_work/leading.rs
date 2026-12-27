@@ -30,7 +30,7 @@ impl GameWorld {
         let c_cell = c.cell_pos();
         match work.action {
             Action::Fetch { feed, .. } => {
-                if p.definition(&self.resources).and_then(|d| d.feed_resource) == Some(feed)
+                if p.definition(&self.resources).is_some_and(|d| d.feeds.contains_key(&feed))
                     && p.has_hungry_animals(&self.livestock, &self.resources)
                 {
                     CheckOutcome::Keep
@@ -124,8 +124,7 @@ impl GameWorld {
         //释放已无对应接管任务的野生动物，防止永久冻结在原地。
         for w in &mut self.wild_critters {
             let Some(who) = w.handler else { continue };
-            let held = self.citizens.iter().any(|c| c.id == who
-                && c.job == JobId::Shepherd && !c.is_incapacitated()
+            let held = self.citizens.by_id(who).is_some_and(|c| c.job == JobId::Shepherd && !c.is_incapacitated()
                 && matches!(c.task, CitizenTask::AnimalWork(work)
                     if matches!(work.action, Action::Approach(id) | Action::Whistle(id) if id == w.id)));
             if !held {
@@ -138,14 +137,19 @@ impl GameWorld {
         for a in &mut self.livestock {
             if !matches!(a.activity, HerdAction::Waiting | HerdAction::Following(_)) { continue; }
             let pasture = self.pasture_zones.iter().find(|p| p.id == a.pasture_id && p.animal_kind == Some(a.kind));
-            let active = pasture.is_some_and(|p| self.citizens.iter().any(|c| {
-                c.owner == p.owner && c.job == JobId::Shepherd && !c.is_incapacitated()
-                    && matches!(c.task, CitizenTask::AnimalWork(w) if w.pasture == a.pasture_id && match a.activity {
-                        HerdAction::Following(who) => c.id == who && w.escorting(),
-                        HerdAction::Waiting => matches!(w.action, Action::Approach(id) | Action::Whistle(id) | Action::Shear(id) | Action::Butcher(id) if id == a.id),
-                        _ => false,
-                    })
-            }));
+            let active = pasture.is_some_and(|p| {
+                let work = |c: &crate::entity::Citizen| match c.task {
+                    CitizenTask::AnimalWork(w) if c.owner == p.owner && c.job == JobId::Shepherd
+                        && !c.is_incapacitated() && w.pasture == a.pasture_id => Some(w),
+                    _ => None,
+                };
+                match a.activity {
+                    HerdAction::Following(who) => self.citizens.by_id(who).and_then(work).is_some_and(|w| w.escorting()),
+                    HerdAction::Waiting => self.citizens.iter().filter_map(work).any(|w|
+                        matches!(w.action, Action::Approach(id) | Action::Whistle(id) | Action::Shear(id) | Action::Butcher(id) if id == a.id)),
+                    _ => false,
+                }
+            });
             if !active {
                 let in_pasture = pasture.is_some_and(|p| p.contains(Vec3::from_array(a.pos).floor().as_ivec3()));
                 if a.following() || !in_pasture { a.stray = !in_pasture; }

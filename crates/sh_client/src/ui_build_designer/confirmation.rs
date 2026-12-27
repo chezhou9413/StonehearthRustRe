@@ -36,7 +36,7 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
     use BuildConfirmation::*;
     let Some(mut request) = state.build_confirmation.take() else { return };
     let ceremony = matches!(&request, Remove(id) if world.ceremony_in_building(*id));
-    let site_name = |id| world.buildings.iter().find(|s| s.id == id && s.owner == owner
+    let site_name = |id| world.building(id).filter(|s| s.owner == owner
         && s.phase != ConstructionPhase::Demolishing).map(|s| s.name.as_str());
     let (title, question, accept, destructive) = match &request {
         Import(_) => {

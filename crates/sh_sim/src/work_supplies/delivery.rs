@@ -4,10 +4,10 @@ mod storage;
 use super::handling::{TRANSFER_TIME, carry_animation, face};
 use crate::calendar::SIM_SECONDS_PER_HOUR;
 use crate::hauling::{decode_container_idx, destination_stands, is_container_slot,
-    reaches_destination, release_dest_lock, reserved_destination, within_haul_reach};
+    reaches_destination, release_dest_lock, reserved_destination};
 use crate::nav::FailureCooldowns;
 use super::placement;
-use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task, place_owned_resource};
+use crate::scheduler::{adjacent_preferred_cells, interrupt_citizen_task, place_owned_item, within_reach};
 use crate::{AnimState, CitizenTask, GameWorld, SimEvent};
 use glam::{IVec3, Vec3};
 
@@ -87,14 +87,14 @@ impl CraftDelivery {
         let cell = match self {
             Self::Search(wait) => return search(world, i, wait, dt, budget),
             Self::Storage(slot) => reserved_destination(world, slot, who, owner, kind, Some(c.job)),
-            Self::Ground(p) if !within_haul_reach(stand, p) => None,
+            Self::Ground(p) if !within_reach(stand, p) => None,
             Self::Ground(p) if putting_down => placement::ground_free(world, i, p).then_some(p),
             //抵达前预约的是行走终点，动作开始后才锁定实际落点。
             Self::Ground(_) => ground_drop_cell(world, i),
         };
         let Some(target) = cell.filter(|p| match self {
             Self::Storage(slot) => reaches_destination(world, slot, stand, *p),
-            _ => within_haul_reach(stand, *p),
+            _ => within_reach(stand, *p),
         }) else {
             self.reroute(world, i);
             return;
@@ -131,14 +131,8 @@ impl CraftDelivery {
                 return;
             }
             let slot = if let Self::Storage(slot) = self { Some(slot) } else { None };
-            let idx = place_owned_resource(world, kind, target, slot, Some(owner));
-            let d = &mut world.dropped_items[idx];
-            d.quality = item.quality;
-            d.maker = item.maker;
-            d.component_id = item.component_id.or(d.component_id);
-            d.food = item.food;
-            d.build_voxels = item.build_voxels;
-            d.pos
+            let idx = place_owned_item(world, item, target, slot, Some(owner));
+            world.dropped_items[idx].pos
         };
         world.citizens[i].craft_pack.remove(0);
         world.events.push(SimEvent::ItemDelivered { pos, kind, animated: true });

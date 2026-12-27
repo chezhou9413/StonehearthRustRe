@@ -63,7 +63,7 @@ impl GameWorld {
     pub(super) fn refresh_siege_blocks(&mut self, owner: u8) {
         let mut blocks = std::mem::take(&mut self.towns[owner as usize].orders.siege_blocks);
         blocks.retain(|&id, block| {
-            let Some(c) = self.citizens.iter().find(|c| c.id == id) else { return false };
+            let Some(c) = self.citizens.by_id(id) else { return false };
             if !matches!(self.current_order(c).0, PartyOrder::Siege { camp, .. } if camp == block.camp) { return false; }
             if block.nav != self.terrain.nav_revision || self.tick_count >= block.retry_at {
                 block.nav = self.terrain.nav_revision;

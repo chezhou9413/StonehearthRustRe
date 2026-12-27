@@ -77,7 +77,7 @@ impl CampKind {
                 p("stonehearth/entities/monsters/goblins/goblin_barricade/goblin_barricade.qb", -3.2, -3.5, 2.6, 0.12, 110.0),
             ],
             //前锋营地由战役根据驻地部件和编队生成。
-            Self::GoblinWolfOutpost | Self::Khan(_) => Vec::new(),
+            Self::GoblinWolfOutpost | Self::Khan(_) | Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::OgoInvasionCamp => vec![
                 p("stonehearth/entities/monsters/goblins/goblin_boss_hut/goblin_boss_hut.qb", 0.0, 0.0, 0.0, 0.15, 340.0),
                 p("stonehearth/entities/monsters/goblins/goblin_boss_banner/goblin_boss_banner.qb", 3.8, -1.5, 0.2, 0.16, 140.0),
@@ -96,7 +96,6 @@ impl CampKind {
                 p("stonehearth/entities/monsters/orcs/orc_boss_banner/orc_boss_banner.qb", 4.2, -1.8, -0.3, 0.16, 160.0),
                 p("stonehearth/entities/corruption/orc_titan_gong/orc_titan_gong.qb", 0.0, 4.6, 0.0, 0.15, 220.0),
             ],
-            Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::ForestWildsLair => vec![
                 p("stonehearth/entities/monsters/evil/loot_chest_fake/loot_chest_fake.qb", 0.0, 0.0, 0.4, 0.13, 200.0),
                 p("stonehearth/entities/monsters/goblins/goblin_large_totem/goblin_large_totem.qb", -2.8, -2.0, 0.0, 0.12, 160.0),
@@ -118,7 +117,7 @@ impl CampKind {
                 (MonsterKind::Wolf, None),
             ],
             //前锋营地由战役根据驻地部件和编队生成。
-            Self::GoblinWolfOutpost | Self::Khan(_) => Vec::new(),
+            Self::GoblinWolfOutpost | Self::Khan(_) | Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::OgoInvasionCamp => vec![
                 (MonsterKind::OgoSkullbonker, Some("i18n(sim.campaigns.governor_ogre_ogo_cracker)")),
                 (MonsterKind::Mountain, Some("i18n(sim.campaigns.mountain_ogo_war_beast)")),
@@ -143,7 +142,6 @@ impl CampKind {
                 (MonsterKind::OrcFootman, None),
                 (MonsterKind::KoboldArcher, None),
             ],
-            Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
             Self::ForestWildsLair => vec![
                 (MonsterKind::Ent, Some("i18n(sim.campaigns.ancient_ent)")),
                 (MonsterKind::EntlingMage, None),

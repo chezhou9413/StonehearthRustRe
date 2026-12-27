@@ -70,7 +70,7 @@ impl GameWorld {
             if state.cleared >= def.waves || state.start == u64::MAX { continue; }
             let peaceful = state.peaceful;
             if !state.hostiles.is_empty() {
-                state.hostiles.retain(|id| self.hostiles.iter().any(|h| h.id == *id && h.hp > 0.0));
+                state.hostiles.retain(|id| self.hostiles.by_id(*id).is_some_and(|h| h.hp > 0.0));
                 if state.hostiles.is_empty() {
                     state.cleared += 1;
                     state.due = now + u64::from(def.cooldown_hours) + u64::from(self.loot_count(def.interval_hours.map(u32::from)));

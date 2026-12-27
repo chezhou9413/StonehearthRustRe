@@ -14,7 +14,7 @@ pub(super) fn find(world: &GameWorld, start: IVec3, carrier: usize, patient: usi
     let centers = [Some(safety), (camp != safety).then_some(camp)];
     let mut visited = HashSet::new();
     let try_path = |goals: &[IVec3]| {
-        crate::pathfinder::find_path_to_any(&world.terrain, start, goals)
+        world.site_path(start, goals)
             .map(|path| (path.last().copied().unwrap_or(start), path))
     };
     let in_range = |c: IVec3| {
@@ -37,8 +37,8 @@ pub(super) fn find(world: &GameWorld, start: IVec3, carrier: usize, patient: usi
             ring_cells.sort_by_key(|&cell| (cell - patient_cell).length_squared());
             let mut iter = ring_cells.iter().copied().filter(|&cell| {
                 visited.insert(cell)
-                    && usable(world, cell, carrier, patient)
                     && world.topology.are_connected(start, cell)
+                    && usable(world, cell, carrier, patient)
             });
             let Some(nearest) = iter.next() else {
                 continue;
@@ -54,11 +54,15 @@ pub(super) fn find(world: &GameWorld, start: IVec3, carrier: usize, patient: usi
             }
         }
     }
-    None
+    //矿井或孤岛通不到营地时，沿实际可走的台阶和梯子就近寻找干燥空地。
+    let path = crate::pathfinder::nearby_path(&world.terrain, start,
+        |_, next| (next.x - start.x).abs().max((next.z - start.z).abs()) <= radius,
+        |cell| usable(world, cell, carrier, patient))?;
+    Some((*path.last()?, path))
 }
 
 //准备拆掉的楼板需要转移伤员，也不能继续接收其他人。
-pub(super) fn removing_floor(world: &GameWorld, cell: IVec3) -> bool {
+pub(in crate::survival_tasks) fn removing_floor(world: &GameWorld, cell: IVec3) -> bool {
     world.unfinished_buildings().any(|site| site.phase == crate::ConstructionPhase::Demolishing
         && site.voxels.iter().any(|v| v.placed && v.world_cell == cell - IVec3::Y))
 }

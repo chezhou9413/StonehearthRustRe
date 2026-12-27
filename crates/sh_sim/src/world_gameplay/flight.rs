@@ -210,7 +210,7 @@ impl GameWorld {
                     let data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.monuments_need_defined_scenery");
                     let ruin = data.landmarks.entities[&color].ruin.as_ref().expect_text("sim.world_gameplay.monuments_need_matched_mark");
                     if let Some(loot) = &ruin.loot {
-                        let owner = self.citizens.iter().find(|c| c.id == attacker).map(|c| c.owner)
+                        let owner = self.citizens.by_id(attacker).map(|c| c.owner)
                             .or_else(|| self.furniture.iter().find(|f| f.id == attacker).map(|f| f.owner));
                         if let Some(owner) = owner { self.drop_campaign_loot(owner, loot, origin); }
                     }

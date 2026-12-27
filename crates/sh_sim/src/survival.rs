@@ -1,6 +1,6 @@
 use sh_assets::i18n as lang;
 use serde::{Deserialize, Serialize};
-use sh_assets::vanilla::traits_thoughts::TraitsAndThoughtsCatalog;
+use sh_assets::vanilla::{TraitsAndThoughtsCatalog, VanillaThoughtDef, mood::MoodRules};
 
 use crate::entity::Citizen;
 use crate::world::GameWorld;
@@ -265,118 +265,66 @@ fn make_thought_space(thoughts: &mut Vec<ThoughtEntry>) {
     thoughts.remove(index);
 }
 
-//同类想法互斥，已有想法只刷新内容和时长。
+//委托、活动与开发指令可直接提供本次事件的文字、分数和时长。
 pub fn upsert_thought(citizen: &mut Citizen, key: &str, label: &str, mood_delta: i32, hours: f32) {
-    let category = thought_category_of(key);
-    if !category.is_empty() {
-        citizen.thoughts.retain(|t| t.key == key || t.category != category);
-    }
-    if let Some(t) = citizen.thoughts.iter_mut().find(|t| t.key == key) {
-        if t.label != label {
-            t.label.clear();
-            t.label.push_str(label);
-        }
-        t.mood_delta = mood_delta;
-        t.remaining_hours = hours;
-        if t.category != category {
-            t.category.clear();
-            t.category.push_str(category);
-        }
-        return;
-    }
-    make_thought_space(&mut citizen.thoughts);
-    citizen.thoughts.push(ThoughtEntry {
-        key: key.to_string(),
-        label: label.to_string(),
-        mood_delta,
-        remaining_hours: hours,
-        category: category.to_string(),
-        stacks: 1,
-        next_thought: None,
-        conversation_target: None,
-        meal: None,
-    });
+    record_thought(citizen, key, label, mood_delta, hours, None);
 }
 
-//按想法目录处理互斥、叠层及到期时的后续想法。
-pub fn add_vanilla_thought(
-    citizen: &mut Citizen,
-    catalog: Option<&TraitsAndThoughtsCatalog>,
-    thought_key: &str,
-    fallback_label: &str,
-    fallback_delta: i32,
-    fallback_hours: f32,
-) {
-    if matches!(thought_key, "stonehearth:thoughts:violence:townmember_died"
+//性格可能屏蔽特定事件，未登记的想法不能凭空提供心情加成。
+pub(crate) fn add_vanilla_thought<'a>(citizen: &'a mut Citizen, catalog: &TraitsAndThoughtsCatalog,
+    key: &str, state_hours: f32) -> Option<&'a mut ThoughtEntry> {
+    if matches!(key, "stonehearth:thoughts:violence:townmember_died"
         | "stonehearth:thoughts:violence:saved_from_mortal_wounds"
         | "stonehearth:thoughts:social:animal:booped")
-        && citizen.has_trait_uri("stonehearth:traits:callous")
-    {
-        return;
+        && citizen.has_trait_uri("stonehearth:traits:callous") {
+        return None;
     }
-    if let Some(cat) = catalog
-        && let Some(tid) = cat.find_thought(thought_key)
-    {
-        add_defined_thought(citizen, cat.get_thought(tid), fallback_hours);
-        return;
-    }
-    upsert_thought(citizen, thought_key, fallback_label, fallback_delta, fallback_hours);
+    let Some(def) = catalog.thought(key) else {
+        log::warn!("{}", lang::trf("assets.vanilla.invalid_thought", &[format_args!("{key}")]));
+        return None;
+    };
+    Some(add_defined_thought(citizen, def, state_hours))
 }
 
-//按已解析的定义应用互斥和叠加规则，返回本次实际生效的想法。
-pub(crate) fn add_defined_thought<'a>(
-    citizen: &'a mut Citizen,
-    def: &sh_assets::vanilla::VanillaThoughtDef,
-    fallback_hours: f32,
-) -> &'a mut ThoughtEntry {
-    let dur = def.duration_hours.unwrap_or(fallback_hours).max(0.5);
-    let delta = def.happiness_delta.round() as i32;
-    if def.mutually_exclusive {
-        citizen.thoughts.retain(|t| t.key == def.key || t.category != def.category);
+//饥饿、困倦等持续状态由触发方决定刷新时长，定时事件使用定义中的时长。
+pub(crate) fn add_defined_thought<'a>(citizen: &'a mut Citizen, def: &VanillaThoughtDef,
+    state_hours: f32) -> &'a mut ThoughtEntry {
+    let hours = def.duration_hours.unwrap_or(state_hours).max(0.5);
+    record_thought(citizen, &def.key, &def.display_name, def.happiness_delta.round() as i32, hours, Some(def))
+}
+
+//所有想法共用容量、互斥、叠层和刷新规则，更新时保留已记录的交流对象和用餐详情。
+fn record_thought<'a>(citizen: &'a mut Citizen, key: &str, label: &str, delta: i32, hours: f32,
+    def: Option<&VanillaThoughtDef>) -> &'a mut ThoughtEntry {
+    let category = def.map_or_else(|| key.rsplit_once(':').map_or("", |(cat, _)| cat), |d| d.category.as_str());
+    if def.map_or(!category.is_empty(), |d| d.mutually_exclusive) {
+        citizen.thoughts.retain(|t| t.key == key || t.category != category);
     }
-    if let Some(index) = citizen.thoughts.iter().position(|t| t.key == def.key) {
+    let next = def.and_then(|d| d.next_thought.as_ref());
+    if let Some(index) = citizen.thoughts.iter().position(|t| t.key == key) {
         let existing = &mut citizen.thoughts[index];
-        if def.stackable && existing.stacks < def.max_stacks.max(1) {
-            existing.stacks += 1;
-        }
+        if existing.label != label { label.clone_into(&mut existing.label); }
+        if existing.category != category { category.clone_into(&mut existing.category); }
+        existing.stacks = def.map_or(1, |d| existing.stacks.saturating_add(1).min(d.max_stacks));
         existing.mood_delta = delta * i32::from(existing.stacks);
-        existing.remaining_hours = dur;
-        existing.next_thought = def.next_thought.clone();
+        existing.remaining_hours = hours;
+        if existing.next_thought.as_ref() != next { existing.next_thought = next.cloned(); }
         return existing;
     }
     make_thought_space(&mut citizen.thoughts);
     citizen.thoughts.push(ThoughtEntry {
-        key: def.key.clone(),
-        label: def.display_name.clone(),
-        mood_delta: delta,
-        remaining_hours: dur,
-        category: def.category.clone(),
-        stacks: 1,
-        next_thought: def.next_thought.clone(),
-        conversation_target: None,
-        meal: None,
+        key: key.to_owned(), label: label.to_owned(), mood_delta: delta, remaining_hours: hours,
+        category: category.to_owned(), stacks: 1, next_thought: next.cloned(),
+        conversation_target: None, meal: None,
     });
     citizen.thoughts.last_mut().unwrap()
-}
-
-fn thought_category_of(key: &str) -> &str {
-    match key {
-        "starving" | "famished" | "hungry" | "good_meal" | "ate_food" => "hunger",
-        "fatigued" | "tired" | "slept_well" | "slept_ground" | "slept_shared"
-        | "slept_bed" | "slept_in_comfy_bed" | "well_rested" | "slept_outside" => "sleep",
-        "sheltered_warmth" | "warm_coat" | "freezing" | "rain_wet" | "sandstorm_dust"
-        | "sunny_day" | "lucky_day" | "titanstorm_dread" => "weather",
-        "appeal_good" | "appeal_bad" | "appeal_bedroom" => "appeal",
-        "dark" | "very_dark" => "darkness",
-        _ => key.rsplit_once(':').map_or("", |(cat, _)| cat),
-    }
 }
 
 //先推进想法的持续时间，再按每游戏小时的心情压力趋向目标。
 pub fn recompute_happiness_with_catalog(
     citizen: &mut Citizen,
     sim_hours: f32,
-    vanilla: Option<&sh_assets::vanilla::VanillaData>,
+    vanilla: &sh_assets::vanilla::VanillaData,
     base_happiness: f32,
 ) {
     let mut chained: Vec<String> = Vec::new();
@@ -394,7 +342,7 @@ pub fn recompute_happiness_with_catalog(
     }
     citizen.thoughts.retain(|t| t.remaining_hours > 0.0);
     for nxt_key in chained {
-        add_vanilla_thought(citizen, vanilla.map(|v| &v.traits_thoughts), &nxt_key, &nxt_key, 0, f32::MAX);
+        add_vanilla_thought(citizen, &vanilla.traits_thoughts, &nxt_key, f32::MAX);
     }
 
     let baseline = personal_happiness_baseline(citizen, base_happiness);
@@ -402,7 +350,7 @@ pub fn recompute_happiness_with_catalog(
     let target = (baseline + raw_sum).clamp(0.0, 100.0);
     citizen.morale_target = target;
     let diff = target - citizen.happiness;
-    let speed = happiness_pressure(citizen, vanilla);
+    let speed = happiness_pressure(citizen, &vanilla.constants.mood);
     let step = speed.signum() * (speed.abs() * sim_hours).min(diff.abs());
     citizen.happiness = (citizen.happiness + step).clamp(0.0, 100.0);
 }
@@ -413,12 +361,9 @@ pub fn personal_happiness_baseline(citizen: &Citizen, base: f32) -> f32 {
 }
 
 //模拟和档案中的趋势箭头共用每游戏小时的心情变化速度。
-pub fn happiness_pressure(citizen: &Citizen, vanilla: Option<&sh_assets::vanilla::VanillaData>) -> f32 {
+pub fn happiness_pressure(citizen: &Citizen, rules: &MoodRules) -> f32 {
     let diff = citizen.morale_target - citizen.happiness;
-    let scale = if citizen.trait_effects.pressure != 0.0 { citizen.trait_effects.pressure } else { 1.0 };
-    let pressure_scale = vanilla.map_or(0.14, |v| v.constants.mood.pressure_scale);
-    let minimum = vanilla.map_or(3.0, |v| v.constants.mood.min_pressure);
-    let speed = (diff * pressure_scale * scale).powi(2) + minimum;
+    let speed = (diff * rules.pressure_scale * citizen.trait_effects.pressure).powi(2) + rules.min_pressure;
     if diff < 0.0 { -speed } else { speed }
 }
 

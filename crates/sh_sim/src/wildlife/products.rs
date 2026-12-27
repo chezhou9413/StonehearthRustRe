@@ -73,8 +73,7 @@ impl GameWorld {
             if let Some(town) = owner {
                 self.drop_animal_product(town, cell, item, quality);
             } else if let Some(p) = crate::scheduler::drop_cells(self, cell, 1, None).first().copied() {
-                let index = crate::scheduler::place_owned_resource(self, item, p, None, None);
-                self.dropped_items[index].quality = quality;
+                crate::scheduler::place_owned_resource(self, item, p, quality, None);
             } else {
                 log::warn!("{}", lang::trf("sim.wildlife.yes_s_place_animal_products", &[format_args!("{cell}")]));
             }

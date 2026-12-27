@@ -191,7 +191,7 @@ impl GameWorld {
     fn finish_departures(&mut self, owner: u8, party: &mut Farewell) {
         let before = party.crew.len();
         party.crew.retain(|&id| {
-            let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) else { return false };
+            let Some(i) = self.owned_citizen_index(owner, id) else { return false };
             let c = &self.citizens[i];
             if self.sim_time < party.until && !matches!(c.task, CitizenTask::DepartTown { exit } if c.cell_pos() == exit) {
                 return true;
@@ -223,7 +223,7 @@ impl GameWorld {
                 if self.sim_time >= party.next_invite {
                     party.next_invite = self.sim_time + HOUR / 12.0;
                     for &id in &party.crew {
-                        if let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner)
+                        if let Some(i) = self.owned_citizen_index(owner, id)
                             && !matches!(self.citizens[i].task, CitizenTask::DepartTown { .. })
                         {
                             self.dispatch_departure(i);

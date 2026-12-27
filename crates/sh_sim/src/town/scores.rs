@@ -168,10 +168,6 @@ impl GameWorld {
         for c in &self.citizens {
             if let Some(key) = &c.carrying_reserve { add(c.work_player(), key, 1, false); }
         }
-        for order in self.workshops.iter().flat_map(|q| &q.orders) {
-            for (key, n) in order.reserved_accounts() { add(order.owner, key, n, false); }
-            for (_, key) in &order.reserve_supplies { add(order.owner, key, 1, false); }
-        }
         for site in self.unfinished_buildings() {
             for key in site.fixtures.iter().filter_map(|f| f.delivered_reserve.as_deref()) {
                 add(site.owner, key, 1, false);

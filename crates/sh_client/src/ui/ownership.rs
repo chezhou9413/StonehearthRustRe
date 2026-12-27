@@ -10,7 +10,7 @@ impl SelectedTarget {
             Self::Party(_) => world.viewer,
             Self::AlliedParty(owner, _) | Self::Mount(owner) => owner,
             Self::Signal(id) => world.signal_pings.iter().find(|p| p.id == id)?.sender_id,
-            Self::Citizen(id) => world.citizens.iter().find(|c| c.id == id)?.owner,
+            Self::Citizen(id) => world.citizens.by_id(id)?.owner,
             Self::WildCritter(id) => world.pet_owner(world.wild_critters.iter().find(|w| w.id == id)?)?.owner,
             Self::Livestock(id) => {
                 let pasture = world.livestock.iter().find(|a| a.id == id)?.pasture_id;
@@ -28,7 +28,7 @@ impl SelectedTarget {
             Self::CampProp(id) => world.props.iter().find(|p| p.id == id)?.owner,
             Self::Furniture(id) => world.furniture.iter().find(|b| b.id == id)?.owner,
             Self::DroppedItem(id) => {
-                let item = world.dropped_items.iter().find(|d| d.id == id)?;
+                let item = world.dropped_items.by_id(id)?;
                 world.haul_owner(item)?
             }
             Self::Hostile(_) | Self::EnemyCampPiece(..) | Self::Traveler(_) | Self::Ore(_) => return None,

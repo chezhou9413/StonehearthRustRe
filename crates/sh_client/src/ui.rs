@@ -142,7 +142,7 @@ impl SelectedTarget {
         match self {
             Self::Party(index) if (index as usize) < sh_sim::PARTY_COUNT => Some(index),
             Self::Citizen(id) => {
-                let c = world.citizens.iter().find(|c| c.id == id && c.owner == owner)?;
+                let c = world.citizens.by_id(id).filter(|c| c.owner == owner)?;
                 c.party.or_else(|| c.job.is_combat().then_some(0))
             }
             _ => None,
@@ -325,6 +325,7 @@ pub struct UiState {
     pub log_show_debug: bool,
     pub dev_toolbar_hidden: bool,
     pub entity_info: Option<SelectedTarget>,
+    pub rescue_patient: Option<u32>,
     pub log_auto_scroll: bool,
     pub log_search: String,
     pub log_category_filter: String,
@@ -494,6 +495,7 @@ impl Default for UiState {
             log_show_debug: false,
             dev_toolbar_hidden: false,
             entity_info: None,
+            rescue_patient: None,
             log_auto_scroll: true,
             log_search: String::new(),
             log_category_filter: "all".to_string(),
@@ -573,12 +575,12 @@ pub struct UiActions {
     pub set_citizen_race: Option<(u32, CitizenRace)>,
     pub set_citizen_outfit: Option<(u32, OutfitStyle)>,
     pub set_citizen_work_orders: Option<(u32, WorkOrderFlags)>,
-    pub enqueue_craft: Option<(JobId, String, CraftOrderMode)>,
+    pub enqueue_craft: Option<(JobId, String, CraftOrderMode, bool)>,
     pub craft_plan: Option<(sh_sim::CraftRequest, Vec<sh_sim::PlannedCraft>)>,
     pub craft_queue_action: Option<(JobId, CraftQueueOp)>,
     pub toggle_town_alert: bool,
     pub trigger_mod_action: Option<String>,
-    pub dismiss_toast: Option<usize>,
+    pub dismiss_toasts: Vec<usize>,
     // 统一联机权威指令队列（单人直执，联机经网络上报服务端）
     pub player_commands: Vec<PlayerCommand>,
     pub start_host_multiplayer: bool,
@@ -663,7 +665,7 @@ pub fn build_ui(
             let room_open = ui_state.show_mp_join_modal;
             draw_title_screen(ctx, tex, assets, scripts, audio, ui_state, embark, gpu_name, mods, save_slots, shell_time, &mut actions);
             if !room_open && ui_state.show_mp_join_modal {
-                embark.set_colony_scale(settings.default_colony_scale, Some(&assets.vanilla));
+                embark.set_colony_scale(settings.default_colony_scale, &assets.vanilla);
             }
             draw_title_multiplayer_modal(ctx, tex, assets, ui_state, settings, embark, remote_status.map(|r| r.0), &mut actions);
             draw_original_save_view(ctx, tex, assets, save_slots, &mut settings.autosave_enabled, false, false, ui_state, &mut actions);
@@ -837,7 +839,7 @@ pub fn build_ui(
     draw_original_party_editor(ctx, tex, assets, world, ui_state, tool, &mut actions);
     if ui_state.character_sheet_citizen_id.is_some()
         && let Some(SelectedTarget::Citizen(id)) = selected
-        && world.citizens.iter().any(|c| c.id == id && c.owner == local_player_id)
+        && world.citizens.by_id(id).is_some_and(|c| c.owner == local_player_id)
         && ui_state.character_sheet_citizen_id != Some(id)
         && actions.select_target.is_none()
     {
@@ -845,11 +847,11 @@ pub fn build_ui(
     }
     draw_citizen_character_sheet(ctx, tex, assets, world, ui_state, tool, &mut actions);
     crate::ui_character_sheet::pet::draw(ctx, tex, assets, world, selected, ui_state, &mut actions);
-    if settings.reduced_notifications {
-        ui_state.notifications.silence_routine(world, local_player_id, &mut actions);
+    if settings.reduced_notifications || settings.notification_categories.contains(&false) {
+        ui_state.notifications.silence_routine(world, local_player_id, settings, &mut actions);
     }
     draw_original_bulletins_and_dialogs(ctx, tex, assets, world, ui_state, local_player_id, tool, notices.as_mut(), &mut actions);
-    if !settings.reduced_notifications {
+    if !settings.reduced_notifications && settings.notification_categories[0] {
         draw_mod_toasts(ctx, tex, assets, scripts, ui_state, tool, notices.as_mut(), &mut actions);
     }
     if actions.select_reembark && !ui_state.crew_picker.open {

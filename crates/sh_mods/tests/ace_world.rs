@@ -56,7 +56,7 @@ fn ace_world() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(db.resources.active_mods.len(), if extra { 6 } else { 5 });
     if extra { assert!(!db.resources.map_options.is_empty()); }
     let catalog = SessionCatalog::capture(&db.resources, &db.crops);
-    let mut cfg = EmbarkConfig::new(1702, 2);
+    let mut cfg = EmbarkConfig::new(1702, 2, &db.vanilla);
     cfg.game_mode = GameModeKind::Normal;
     let mut world = GameWorld::new_from_embark(&cfg, db.resources.clone(), db.crops.clone(), |_, _| {})?;
     let landing = world.initial_camp_cell()?;
@@ -110,7 +110,7 @@ fn ace_world() -> Result<(), Box<dyn std::error::Error>> {
     drop(restored);
     let packet = sh_net::server::build_full_snapshot(&world);
     let mut client = sh_net::client::apply_world_snapshot(serde_json::from_slice(&serde_json::to_vec(&packet)?)?,
-        peer.resources.clone(), peer.crops.clone())?;
+        peer.resources, peer.crops)?;
     let enemy = client.hostiles.iter().find(|m| m.id == id).ok_or("客机缺少遭遇")?;
     assert_eq!(client.hostile_model(enemy), model);
     let mut sent = world.capture_domain_snapshot();

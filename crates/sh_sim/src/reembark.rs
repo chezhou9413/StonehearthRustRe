@@ -161,7 +161,7 @@ fn assemble_crew(
         if !seen.insert(cid) {
             return Err(lang::tr("sim.reembark.same_resident_only_choose_once").into());
         }
-        let citizen = world.citizens.iter().find(|c| c.id == cid && can_depart(world, owner, c))
+        let citizen = world.citizens.by_id(cid).filter(|c| can_depart(world, owner, c))
             .ok_or(lang::tr("sim.reembark.chosen_hearthlings_longer_able_leave"))?;
         chosen.push(citizen);
     }

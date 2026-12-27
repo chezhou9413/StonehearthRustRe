@@ -52,7 +52,7 @@ impl Preview {
                 lang::trf("ui.workshop.all_city_ranch_supplies", &[format_args!("{name}")])
             }
             CraftRequest::Build { site_id, town } => {
-                let name = world.buildings.iter().find(|s| s.id == *site_id && s.owner == owner)
+                let name = world.building(*site_id).filter(|s| s.owner == owner)
                     .map_or(lang::tr("ui.workshop.sites"), |s| s.name.as_str());
                 if *town { lang::trf("ui.workshop.city_combines_supplies_start", &[format_args!("{name}")]) } else { lang::trf("ui.workshop.site_materials", &[format_args!("{name}")]) }
             }

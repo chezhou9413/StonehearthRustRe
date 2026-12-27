@@ -183,7 +183,7 @@ impl MonstersAndGmCatalog {
 
             //同一批现场敌人的属性只选一种计分方式，避免把军力按净值放大。
             let scaled_by = |field: &str| attrs.as_object().is_some_and(|map| map.values().any(|v| v.get(field).is_some()));
-            let by_army = spawn.is_some() && scaled_by("military_strength_effect");
+            let by_army = scaled_by("military_strength_effect");
             if by_army && scaled_by("net_worth_effect") {
                 return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.we_t_grow_net_military", &[format_args!("{key}")])));
             }

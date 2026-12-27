@@ -150,7 +150,7 @@ impl GameWorld {
             }
         }
         if let Some((_, recipe)) = best
-            && let Err(reason) = self.queue_with_supplies(owner, job, recipe, crate::CraftOrderMode::Make(1)) {
+            && let Err(reason) = self.queue_with_supplies(owner, job, recipe, crate::CraftOrderMode::Make(1), false) {
             log::warn!("自动安排药品失败 {reason}");
         }
     }
@@ -239,7 +239,7 @@ pub(super) fn fetch_medicine(world: &mut GameWorld, i: usize, patient: usize, be
     let Some((pickup, path)) = supplies::route(world, i, patient, bed_id, medicines) else { return false };
     let medic = c.id;
     if let Source::Ground(id) = pickup.source {
-        let Some(d) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by.is_none()) else { return false };
+        let Some(d) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by.is_none()) else { return false };
         d.reserved_by = Some(medic);
     }
     if !matches!(world.citizens[i].task, CitizenTask::Idle) {
@@ -278,7 +278,7 @@ fn patient_at_bed(world: &GameWorld, i: usize) -> Option<(usize, Option<&crate::
     let c = &world.citizens[i];
     let CitizenTask::HealPatient { patient_id, bed_id, magic, .. } = c.task else { return None };
     if let Some(bid) = bed_id {
-        world.citizens.iter().position(|p| p.id == patient_id && p.owner == c.owner && needs_treatment(world, p)
+        world.citizen_index_if(patient_id, |p| p.owner == c.owner && needs_treatment(world, p)
             && (if magic { bedside::available(world, c, p).is_some() } else { p.tonic_cd_hours <= 0.0 })
             && world.town(c.owner).medic_requests.contains(&patient_id))
             .and_then(|pi| recovery_bed(world, pi).filter(|f| f.id == bid && !f.should_restock

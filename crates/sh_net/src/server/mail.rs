@@ -99,7 +99,7 @@ fn campaign_mail() {
     let config = ModConfig { active_order: CORE_ORDER.map(str::to_owned).into(), ..Default::default() };
     let (db, locales) = AssetDatabase::load(&paths, "zh-CN", Some(&config), None, &mut Progress::new(&mut |_, _| {})).unwrap();
     locales.commit();
-    let mut cfg = EmbarkConfig::new(1702, 2);
+    let mut cfg = EmbarkConfig::new(1702, 2, &db.vanilla);
     cfg.game_mode = GameModeKind::Normal;
     let mut world = GameWorld::new_from_embark(&cfg, db.resources, db.crops, |_, _| {}).unwrap();
     world.finalize_camp_placement(world.initial_camp_cell().unwrap(), 0, 0);
@@ -113,7 +113,7 @@ fn campaign_mail() {
     world.sim_time += rules.check_hours * sh_sim::calendar::SIM_SECONDS_PER_HOUR;
     world.step_campaigns(0.0);
     world.step_campaigns(0.0);
-    let offer = world.tribute_bulletin(guest).expect(world.tribute_status(guest)).id;
+    let offer = world.tribute_bulletin(guest).unwrap_or_else(|| panic!("{}", world.tribute_status(guest))).id;
     let shared = world.push_bulletin(BulletinKind::Alert, "敌袭".into(), String::new(), None, Vec::new());
     let snapshot = |world: &GameWorld, owner| {
         let mut snap = super::build_full_snapshot(world);

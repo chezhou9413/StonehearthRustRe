@@ -62,7 +62,7 @@ impl Preview {
             }
             SetCitizenWorkOrders { citizen_id, .. } | RenameCitizen { citizen_id, .. }
             | AssignPartyMember { citizen_id, .. } | AllowTraining { citizen_id, .. } | AllowTaming { citizen_id, .. } => {
-                let Some(c) = world.citizens.iter_mut().find(|c| c.id == citizen_id && c.owner == owner) else { return };
+                let Some(c) = world.citizens.by_id_mut(citizen_id).filter(|c| c.owner == owner) else { return };
                 match *cmd {
                     SetCitizenWorkOrders { haul, mine, build, job, .. } => c.work_orders = WorkOrderFlags { haul, mine, build, job },
                     RenameCitizen { ref name, .. } => c.name.clone_from(name),

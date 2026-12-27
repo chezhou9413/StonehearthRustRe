@@ -87,7 +87,7 @@ impl GameWorld {
     //原生扩展只可提交已声明的计数，不能直接指定等级或声望。
     pub fn credit_title(&mut self, owner: u8, actor: u32, stat: &str, amount: u32) -> bool {
         if amount == 0 || !self.resources.titles.population.contains_key(stat) { return false; }
-        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == actor && c.golem.is_none())
+        let Some(i) = self.citizen_index_if(actor, |c| c.owner == owner && c.golem.is_none())
             else { return false };
         self.record_stat(i, stat, amount);
         true
@@ -110,7 +110,7 @@ impl GameWorld {
     //服务端拒绝冒用他人居民或尚未获得的称号。
     pub(crate) fn choose_title(&mut self, owner: u8, id: u32, choice: Choice) {
         if self.resources.titles.population.is_empty()
-            || !self.citizens.iter().any(|c| c.owner == owner && c.id == id) { return; }
+            || !self.citizens.by_id(id).is_some_and(|c| c.owner == owner) { return; }
         let k = key(Kind::Citizen, id);
         let store = &mut self.mod_state.components;
         if let Choice::Fixed(stat) = &choice
@@ -152,6 +152,7 @@ impl GameWorld {
             let title = format!("{} · {}", self.citizens[i].name, sh_assets::i18n::resolve_text(&rank.name));
             self.push_bulletin_for(owner, crate::ecology::BulletinKind::Info,
                 sh_assets::i18n::tr("ace_title").into(), title, None, Vec::new());
+            self.bulletins[0].zoom_to_citizen = Some(self.citizens[i].id);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }

@@ -8,7 +8,7 @@ use sh_sim::{EmbarkConfig, GameWorld, JobId, WeatherKind, buffs::BuffKind, calen
 fn ace_cleric() {
     let db = common::ace_assets().unwrap();
     let mut runtime = sh_mods::ModRuntime::load(&db);
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.players[0].is_camp_placed = true;
     w.players[0].online = true;
@@ -70,7 +70,7 @@ fn ace_cleric() {
 
 //满血伤员到优先护理床接受净化，之后在魔法冷却内仍能由草药师交付一份实体解毒药。
 fn bedside(db: &sh_assets::AssetDatabase) {
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.players[0].is_camp_placed = true;
     w.players[0].online = true;

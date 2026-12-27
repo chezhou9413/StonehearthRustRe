@@ -56,7 +56,7 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     .id(ui.id().with(("pet_name", id))).interactive(own).char_limit(40)
                     .font(control_font(22.0)).text_color(Color32::GOLD).desired_width(row(0.0, 39.0).width()));
                 accept = own && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let local = world.citizens.iter().any(|c| c.id == owner.id);
+                let local = world.citizens.by_id(owner.id).is_some();
                 let owner_line = if local { lang::trf("ui.character_sheet.master_click_locate", &[format_args!("{}", owner.name)]) }
                     else { lang::trf("ui.character_sheet.master_outposted", &[format_args!("{}", owner.name)]) };
                 caption(ui, 46.0, &owner_line, Color32::LIGHT_BLUE);

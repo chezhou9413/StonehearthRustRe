@@ -110,7 +110,7 @@ impl GameWorld {
         let mut current = None;
         let detour = if let CitizenTask::ClericCare { patient_id, patient_cell, .. } = c.task
             && !c.path.is_empty() && c.pos.floor().distance_squared(patient_cell.as_vec3()) > rules.sight_sq {
-            self.citizens.iter().position(|p| p.id == patient_id && on_detour(c, p))
+            self.citizen_index_if(patient_id, |p| on_detour(c, p))
         } else { None };
         for j in nearby.iter().copied().chain(detour) {
             let p = &self.citizens[j];
@@ -204,7 +204,7 @@ impl GameWorld {
         };
         //射程和视线只在起手时检查。施法过程中伤员移动仍命中原目标，不对倒地或已离场者结算。
         if casting && c.anim_time < spell.active { return true; }
-        let Some(j) = self.citizens.iter().position(|p| p.id == patient_id)
+        let Some(j) = self.citizens.index_of(patient_id)
             .filter(|&j| if casting { self.can_receive_spell(&self.citizens[j]) }
                 else { self.patient_score(c, &self.citizens[j], rules, area).is_some() }) else {
             crate::scheduler::interrupt_citizen_task(self, i, false);

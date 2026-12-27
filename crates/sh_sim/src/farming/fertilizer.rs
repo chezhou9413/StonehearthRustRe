@@ -107,7 +107,7 @@ impl GameWorld {
 impl FertilizeWork {
     //箱柜按同种同品质的一整袋预约。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        if let Some(Source::Container(id, grade)) = self.pickup { Some((id, self.kind, grade)) } else { None }
+        self.pickup?.box_pickup(self.kind)
     }
 
     //居民详情显示当前环节。
@@ -153,7 +153,7 @@ impl FertilizeWork {
             w.events.push(SimEvent::ItemPickedUp { pos: c.pos });
             return;
         }
-        if !super::work::within_reach(feet, cell) { return interrupt_citizen_task(w, i, false); }
+        if !crate::scheduler::within_reach(feet, cell) { return interrupt_citizen_task(w, i, false); }
         let c = &mut w.citizens[i];
         work_supplies::face(c, pos);
         c.set_anim(AnimState::Fiddle, c.anim_state != AnimState::Fiddle);

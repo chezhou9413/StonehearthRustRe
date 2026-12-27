@@ -15,6 +15,7 @@ mod extensions;
 pub(crate) mod care;
 pub(crate) mod item;
 pub(crate) mod skin;
+mod rescue;
 mod status_icons;
 mod stockpile;
 pub(crate) use stockpile::StorageLinks;
@@ -76,7 +77,7 @@ pub fn draw_original_unit_frame(
     let remote = player.is_some_and(|p| p.player_id != owner);
     let (name, details, activity, portrait, buttons) = match target {
         SelectedTarget::Citizen(id) => {
-            let Some(c) = world.citizens.iter().find(|c| c.id == id) else {
+            let Some(c) = world.citizens.by_id(id) else {
                 return;
             };
             let hp_text = if c.is_incapacitated() {
@@ -94,10 +95,13 @@ pub fn draw_original_unit_frame(
                 format!("{} · {hp_text}", spec.job.description())
             } else {
                 format!(
-                    "{} · {hp_text} · {} {:.0}% · {}({:.0})",
+                    "{} · {hp_text} · {} {:.0}% · {} {:.0}/{:.0} · {}({:.0})",
                     world.job_title(c),
                     sh_assets::i18n::t("ui.sheet.food"),
                     c.food_percent(world.resources.meal_rules()),
+                    lang::tr("ui.hud.sleepiness"),
+                    c.effective_sleepiness(&world.resources),
+                    world.resources.sleep_rules().maximum,
                     c.mood_band(&world.resources).label(),
                     c.happiness
                 )
@@ -191,7 +195,7 @@ pub fn draw_original_unit_frame(
             } else if !ready && !node.clear_permanently && let Some((name, hours)) = next {
                 lang::trf("ui.hud.approximately_game_will_grow_hours", &[format_args!("{hours:.1}"), format_args!("{name}")])
             } else if let Some(id) = node.reserved_by
-                && let Some(c) = world.citizens.iter().find(|c| c.id == id) {
+                && let Some(c) = world.citizens.by_id(id) {
                 format!("{} · {}", c.name, c.status_text(&world.resources))
             } else if !remote && let Some(reason) = world.harvest_block(owner, node) {
                 let prefix = if node.harvest_owner.is_some() { lang::tr("ui.hud.marked") } else { "" };
@@ -233,7 +237,7 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::Hostile(id) => {
-            let Some(m) = world.hostiles.iter().find(|h| h.id == id && h.hp > 0.0 && world.hostile_in_view(h)) else {
+            let Some(m) = world.hostiles.by_id(id).filter(|h| h.hp > 0.0 && world.hostile_in_view(h)) else {
                 return;
             };
             let mut camp_info = m
@@ -259,7 +263,7 @@ pub fn draw_original_unit_frame(
                         format_args!("{:.0}", world.hostile_menace(m))]),
                 if m.hit_stunned() { lang::trf("ui.hud.hard_s", &[format_args!("{:.1}", m.attack_anim_timer), format_args!("{camp_info}")]) } else { camp_info },
                 tex.unit_icon(ctx, assets, world.hostile_model(m), world.expedition_outfit(m)),
-                0,
+                usize::from(world.can_target_enemy(m)),
             )
         }
         SelectedTarget::WildCritter(id) => {
@@ -459,7 +463,7 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::DroppedItem(id) => {
-            let Some(d) = world.dropped_items.iter().find(|d| d.id == id) else { return; };
+            let Some(d) = world.dropped_items.by_id(id) else { return; };
             let def = world.resources.get(d.kind);
             quality = d.quality;
             maker = world.maker_name(d.maker);
@@ -505,7 +509,7 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::Building(id) => {
-            let Some(b) = world.buildings.iter().find(|b| b.id == id) else {
+            let Some(b) = world.building(id) else {
                 return;
             };
             let is_designing = b.phase == sh_sim::ConstructionPhase::Designing;
@@ -713,7 +717,7 @@ pub fn draw_original_unit_frame(
             } else if is_bed {
                 let owner_name = b
                     .owner_citizen
-                    .and_then(|oid| world.citizens.iter().find(|c| c.id == oid))
+                    .and_then(|oid| world.citizens.by_id(oid))
                     .map(|c| c.name.as_str())
                     .or_else(|| world.travelers.iter().find(|t| t.bed_id == b.id).map(|t| t.name.as_str()))
                     .unwrap_or(if b.priority_care { lang::tr("ui.hud.priority_care") } else if b.for_travelers { lang::tr("ui.hud.s_travelers") } else { lang::tr("ui.hud.public_beds") });
@@ -783,7 +787,7 @@ pub fn draw_original_unit_frame(
                     }
                 },
                 if b.should_restock {
-                    b.reserved_by.and_then(|cid| world.citizens.iter().find(|c| c.id == cid))
+                    b.reserved_by.and_then(|cid| world.citizens.by_id(cid))
                         .map_or_else(|| lang::tr("ui.hud.waiting_porters_available_warehouse_slots").into(),
                             |c| lang::trf("ui.hud.fetching_unlockable", &[format_args!("{}", c.name)]))
                 } else if b.is_patch_stone(&world.resources) { lang::tr("ui.hud.terrain_being_generated_t_move").into() }
@@ -805,20 +809,20 @@ pub fn draw_original_unit_frame(
                     sh_sim::installation::Delivery::Relocating(_) => lang::tr("ui.hud.pending_relocation_originals"),
                     sh_sim::installation::Delivery::Waiting(_) if b.requires_geomancer(&world.resources) => lang::tr("ui.hud.waiting_geologist_placed"),
                     sh_sim::installation::Delivery::Waiting(_) => lang::tr("ui.hud.waiting_builders_pick_up_pieces"),
-                    sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::CastGeomancer
-                            && c.anim_time >= c.geomancer_cast_seconds(&world.resources)) => lang::tr("ui.hud.waiting_hearthlings_give_up_their"),
-                    sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::CastGeomancer) => lang::tr("ui.hud.geologist_s_working"),
-                    sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.placing_fixture()) => lang::tr("ui.hud.workers_dropping_finished_product"),
-                    sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.path.is_empty() && c.anim_state == sh_sim::AnimState::CarryIdle) => lang::tr("ui.hud.waiting_hearthlings_move_out_installation"),
-                    sh_sim::installation::Delivery::Carrying(id) if world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::Work) => lang::tr("ui.hud.workers_being_installed"),
-                    sh_sim::installation::Delivery::Carrying(_) => lang::tr("ui.hud.workers_delivering_finished_product"),
-                    sh_sim::installation::Delivery::OnSite if b.reserved_by.is_some_and(|id| world.citizens.iter()
-                        .any(|c| c.id == id && c.anim_state == sh_sim::AnimState::Work)) => lang::tr("ui.hud.workers_being_installed"),
+                    sh_sim::installation::Delivery::Carrying(id) => match world.citizens.by_id(id) {
+                        Some(c) if c.anim_state == sh_sim::AnimState::CastGeomancer => {
+                            if c.anim_time >= c.geomancer_cast_seconds(&world.resources) {
+                                lang::tr("ui.hud.waiting_hearthlings_give_up_their")
+                            } else { lang::tr("ui.hud.geologist_s_working") }
+                        }
+                        Some(c) if c.placing_fixture() => lang::tr("ui.hud.workers_dropping_finished_product"),
+                        Some(c) if c.path.is_empty() && c.anim_state == sh_sim::AnimState::CarryIdle =>
+                            lang::tr("ui.hud.waiting_hearthlings_move_out_installation"),
+                        Some(c) if c.anim_state == sh_sim::AnimState::Work => lang::tr("ui.hud.workers_being_installed"),
+                        _ => lang::tr("ui.hud.workers_delivering_finished_product"),
+                    },
+                    sh_sim::installation::Delivery::OnSite if b.reserved_by.and_then(|id| world.citizens.by_id(id))
+                        .is_some_and(|c| c.anim_state == sh_sim::AnimState::Work) => lang::tr("ui.hud.workers_being_installed"),
                     sh_sim::installation::Delivery::OnSite => lang::tr("ui.hud.finished_product_arrived_awaiting_installation"),
                 } }.to_owned(),
                 image,
@@ -949,6 +953,11 @@ pub fn draw_original_unit_frame(
             )
         }
     };
+    if let Some(c) = local_citizen.filter(|c| state.rescue_patient == Some(c.id) && care::rescue_command(c, owner).is_some()) {
+        if !rescue::panel(ctx, world, c, actions) { state.rescue_patient = None; }
+    } else {
+        state.rescue_patient = None;
+    }
     let info = world.ace_enabled() && settings.show_component_info && !details.is_empty();
     if !info || state.entity_info != Some(target) { state.entity_info = None; }
     if state.entity_info.is_some() {
@@ -957,7 +966,7 @@ pub fn draw_original_unit_frame(
             .default_width(340.0).resizable(false).show(ctx, |ui| {
                 ui.label(&details);
                 if !activity.is_empty() { ui.separator(); ui.label(&activity); }
-                if let SelectedTarget::Citizen(id) = target && let Some(c) = world.citizens.iter().find(|c| c.id == id) {
+                if let SelectedTarget::Citizen(id) = target && let Some(c) = world.citizens.by_id(id) {
                     ui.separator();
                     for item in c.gear.slots.iter().flatten() { ui.label(&item.name); }
                 }
@@ -994,10 +1003,10 @@ pub fn draw_original_unit_frame(
     let bottom = screen.bottom() - 13.0;
     let pos = egui::pos2(left, (bottom - 116.0 * scale).max(screen.top()));
     let frame = Rect::from_min_size(pos, Vec2::new(width, 116.0) * scale);
-    if let SelectedTarget::Citizen(id) = target && let Some(c) = world.citizens.iter().find(|c| c.id == id && c.golem.is_none()) {
+    if let SelectedTarget::Citizen(id) = target && let Some(c) = world.citizens.by_id(id).filter(|c| c.golem.is_none()) {
         status_icons::draw(ctx, tex, assets, world, c, frame);
     } else if let SelectedTarget::Hostile(id) = target
-        && let Some(unit) = world.hostiles.iter().find(|m| m.id == id && m.hp > 0.0)
+        && let Some(unit) = world.hostiles.by_id(id).filter(|m| m.hp > 0.0)
     {
         status_icons::combat(ctx, tex, assets, &unit.buffs, frame);
     } else if let SelectedTarget::WildCritter(id) = target
@@ -1061,10 +1070,7 @@ pub fn draw_original_unit_frame(
             let x = portrait_rect.right() + 3.0;
             //红心血量气泡与可视血条（居民重伤时显示红色意志/救援条，怪物与正常居民显示红心+数值+血条）
             let health_info: Option<(f32, f32, bool, bool)> = match target {
-                SelectedTarget::Citizen(id) => world
-                    .citizens
-                    .iter()
-                    .find(|c| c.id == id)
+                SelectedTarget::Citizen(id) => world.citizens.by_id(id)
                     .map(|c| {
                         if c.is_incapacitated() {
                             (c.guts.max(0.0), world.resources.max_guts(), true, false)
@@ -1074,10 +1080,7 @@ pub fn draw_original_unit_frame(
                     }),
                 SelectedTarget::EnemyCampPiece(id, part) => world.camp_scenery().find(|c| c.id == id)
                     .and_then(|c| c.props.get(part)).map(|p| (p.hp, p.max_hp, false, true)),
-                SelectedTarget::Hostile(id) => world
-                    .hostiles
-                    .iter()
-                    .find(|h| h.id == id && h.hp > 0.0)
+                SelectedTarget::Hostile(id) => world.hostiles.by_id(id).filter(|h| h.hp > 0.0)
                     .map(|h| (h.hp.max(0.0), h.max_hp.max(1.0), false, true)),
                 _ => None,
             };
@@ -1366,7 +1369,7 @@ pub fn draw_original_unit_frame(
                     }
                 }
                 SelectedTarget::DroppedItem(id) => {
-                    let Some(d) = world.dropped_items.iter().find(|d| d.id == id && d.build_voxels == 0 && d.reserved_by.is_none()) else { return; };
+                    let Some(d) = world.dropped_items.by_id(id).filter(|d| d.build_voxels == 0 && d.reserved_by.is_none()) else { return; };
                     if d.can_loot_directly() {
                         if command(ui, tex, "stonehearth/data/commands/loot_item/loot_item.png", lang::tr("ui.menu.loot_items")) {
                             actions.player_commands.push(sh_sim::PlayerCommand::LootItem { id });
@@ -1403,6 +1406,27 @@ pub fn draw_original_unit_frame(
                             }
                         } else if def.meta.furniture.is_some() && ui.button(lang::tr("ui.hud.place")).clicked() {
                             actions.place_stored_item = Some((d.kind, source));
+                        }
+                    }
+                }
+                SelectedTarget::Hostile(id) => {
+                    if let Some(enemy) = world.hostiles.by_id(id).filter(|h| world.can_target_enemy(h)) {
+                        //优先使用上一次选中的可出战小队，空队不能接到无效命令。
+                        let party = world.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
+                            .filter_map(|c| c.party).min_by_key(|&p| (p != state.selected_party_idx, p));
+                        let tip = if let Some(p) = party {
+                            lang::trf("ui.hud.attack_with_party", &[format_args!("{}", world.town(owner).parties[p as usize].name)])
+                        } else { lang::tr("ui.hud.form_attack_party").to_owned() };
+                        if command(ui, tex, "stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", &tip) {
+                            if let Some(party_idx) = party {
+                                state.selected_party_idx = party_idx;
+                                actions.player_commands.push(sh_sim::PlayerCommand::SetPartyOrder {
+                                    party_idx, citizen_id: None, order_kind: 2, target_pos: enemy.pos, target_id: Some(id),
+                                });
+                            } else {
+                                state.show_party_editor = true;
+                                actions.opened_menu = true;
+                            }
                         }
                     }
                 }
@@ -1466,10 +1490,7 @@ pub fn draw_original_unit_frame(
                     }
                 }
                 SelectedTarget::Citizen(id) => {
-                    let c = world
-                        .citizens
-                        .iter()
-                        .find(|c| c.id == id)
+                    let c = world.citizens.by_id(id)
                         .expect_text("ui.hud.selected_hearthlings_should_exist");
                     if c.golem.is_some() {
                         if c.owner != owner { return; }
@@ -1505,11 +1526,7 @@ pub fn draw_original_unit_frame(
                         }
                     }
                     if c.owner == owner && !world.is_child(c) && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", lang::tr("ui.hud.change_profession")) {
-                        state.promotion_citizen_id = Some(id);
-                        state.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
-                        state.promotion_error = None;
-                        state.promotion_stamp_anim = None;
-                        actions.play_prom_scroll_open = true;
+                        state.open_promotion(c, actions);
                     }
                     if let Some((accessory, current, next)) = arrow_command {
                         let tip = arrows::tip(current.mode, next, &assets.vanilla.constants.archery.arrows);
@@ -1544,9 +1561,12 @@ pub fn draw_original_unit_frame(
                     if let Some(tip) = care::rescue_command(c, owner)
                         && command(ui, tex, "stonehearth/data/commands/rescue/rescue.png", tip)
                     {
-                        actions.player_commands.push(sh_sim::PlayerCommand::SetRescue {
-                            citizen_id: id, requested: !c.rescue_requested,
-                        });
+                        state.rescue_patient = Some(id);
+                        if c.rescue_reserved_by.is_none() {
+                            actions.player_commands.push(sh_sim::PlayerCommand::SetRescue {
+                                citizen_id: id, requested: true, rescuer_id: None,
+                            });
+                        }
                         actions.small_click = true;
                         actions.clicked_ui = true;
                     }
@@ -1590,7 +1610,7 @@ pub fn draw_original_unit_frame(
                     }
                 }
                 SelectedTarget::Building(id) => {
-                    let Some(b) = world.buildings.iter().find(|b| b.id == id && b.owner == owner) else { return; };
+                    let Some(b) = world.building(id).filter(|b| b.owner == owner) else { return; };
                     let is_designing = b.phase == sh_sim::ConstructionPhase::Designing;
                     if !b.unreachable_cells.is_empty() && !state.revising_site(id)
                         && command(ui, tex, "stonehearth/ui/game/modes/build_mode/building_designer_3/fixture_list/images/search_icon.png",

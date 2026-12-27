@@ -107,7 +107,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
         }
     }
     for target in &crisis.tentacles {
-        let alive = world.hostiles.iter().any(|m| m.id == target.unit && m.hp > 0.0);
+        let alive = world.hostiles.by_id(target.unit).is_some_and(|m| m.hp > 0.0);
         if alive {
             let label = lang::trf("ui.hud.positioning", &[format_args!("{}", target.objective(world))]);
             if skin_button(ui, tex, assets, &label, Vec2::new(full_w, 31.0), false)

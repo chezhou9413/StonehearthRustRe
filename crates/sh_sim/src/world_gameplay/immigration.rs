@@ -10,8 +10,8 @@ use crate::traveler::departure::{flat_ground, sample_ring, territory};
 use crate::combat::{EquippedGear, GearSlot, GearSlotItem};
 use crate::ecology::{BulletinKind, WeatherKind};
 use crate::embark::CitizenGender;
-use crate::entity::{APPEARANCE_PRESETS, AnimState, Citizen, CitizenRace, CitizenTask, HumanAppearanceSpec, OutfitStyle};
-use crate::jobs::{JobId, WorkOrderFlags};
+use crate::entity::{APPEARANCE_PRESETS, AnimState, CitizenRace, CitizenTask, HumanAppearanceSpec, OutfitStyle};
+use crate::jobs::JobId;
 use crate::survival::{BubbleKind, DAILY_REPORT_HOURS};
 use crate::world::GameWorld;
 
@@ -327,7 +327,7 @@ impl GameWorld {
             } else {
                 (CitizenRace::Human, self.roll_kingdom_citizen_name(kingdom, gender))
             };
-            (JobId::Worker, 1, None, race, Self::default_kingdom_outfit(kingdom),
+            (JobId::Worker, 1, None, race, kingdom.default_outfit_style(),
                 r as usize % APPEARANCE_PRESETS.len(), stats, name)
         };
         let (gender, appearance_id) = if let CitizenRace::Custom(i) = race {
@@ -342,9 +342,6 @@ impl GameWorld {
         let [mind, body, spirit] = if story.is_some_and(|s| s.attributes.is_some()) {
             [stats.0, stats.1, stats.2]
         } else { race.attributes(&self.resources, [stats.0, stats.1, stats.2]) };
-        let mut hist = vec![0u8; self.workshops.len()];
-        hist[JobId::Worker.index()] = 1;
-        hist[job.index()] = job_level;
         let (mut traits, mut extra_traits) = if let Some(s) = story {
             (Vec::new(), s.traits.clone())
         } else { self.immigrant_traits(gender) };
@@ -352,101 +349,25 @@ impl GameWorld {
             && race == data.kingdoms[index as usize].race {
             crate::embark::adapt_traits(data, index, &mut traits, &mut extra_traits);
         }
-        let work_speed = 1.0;
-        let move_speed = self.resources.careers.hearthling_move_speed;
-        let baseline = self.happiness_baseline();
-        let mut c = Citizen {
-            id,
-            owner,
-            name,
-            role: job.label().to_string(),
-            race,
-            outfit_style,
-            job,
-            job_level,
-            job_xp: 0.0,
-            attributes: self.roll_attributes(),
-            protection_ticks: vec![0; hist.len()],
-            job_levels_history: hist,
-            job_xp_history: Default::default(),
-            allowed_jobs,
-            work_orders: WorkOrderFlags::default(),
-            working_for: None,
-            saved_work_orders: Default::default(),
-            avoid_taming: false,
-            avoid_training: false,
-            promotion_order: None,
-            gender,
-            mind,
-            body,
-            spirit,
-            trait_effects: crate::entity::TraitEffects::collect(&self.resources, &traits, &extra_traits),
-            traits,
-            work_speed,
-            appearance_id,
-            golem: None,
-            home_cell: camp_goal,
-            pos: start_pos,
-            yaw: 0.0,
-            anim_state: AnimState::Idle,
-            anim_time: 0.0,
-            prev_anim_state: AnimState::Idle,
-            prev_anim_time: 0.0,
-            anim_blend: 1.0,
-            path: walk_path.into(),
-            move_speed,
-            idle_timer: 0.2,
-            path_fail_streak: 0,
-            idle_rounds: 0,
-            carrying: None,
-            carrying_quality: Default::default(),
-            carrying_maker: None,
-            carrying_component: None,
-            carrying_food: Default::default(),
-            carrying_voxels: 0,
-            fertilizer_bags: Vec::new(),
-            carrying_reserve: None,
-            backpack: Vec::new(),
-            craft_pack: Vec::new(),
-            haul_stops: Vec::new(),
-            held_tool: None,
-            task: start_task,
-            party: job.is_combat().then_some(0),
-            hp: 120.0,
-            max_hp: 120.0,
-            guts_ticks: 0,
-            guts: self.resources.max_guts(),
-            rescue_reserved_by: None,
-            rescue_requested: false,
-            recuperating_on_ground: false,
-            gear,
-            attack_cd: 0.0,
-            cleric: Default::default(),
-            food_energy: self.resources.meal_rules().initial,
-            sleepiness: self.resources.sleep_rules().initial_sleepiness(id),
-            happiness: baseline,
-            morale_target: baseline,
-            journal: Default::default(),
-            environment: Default::default(),
-            teleport_day: None,
-            thoughts: Vec::new(),
-            bubble: Some((BubbleKind::ChatPositive, 4.0)),
-            extra_traits,
-            social_satisfaction: self.resources.social_rules().human.initial(id),
-            prayer_need: 0,
-            social_timer: 0.0,
-            prayer_timer: 1.0,
-            preferences: crate::survival::ItemPreferences::generate(&self.resources, self.world_seed ^ id.wrapping_mul(2654435761)),
-            last_appeal_pos: [0.0; 3],
-            last_appeal_score: 0.0,
-            conversation: None,
-            buffs: Default::default(),
-            melee: Default::default(),
-            attack_recovery: 0.0,
-            courage_pulse: None,
-            tonic_cd_hours: 0.0,
-        };
-        c.reset_vitals(self);
+        let attributes = self.roll_attributes();
+        let mut c = self.new_citizen(crate::entity::CitizenStart {
+            id, owner, name,
+            role: job.label().to_string(), race, outfit_style,
+            gender, appearance_id,
+            job, job_level, history: self.initial_job_levels(job, job_level),
+            attributes, stats: [mind, body, spirit],
+            traits, extra_traits,
+            gear, golem: None,
+            home_cell: camp_goal, pos: start_pos,
+            yaw: 0.0, animation: (AnimState::Idle, 0.0),
+            idle_timer: 0.2, happiness: 60.0,
+            preferences: self.initial_preferences(id),
+        });
+        c.allowed_jobs = allowed_jobs;
+        c.path = walk_path.into();
+        c.task = start_task;
+        c.party = job.is_combat().then_some(0);
+        c.bubble = Some((BubbleKind::ChatPositive, 4.0));
         let newcomer_name = c.name.clone();
         self.add_pioneer(c);
         if let Some(uri) = story.and_then(|s| s.companion.as_ref()) {

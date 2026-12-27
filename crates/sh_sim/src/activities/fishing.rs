@@ -62,7 +62,7 @@ impl GameWorld {
     //脚本只传入岸上选点，服务端选择相邻水面并验证归属、职业和名额。
     pub fn fish_trap_site(&self, owner: u8, actor: u32, key: &str, text: &str) -> Option<IVec3> {
         let rule = self.resources.activities.fishing.get(key)?;
-        if text.len() > 160 || !self.citizens.iter().any(|c| c.id == actor && c.owner == owner && c.working_for.is_none()
+        if text.len() > 160 || !self.citizens.by_id(actor).is_some_and(|c| c.owner == owner && c.working_for.is_none()
             && !self.on_expedition(c) && !c.is_incapacitated() && c.job_level >= 1 && c.job.alias(&self.resources) == rule.job) {
             return None;
         }

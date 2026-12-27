@@ -5,7 +5,7 @@ use crate::{VoxelWorld, calendar::SIM_SECONDS_PER_HOUR, storage::ItemQuality};
 pub(crate) fn towns() -> GameWorld {
     let base = settlement(0);
     let n = 448 / crate::CHUNK_SIZE;
-    let mut w = GameWorld::with_terrain(&EmbarkConfig::new(17, 2), base.resources, base.crops,
+    let mut w = GameWorld::with_terrain(&EmbarkConfig::new(17, 2, base.resources.vanilla.as_deref().unwrap()), base.resources, base.crops,
         VoxelWorld::generate_superflat(n, 32usize.div_ceil(crate::CHUNK_SIZE), n));
     w.game_mode = crate::embark::GameModeKind::Normal;
     w.is_camp_placed = true;
@@ -64,7 +64,7 @@ fn crypt_ground() {
 #[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
 fn natural_ground() {
     let base = settlement(0);
-    let mut cfg = EmbarkConfig::new(1702, 2);
+    let mut cfg = EmbarkConfig::new(1702, 2, base.resources.vanilla.as_deref().unwrap());
     cfg.game_mode = crate::embark::GameModeKind::Normal;
     let mut w = GameWorld::new_from_embark(&cfg, base.resources, base.crops, |_, _| {}).unwrap();
     w.finalize_camp_placement(w.initial_camp_cell().unwrap(), 0, 0);

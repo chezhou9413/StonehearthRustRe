@@ -213,7 +213,6 @@ impl<'a> Host<'a> {
                 }
                 Command::Pasture(p.id, index as u16)
             }
-            WATER_VOLUME | FIXTURE_CAN_PLACE => return self.view.request(op, a, b, n),
             FIXTURE_STATE => {
                 let id = n.try_into().ok()?;
                 let Some(state) = self.world.fixture_state(self.owner, self.ns, id, a) else { return Some(0) };
@@ -275,13 +274,13 @@ impl<'a> Host<'a> {
             STATUS_APPLY | STATUS_REMOVE => {
                 let target = self.view.unit()?;
                 let source = u32::try_from(n).ok()?;
-                if source != 0 && !self.world.citizens.iter().any(|c| c.owner == self.owner && c.id == source) { return Some(0); }
+                if source != 0 && !self.world.citizens.by_id(source).is_some_and(|c| c.owner == self.owner) { return Some(0); }
                 if self.view.citizen().is_some_and(|c| c.is_incapacitated() || c.hp <= 0.0) { return Some(0); }
                 Command::Status(source, target, self.view.status_slot(a, true)?, op == STATUS_REMOVE)
             }
-            SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
-            | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET
-            | SELECT | SELECT_NTH | FIELD | CAN_WORK | WORK_STATUS => return self.view.request(op, a, b, n),
+            WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
+            | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET | SELECT | SELECT_NTH | FIELD
+            | CAN_WORK | WORK_STATUS => return self.view.request(op, a, b, n),
             WORK_PRODUCT if (1..=i64::from(u16::MAX)).contains(&n) => {
                 let (_, rows) = self.commands.products.as_mut()?;
                 rows.push((self.world.resources.find(a)?, n as u32));
@@ -383,7 +382,7 @@ impl<'a> Host<'a> {
             SPAWN_ENCOUNTER => {
                 if self.commands.queue.iter().any(|cmd| matches!(cmd, Command::Encounter(..))) { return Some(0); }
                 let actor = if n == 0 { self.actor } else { u32::try_from(n).ok()? };
-                let Some(citizen) = self.world.citizens.iter().find(|c| c.owner == self.owner && c.id == actor) else { return Some(0) };
+                let Some(citizen) = self.world.citizens.by_id(actor).filter(|c| c.owner == self.owner) else { return Some(0) };
                 let Some(cell) = self.world.encounter_site(self.owner, citizen.cell_pos(), a) else { return Some(0) };
                 Command::Encounter(a.to_owned(), cell.to_array(), (!b.is_empty()).then(|| b.to_owned()))
             }
@@ -551,7 +550,7 @@ impl Pending {
                 }
                 Command::Work(id, slot, cancel, station) => w.set_mod_work(owner, id, slot, cancel, station),
                 Command::Craft(job, recipe_id, count) => w.apply_player_command(owner, PlayerCommand::EnqueueCraft {
-                    job_idx: job.index(), recipe_id, count, maintain: false,
+                    job_idx: job.index(), recipe_id, count, maintain: false, front: false,
                 }),
                 Command::Learn(id) => { w.unlock_recipe_for(owner, &id); }
                 Command::Notify(title, body) => {

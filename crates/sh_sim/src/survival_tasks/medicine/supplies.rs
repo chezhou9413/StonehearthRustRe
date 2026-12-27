@@ -75,16 +75,13 @@ impl Dose {
 impl MedicinePickup {
     //供活动栏定位货源，不向客户端暴露模拟内部的货位预约。
     pub fn target(self) -> PickupTarget {
-        match self.source {
-            Source::Ground(id) => PickupTarget::Ground(id),
-            Source::Container(id, _) => PickupTarget::Container(id),
-        }
+        self.source.target()
     }
 
     //交接前检查同一件散货或同品质的箱内余量。
     pub(super) fn available(self, world: &GameWorld, c: &Citizen) -> bool {
         match self.source {
-            Source::Ground(id) => world.dropped_items.iter().any(|d| d.id == id && d.kind == self.kind && d.quality == self.grade
+            Source::Ground(id) => world.dropped_items.by_id(id).is_some_and(|d| d.kind == self.kind && d.quality == self.grade
                 && d.reserved_by == Some(c.id) && world.drop_owner(d) == Some(c.owner) && world.intact_unit(d)),
             Source::Container(id, grade) => world.reserved_unit_in_box(c, id, self.kind, grade),
         }
@@ -186,7 +183,7 @@ pub(super) fn collect(world: &mut GameWorld, i: usize, pickup: MedicinePickup, b
 impl GameWorld {
     //自疗只需到达药品，卧床护理还要确认同一位医护人员能到床边。
     pub fn treatment_issue(&self, patient: &Citizen) -> Option<&'static str> {
-        let i = self.citizens.iter().position(|c| c.id == patient.id)?;
+        let i = self.citizens.index_of(patient.id)?;
         let own = self.can_self_treat(patient) && !self.town(patient.owner).medic_requests.contains(&patient.id);
         let mut medics = Vec::new();
         if own {

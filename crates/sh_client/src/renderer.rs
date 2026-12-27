@@ -469,7 +469,7 @@ impl VulkanRenderer {
         self.scene.visible_lamps.clear();
         for &i in &self.scene.lights {
             let f = &world.furniture[i];
-            if !f.built { continue; }
+            if !f.built || !f.has_fuel(&world.resources) { continue; }
             let lit = f.is_lamp_lit(is_dark, &world.terrain);
             let entry = assets.catalog.get(&f.uri);
             let workshop = particles.workshop_lights(motion, f);
@@ -664,12 +664,10 @@ impl VulkanRenderer {
             }];
             push_bucket(&mut self.instance_staging, &inst, mesh, &mut main_draws, &mut shadow_draws);
         }
-        if let Some((pi, pos)) = party_banner_preview {
+        if let Some((pi, pos)) = party_banner_preview
+            && let Some(party) = world.town(world.viewer).parties.get(pi as usize) {
             let mat = Mat4::from_translation(pos) * Mat4::from_scale(Vec3::splat(0.11));
-            let rgb = world
-                .town(world.viewer).parties
-                .get(pi as usize)
-                .map_or([255, 220, 120], |p| p.color_rgb);
+            let rgb = party.color_rgb;
             planned.push(
                 models.party_banner_mesh(pi as usize),
                 mat,
@@ -1556,11 +1554,9 @@ impl VulkanRenderer {
                     continue;
                 }
                 for (wqb, bone) in world.hostile_gear(m) {
-                    if models.equipment_mesh(wqb, 0).is_some() {
+                    if let Some(wmesh) = models.equipment_mesh(wqb, 0) {
                         let wmat = sample(bone);
-                        if let Some(color) = hl
-                            && let Some(wmesh) = models.equipment_mesh(wqb, 0)
-                        {
+                        if let Some(color) = hl {
                             highlighted.push(wmesh, wmat, color);
                         }
                         hostile_weapon_buckets.entry(wqb).or_default().push(InstanceRaw {
@@ -1631,6 +1627,25 @@ impl VulkanRenderer {
                 push_bucket(&mut self.instance_staging, instances, mesh, &mut main_draws, &mut shadow_draws);
             }
         }
+        //有骨架的生物按部件合批，静态模型只提交一次，选中轮廓复用相同变换。
+        let natural = [1.0, 1.0, 1.0, 0.0];
+        let mut draw = |qb, model: Mat4, tint, highlight, pose| {
+            let pose: Option<crate::creature_models::CreaturePose<'_>> = pose;
+            if let Some(pose) = pose {
+                let batches = rigged_buckets.entry(qb)
+                    .or_insert_with(|| (0..pose.rig.parts.len()).map(|_| Vec::new()).collect());
+                for (part, batch) in pose.rig.parts.iter().zip(batches) {
+                    let mat = pose.matrix(model, &part.bone_name);
+                    if let Some(color) = highlight { highlighted.push(&part.mesh, mat, color); }
+                    batch.push(InstanceRaw { model: mat.to_cols_array_2d(), tint });
+                }
+            } else {
+                if let Some(color) = highlight && let Some(mesh) = models.entity_mesh(qb) {
+                    highlighted.push(mesh, model, color);
+                }
+                creature_buckets.entry(qb).or_default().push(InstanceRaw { model: model.to_cols_array_2d(), tint });
+            }
+        };
         //笼中与脱逃的狼使用哥布林战狼骨骼，不进入敌对单位选择列表。
         let wolf = sh_sim::MonsterKind::GoblinWolf;
         if let Some(data) = &world.resources.vanilla
@@ -1644,22 +1659,14 @@ impl VulkanRenderer {
                 let height = if asleep { spec.wolf_offset[1] as f32 } else { 0.0 };
                 let transform = Mat4::from_translation(p + Vec3::Y * height)
                     * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(wolf.render_scale()));
-                let buckets = rigged_buckets.entry(wolf.qb_path())
-                    .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
-                for (part, bucket) in rc.parts.iter().zip(buckets) {
-                    let mat = if asleep {
-                        rc.sample_clip(transform, &part.bone_name, &spec.sleep, scene_time + yaw, true)
-                    } else {
-                        rc.sample_bone_matrix(transform, &part.bone_name, scene_time, true, false, false)
-                    };
-                    bucket.push(InstanceRaw { model: mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] });
-                }
+                let action = asleep.then_some((&spec.sleep, scene_time + yaw, true));
+                draw(wolf.qb_path(), transform, natural, None, Some(rc.pose(scene_time, true, false, action)));
             }
         }
         //选中队伍或个人时，标出点名的猎物和正在进攻的构件。
         let selected_order = match selection.selected {
             Some(SelectedTarget::Party(index)) => world.town(world.viewer).parties.get(index as usize).map(|p| (p.order, p.target_id)),
-            Some(SelectedTarget::Citizen(id)) => world.citizens.iter().find(|c| c.id == id && c.owner == world.viewer)
+            Some(SelectedTarget::Citizen(id)) => world.citizens.by_id(id).filter(|c| c.owner == world.viewer)
                 .map(|c| world.current_order(c)),
             _ => None,
         };
@@ -1685,13 +1692,7 @@ impl VulkanRenderer {
                     if id == camp.id && part.is_none_or(|p| p == index) && camp.attackable_piece(&assets.vanilla, index));
                 let color = selection.color(SelectedTarget::EnemyCampPiece(camp.id, index))
                     .or_else(|| locked.then_some([1.0, 0.32, 0.12, 1.0]));
-                if let Some(color) = color && let Some(mesh) = models.entity_mesh(&prop.qb_path) {
-                    highlighted.push(mesh, mat, color);
-                }
-                creature_buckets.entry(prop.qb_path.as_str()).or_default().push(InstanceRaw {
-                    model: mat.to_cols_array_2d(),
-                    tint,
-                });
+                draw(prop.qb_path.as_str(), mat, tint, color, None);
             }
         }
         //模型和挂点共用插值姿态，纯效果实体不绘制同名的占位模型。
@@ -1699,74 +1700,41 @@ impl VulkanRenderer {
             let Some(mesh) = models.flights[&proj.kind].mesh.as_deref() else { continue; };
             let (p, rotation) = (proj.pos, proj.rotation);
             if !self.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
-            creature_buckets.entry(mesh).or_default().push(InstanceRaw {
-                model: Mat4::from_rotation_translation(rotation, p).to_cols_array_2d(),
-                tint: [1.0, 1.0, 1.0, 0.0],
-            });
+            draw(mesh, Mat4::from_rotation_translation(rotation, p), natural, None, None);
         }
+        //猎夹和饲料堆共用地面定位与主视野、阴影可见性判断。
+        let ground_point = |cell: IVec3| {
+            if !self.mining_cut.entity_visible(cell) { return None; }
+            let p = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            (main_frustum.intersects_sphere(p, 1.8)
+                || shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(p, 1.8))).then_some(p)
+        };
         //触发后的猎夹保留实际猎物，空夹仅切换模型。
         for tz in &world.trapping_zones {
             let tz_hl = selection.color(SelectedTarget::TrappingZone(tz.id));
             for tr in &tz.traps {
-                if !self.mining_cut.entity_visible(tr.cell) { continue; }
-                let p = Vec3::new(tr.cell.x as f32 + 0.5, tr.cell.y as f32, tr.cell.z as f32 + 0.5);
-                if !main_frustum.intersects_sphere(p, 1.8)
-                    && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(p, 1.8))
-                {
-                    continue;
-                }
+                let Some(p) = ground_point(tr.cell) else { continue };
                 let mat = Mat4::from_translation(p) * Mat4::from_scale(Vec3::splat(0.10));
-                let model = world.trapping_model(tr.armed);
-                if let Some(color) = tz_hl && let Some(mesh) = models.entity_mesh(model) {
-                    highlighted.push(mesh, mat, color);
-                }
-                let tint = [1.0, 1.0, 1.0, 0.0];
-                creature_buckets.entry(model).or_default().push(InstanceRaw {
-                    model: mat.to_cols_array_2d(),
-                    tint,
-                });
+                draw(world.trapping_model(tr.armed), mat, natural, tz_hl, None);
                 let Some(animal) = tr.caught else { continue };
                 let qb = animal.kind.wild_model(world);
                 let (yaw, time) = animal.struggle_pose(world, scene_time);
                 let scale = animal.kind.render_scale(&world.resources, 0.0);
                 let base = Mat4::from_translation(p) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(scale));
-                if let Some(rc) = models.rigged_creature(qb) {
-                    let batches = rigged_buckets.entry(qb)
-                        .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
-                    let action = rc.pet_actions.get("idle_look_around");
-                    for (part, batch) in rc.parts.iter().zip(batches) {
-                        let mat = if let Some((clip, looping)) = action {
-                            rc.sample_clip(base, &part.bone_name, clip, time, *looping)
-                        } else {
-                            rc.sample_part_matrix(base, &part.bone_name, time, false, false)
-                        };
-                        if let Some(color) = tz_hl { highlighted.push(&part.mesh, mat, color); }
-                        batch.push(InstanceRaw { model: mat.to_cols_array_2d(), tint });
-                    }
-                } else {
-                    creature_buckets.entry(qb).or_default().push(InstanceRaw { model: base.to_cols_array_2d(), tint });
-                }
+                let pose = models.rigged_creature(qb).map(|rc| {
+                    let action = rc.pet_actions.get("idle_look_around").map(|(clip, looping)| (clip, time, *looping));
+                    rc.pose(time, false, false, action)
+                });
+                draw(qb, base, natural, tz_hl, pose);
             }
         }
         //投喂后使用散落饲料的地面模型，吃完最后一份时随牧场状态消失。
         for (zone, feed) in world.pasture_zones.iter().flat_map(|zone| zone.feed_piles.iter().map(move |f| (zone, f))) {
-            if !self.mining_cut.entity_visible(feed.cell) { continue; }
-            let p = feed.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-            if !main_frustum.intersects_sphere(p, 1.8)
-                && !shadow_frustum.as_ref().is_some_and(|s| s.intersects_sphere(p, 1.8)) {
-                continue;
-            }
+            let Some(p) = ground_point(feed.cell) else { continue };
             let Some(def) = zone.definition(&world.resources) else { continue };
-            let qb = def.feed_model.as_str();
+            let qb = feed.food(def).model.as_str();
             let mat = Mat4::from_translation(p) * Mat4::from_scale(Vec3::splat(0.10));
-            if let Some(color) = selection.color(SelectedTarget::PastureZone(zone.id))
-                && let Some(mesh) = models.entity_mesh(qb) {
-                highlighted.push(mesh, mat, color);
-            }
-            creature_buckets.entry(qb).or_default().push(InstanceRaw {
-                model: mat.to_cols_array_2d(),
-                tint: [1.0, 1.0, 1.0, 0.0],
-            });
+            draw(qb, mat, natural, selection.color(SelectedTarget::PastureZone(zone.id)), None);
         }
         //来客使用各自骨架，铜龙蛋走静态模型批次。
         let extensions = world.furniture.iter().filter(|f| f.built && f.extensions != [0; 6])
@@ -1788,25 +1756,18 @@ impl VulkanRenderer {
             let model = Mat4::from_translation(pos)
                 * Mat4::from_rotation_y(yaw)
                 * Mat4::from_scale(Vec3::splat(scale));
-            let tint = [1.0, 1.0, 1.0, 0.0];
-            if let Some(rc) = models.rigged_creature(qb) {
-                let batches = rigged_buckets.entry(qb)
-                    .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
-                let rest = visitor.action.map(|state| models.anim_for_state(crate::model_cache::CitizenRigKind::HumanMale, state));
-                for (part, instances) in rc.parts.iter().zip(batches) {
-                    let mat = if let Some(action) = visitor.celebration {
-                        rc.sample_clip(model, &part.bone_name, &action.animation, time * action.speed, !visitor.gesturing)
-                    } else if let Some((clip, looping, _)) = rest {
-                        rc.sample_clip(model, &part.bone_name, clip, time, looping)
-                    } else {
-                        rc.sample_part_matrix(model, &part.bone_name, time, visitor.moving, visitor.gesturing)
-                    };
-                    if let Some(color) = highlight { highlighted.push(&part.mesh, mat, color); }
-                    instances.push(InstanceRaw { model: mat.to_cols_array_2d(), tint });
-                }
-            } else {
-                creature_buckets.entry(qb).or_default().push(InstanceRaw { model: model.to_cols_array_2d(), tint });
-            }
+            let animation = models.rigged_creature(qb).map(|rc| {
+                let clip = if let Some(action) = visitor.celebration {
+                    Some((&action.animation, time * action.speed, !visitor.gesturing))
+                } else {
+                    visitor.action.map(|state| {
+                        let (clip, looping, _) = models.anim_for_state(crate::model_cache::CitizenRigKind::HumanMale, state);
+                        (clip, time, looping)
+                    })
+                };
+                rc.pose(time, visitor.moving, visitor.gesturing, clip)
+            });
+            draw(qb, model, natural, highlight, animation);
         }
         for &(slot, pose) in &self.moving.wildlife {
             let w = slot.get(&world.wild_critters, &world.flight_removals.wildlife);
@@ -1828,45 +1789,19 @@ impl VulkanRenderer {
             let locked = matches!(selected_order, Some((sh_sim::PartyOrder::Hunt(_), Some(id))) if id == w.id);
             let hl = selection.color(SelectedTarget::WildCritter(w.id))
                 .or_else(|| locked.then_some([1.0, 0.32, 0.12, 1.0]));
-            if let Some(rc) = models.rigged_creature(qb) {
-                let parts_b = rigged_buckets
-                    .entry(qb)
-                    .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
-                //居民开始观察后动物继续表演，非循环动作到达末帧就恢复普通待机。
+            let animation = models.rigged_creature(qb).map(|rc| {
                 let gasping = matches!(w.kind, sh_sim::CritterKind::Aquatic { dry, .. } if dry > 0);
                 let action = if guardian {
                     scratch.and_then(|state| rc.melee.get(&state)).map(|clip| (clip, pose.anim_time, false))
-                } else if let Some(combat) = rc.summon_clip(w, world, pose.anim_time) {
-                    Some(combat)
                 } else {
-                    w.lure_animation().or_else(|| w.pet.and_then(|pet| pet.animation()))
-                        .and_then(|name| rc.pet_actions.get(name))
-                        .filter(|(clip, looping)| *looping || pose.anim_time < clip.duration_sec())
-                        .map(|(clip, looping)| (clip, pose.anim_time, *looping))
+                    rc.summon_clip(w, world, pose.anim_time).or_else(|| {
+                        let name = w.lure_animation().or_else(|| w.pet.and_then(|pet| pet.animation()));
+                        rc.pet_clip(name, pose.anim_time, false)
+                    })
                 };
-                for (pi, part) in rc.parts.iter().enumerate() {
-                    let mat = if let Some((clip, time, looping)) = action {
-                        rc.sample_clip(entity_mat, &part.bone_name, clip, time, looping)
-                    } else {
-                        rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, pose.anim_state == sh_sim::AnimState::Walk, gasping)
-                    };
-                    if let Some(color) = hl {
-                        highlighted.push(&part.mesh, mat, color);
-                    }
-                    parts_b[pi].push(InstanceRaw {
-                        model: mat.to_cols_array_2d(),
-                        tint: [1.0, 1.0, 1.0, 0.0],
-                    });
-                }
-            } else {
-                if let Some(color) = hl && let Some(mesh) = models.entity_mesh(qb) {
-                    highlighted.push(mesh, entity_mat, color);
-                }
-                creature_buckets.entry(qb).or_default().push(InstanceRaw {
-                    model: entity_mat.to_cols_array_2d(),
-                    tint: [1.0, 1.0, 1.0, 0.0],
-                });
-            }
+                rc.pose(pose.anim_time, pose.anim_state == sh_sim::AnimState::Walk, gasping, action)
+            });
+            draw(qb, entity_mat, natural, hl, animation);
         }
         for &(index, pose) in &self.moving.livestock {
             let l = &world.livestock[index];
@@ -1876,35 +1811,11 @@ impl VulkanRenderer {
                 * Mat4::from_scale(Vec3::splat(stage.scale));
             let qb = stage.model(l.id, l.renewal_left > 0.0, world.biome);
             let hl = selection.color(SelectedTarget::Livestock(l.id));
-            if let Some(rc) = models.rigged_creature(qb) {
-                let parts_b = rigged_buckets
-                    .entry(qb)
-                    .or_insert_with(|| (0..rc.parts.len()).map(|_| Vec::new()).collect());
-                let action = l.animation().and_then(|name| rc.pet_actions.get(name))
-                    .filter(|(clip, looping)| l.eating() || *looping || pose.anim_time < clip.duration_sec());
-                for (pi, part) in rc.parts.iter().enumerate() {
-                    let mat = if let Some((clip, looping)) = action {
-                        rc.sample_clip(entity_mat, &part.bone_name, clip, pose.anim_time, l.eating() || *looping)
-                    } else {
-                        rc.sample_part_matrix(entity_mat, &part.bone_name, pose.anim_time, l.moving, false)
-                    };
-                    if let Some(color) = hl {
-                        highlighted.push(&part.mesh, mat, color);
-                    }
-                    parts_b[pi].push(InstanceRaw {
-                        model: mat.to_cols_array_2d(),
-                        tint: [1.0, 1.0, 1.0, 0.0],
-                    });
-                }
-            } else {
-                if let Some(color) = hl && let Some(mesh) = models.entity_mesh(qb) {
-                    highlighted.push(mesh, entity_mat, color);
-                }
-                creature_buckets.entry(qb).or_default().push(InstanceRaw {
-                    model: entity_mat.to_cols_array_2d(),
-                    tint: [1.0, 1.0, 1.0, 0.0],
-                });
-            }
+            let animation = models.rigged_creature(qb).map(|rc| {
+                let action = rc.pet_clip(l.animation(), pose.anim_time, l.eating());
+                rc.pose(pose.anim_time, l.moving, false, action)
+            });
+            draw(qb, entity_mat, natural, hl, animation);
         }
         for (qb_path, parts_b) in rigged_buckets {
             if let Some(rc) = models.rigged_creature(qb_path) {

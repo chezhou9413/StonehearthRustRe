@@ -4,7 +4,7 @@ use super::{FarmPlotState, dispatch, work};
 use crate::ai::JobCapabilities;
 use crate::nav::FailureCooldowns;
 use crate::pathfinder::{find_path, work_path};
-use crate::scheduler::{drop_cells, fresh_food, place_owned_resource};
+use crate::scheduler::{drop_cells, fresh_food, place_owned_item};
 use crate::work_supplies::placement;
 use crate::{AnimState, CitizenTask, GameWorld, ResourceId, SimEvent};
 
@@ -172,13 +172,7 @@ pub(crate) fn put_down(world: &mut GameWorld, i: usize) {
         && (world.players.len() <= 1 || world.territory_at(front.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) == owner)
     { front } else { stand };
     let cell = drop_cells(world, center, 1, Some(owner)).first().copied().unwrap_or(stand);
-    let at = place_owned_resource(world, item.resource_id(), cell, None, Some(owner));
-    let drop = &mut world.dropped_items[at];
-    drop.quality = item.quality;
-    drop.maker = item.maker;
-    drop.component_id = item.component_id.or(drop.component_id);
-    drop.food = item.food;
-    drop.build_voxels = item.build_voxels;
+    place_owned_item(world, item, cell, None, Some(owner));
 }
 
 //有同类农活时带上半篮继续采摘。常规卸货与搬运共用站位预约、放下动作和交接前复核。

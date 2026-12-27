@@ -327,7 +327,7 @@ impl GameWorld {
         if node.clear_permanently { return; }
         node.clear_permanently = true;
         self.labor_requests[node.harvest_owner.unwrap() as usize].clear += 1;
-        if let Some(id) = node.reserved_by && let Some(i) = self.citizens.iter().position(|c| c.id == id) {
+        if let Some(id) = node.reserved_by && let Some(i) = self.citizens.index_of(id) {
             self.interrupt_disabled_work(i);
         }
     }

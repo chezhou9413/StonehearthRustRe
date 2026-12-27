@@ -82,8 +82,7 @@ impl GameWorld {
             let cost = node.durability;
             let quality = node.quality;
             let cell = self.harvest_drop_cell(stand, 0, 2);
-            let index = place_owned_resource(self, item.expect_text("sim.harvest.plant_must_kind"), cell, None, Some(owner));
-            self.dropped_items[index].quality = quality;
+            let index = place_owned_resource(self, item.expect_text("sim.harvest.plant_must_kind"), cell, quality, Some(owner));
             self.supply_transplant(node_id, index);
             cost
         } else {
@@ -126,6 +125,13 @@ impl GameWorld {
             } else if matches!(kind, HarvestKind::EvilRoot | HarvestKind::Bramble(_)) {
                 self.reward_titan_harvest(i, kind);
             }
+        }
+        //整棵树倒下才落枝捆，摘果、移栽和中途离开均不触发。
+        if !uproot && remove && (kind.is_tree() || timber.is_some())
+            && let Some(item) = kind.landscape(&self.resources, self.biome).and_then(|p| p.felling_product)
+        {
+            let c = &self.citizens[i];
+            self.drop_gathered_items(c.work_player(), c.cell_pos(), vec![(item, ItemQuality::Normal)]);
         }
         if harvested && kind.is_tree() && remove {
             self.drop_tree_hive(i, kind);
@@ -209,8 +215,7 @@ impl GameWorld {
         } else {
             self.harvest_drop_cell(stand, 0, 4)
         };
-        let index = place_owned_resource(self, item, p, None, Some(owner));
-        self.dropped_items[index].quality = quality;
+        place_owned_resource(self, item, p, quality, Some(owner));
         if renewable { self.extra_renewable_product(i, (item, quality)); }
         if (kind.is_tree() || timber.is_some()) && self.town(owner).has_banner(TownBannerBuff::Vitality)
             && self.resources.get(item).meta.material_mask.intersects(MaterialMask(MaterialMask::WOOD)) {
@@ -227,8 +232,7 @@ impl GameWorld {
         let (owner, stand) = (c.owner, c.cell_pos());
         for _ in 1..self.resources.careers.abundant_shearing {
             let cell = self.harvest_drop_cell(stand, 1, 5);
-            let index = place_owned_resource(self, item, cell, None, Some(owner));
-            self.dropped_items[index].quality = quality;
+            place_owned_resource(self, item, cell, quality, Some(owner));
         }
     }
 
@@ -236,8 +240,7 @@ impl GameWorld {
     pub(crate) fn drop_gathered_items(&mut self, owner: u8, stand: IVec3, items: Vec<(crate::ResourceId, ItemQuality)>) {
         for (item, quality) in items {
             let cell = self.harvest_drop_cell(stand, 1, 3);
-            let index = place_owned_resource(self, item, cell, None, Some(owner));
-            self.dropped_items[index].quality = quality;
+            place_owned_resource(self, item, cell, quality, Some(owner));
             if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
         }
     }
@@ -245,8 +248,7 @@ impl GameWorld {
     //牧场和猎场可能位于营地边界，落点按作业位置选择，物品归属跟随作业城镇。
     pub(crate) fn drop_animal_product(&mut self, owner: u8, stand: IVec3, kind: crate::ResourceId, quality: ItemQuality) {
         let cell = self.harvest_drop_cell(stand, 0, 2);
-        let index = place_owned_resource(self, kind, cell, None, Some(owner));
-        self.dropped_items[index].quality = quality;
+        place_owned_resource(self, kind, cell, quality, Some(owner));
     }
 
     //已经检查过站位，落货时再避开植株、散货和仓位。

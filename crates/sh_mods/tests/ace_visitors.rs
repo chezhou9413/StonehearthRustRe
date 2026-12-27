@@ -42,7 +42,7 @@ fn ace_visitors() -> Result<(), Box<dyn std::error::Error>> {
         assert!(db.load_qb(file)?.matrices.iter().any(|m| m.name.eq_ignore_ascii_case(matrix)), "{key}");
     }
     for path in catalog.traveler_hats.iter().flat_map(|h| h.models.iter().flatten()) { db.load_qb(path)?; }
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     world.players[0].is_camp_placed = true;
     world.players[0].online = true;

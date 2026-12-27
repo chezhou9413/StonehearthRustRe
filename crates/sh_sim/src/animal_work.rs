@@ -65,10 +65,8 @@ impl AnimalWork {
 
     //取饲料期间保护对应箱柜里的物品。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, crate::storage::ItemQuality)> {
-        match self.action {
-            Action::Fetch { source: Source::Container(id, grade), feed } => Some((id, feed, grade)),
-            _ => None,
-        }
+        let Action::Fetch { source, feed } = self.action else { return None };
+        source.box_pickup(feed)
     }
 
     //交给牧羊人的动物保留编号，领入牧场后继续使用同一编号。
@@ -176,7 +174,7 @@ fn release_target(world: &mut GameWorld, work: AnimalWork, who: u32) {
         }
     }
     if let Action::Fetch { source: Source::Ground(id), .. } = work.action
-        && let Some(d) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by == Some(who)) {
+        && let Some(d) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by == Some(who)) {
         d.reserved_by = None;
     }
 }

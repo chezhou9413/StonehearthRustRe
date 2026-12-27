@@ -71,10 +71,8 @@ impl Lighting {
 
     //已预约的箱中燃料不再分给其他工人。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        match self.phase {
-            Phase::Collect(Source::Container(id, quality), kind) => Some((id, kind, quality)),
-            _ => None,
-        }
+        let Phase::Collect(source, kind) = self.phase else { return None };
+        source.box_pickup(kind)
     }
 
     //中断取料归还预约，运输中断按原品质放回地面。

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use super::ingredients::choices;
 use crate::{CraftOrder, CraftOrderMode, GameWorld, JobId, ResolvedIngredient, ResolvedRecipe, ResourceId};
 
 //每种必须指定的原料还需要多少件。只影响选料顺序，不提前占用仓库实物。
@@ -17,7 +16,7 @@ impl SpecificInputs {
 
     //材质条件在当前资源包中只有一种合法物品时，和指定物品相同。
     fn add(&mut self, ing: &ResolvedIngredient, count: u32) {
-        if let &[id] = choices(ing) {
+        if let &[id] = ing.choices() {
             let n = self.0.entry(id).or_default();
             *n = n.saturating_add(count);
         }
@@ -25,7 +24,7 @@ impl SpecificInputs {
 
     //本批的专用件由本批配料结果单独保留，不能再给以后的工单重复保留。
     pub(super) fn release(&mut self, ing: &ResolvedIngredient, count: u32) {
-        if let &[id] = choices(ing) && let Some(n) = self.0.get_mut(&id) {
+        if let &[id] = ing.choices() && let Some(n) = self.0.get_mut(&id) {
             *n = n.saturating_sub(count);
         }
     }
@@ -47,22 +46,22 @@ impl SpecificInputs {
     }
 }
 
-//计划只在库存副本上分配物资，账面原料和指定品种分别清点。
+//多级备料共用同一份金币余额和专用件需求。
 #[derive(Default)]
-pub(crate) struct PlanInputs<'a> {
-    pub(super) accounts: HashMap<&'a str, u32>,
+pub(crate) struct PlanInputs {
+    pub(super) gold: Option<u32>,
     pub(super) specific: SpecificInputs,
 }
 
-impl PlanInputs<'_> {
+impl PlanInputs {
     //编辑已有工单时先排除原数量，再按本次预览的批次登记。
     pub(crate) fn for_town(world: &GameWorld, owner: u8, excluded: Option<u32>) -> Self {
-        Self { accounts: HashMap::new(), specific: SpecificInputs::for_town(world, owner, excluded) }
+        Self { gold: None, specific: SpecificInputs::for_town(world, owner, excluded) }
     }
 
     //预览时把待提交的配方也纳入选择，已领或已预约的专用件不重复占用。
     pub(crate) fn include(&mut self, world: &GameWorld, recipe: &ResolvedRecipe, order: Option<&CraftOrder>, batches: u32) {
-        if !recipe.ingredients.iter().any(|i| choices(i).len() == 1) { return; }
+        if !recipe.ingredients.iter().any(|i| i.choices().len() == 1) { return; }
         world.visit_order_inputs(recipe, order, batches, |ing, n| self.specific.add(ing, n));
     }
 }

@@ -122,6 +122,7 @@ pub struct JobPerkDef {
     pub description: String,
     pub buff_uri: Option<String>,
     pub show_status: bool,
+    pub retained: Option<BattleBenefits>,
     pub replaced_at: Option<u8>,
 }
 
@@ -531,6 +532,7 @@ fn parse_perk(lv: u8, p: &Value, buff: &Value, icon_path: Option<String>) -> Job
         name: p["name"].as_str().or_else(|| buff["display_name"].as_str()).map(resolve_text).unwrap_or_default(),
         description: p["description"].as_str().or_else(|| buff["description"].as_str()).map(resolve_text).unwrap_or_default(),
         buff_uri: p.get("buff_name").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        retained: None,
         show_status: !buff.is_null() && buff["invisible_to_player"] != true,
         replaced_at: None,
     }

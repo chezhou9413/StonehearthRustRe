@@ -33,12 +33,6 @@ pub(super) fn format_duration_detail(hours: f32) -> String {
     if rem < 0.5 { lang::trf("ui.character_sheet.days", &[format_args!("{days}")]) } else { lang::trf("ui.character_sheet.days_hours", &[format_args!("{days}"), format_args!("{rem:.1}")]) }
 }
 
-//从想法目录查找指定条目。
-pub(super) fn thought_def<'a>(world: &'a GameWorld, key: &str) -> Option<&'a VanillaThoughtDef> {
-    let cat = &world.resources.vanilla.as_ref()?.traits_thoughts;
-    Some(cat.get_thought(cat.find_thought(key)?))
-}
-
 //只解析词典中的品质颜色和参数，居民名、菜名按原文插入。缺少事件对象时只展示想法标题和数值。
 fn thought_description(mut template: &str, food: Option<&str>, target: Option<&str>) -> Option<egui::text::LayoutJob> {
     let mut job = egui::text::LayoutJob::default();
@@ -75,7 +69,7 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
     ui.set_max_width(320.0);
     let color = if thought.mood_delta > 0 { POS_COLOR } else { NEG_COLOR };
     ui.label(RichText::new(lang::label(&thought.label)).strong().size(14.0).color(color));
-    let def = thought_def(world, &thought.key);
+    let def = world.resources.thoughts().thought(&thought.key);
     let servings = thought.meal.as_ref().map(|m| m.servings.as_slice()).unwrap_or_default();
     let food = servings.last().map(|last| world.resources.get(last.food).serving_name());
     if let Some(def) = def.filter(|d| !d.tooltip.is_empty())
@@ -86,7 +80,7 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
     ui.separator();
 
     let delta_line = match (thought.stacks > 1, def) {
-        (true, Some(d)) if d.stackable && d.max_stacks > 1 => lang::trf("ui.character_sheet.s_mood_single_layer_layer", &[format_args!("{:+}", thought.mood_delta),
+        (true, Some(d)) if d.max_stacks > 1 => lang::trf("ui.character_sheet.s_mood_single_layer_layer", &[format_args!("{:+}", thought.mood_delta),
                 format_args!("{:+.0}", d.happiness_delta),
                 format_args!("{}", thought.stacks),
                 format_args!("{}", d.max_stacks)]),
@@ -107,7 +101,7 @@ pub(super) fn thought_tooltip_ui(ui: &mut Ui, world: &GameWorld, thought: &Thoug
     }
 
     if let Some(next_key) = &thought.next_thought {
-        let next_line = match thought_def(world, next_key) {
+        let next_line = match world.resources.thoughts().thought(next_key) {
             Some(d) => lang::trf("ui.character_sheet.due", &[format_args!("{}", d.display_name), format_args!("{:+.0}", d.happiness_delta)]),
             None => lang::tr("ui.character_sheet.turning_due_next_phase_thinking").to_owned(),
         };
@@ -148,7 +142,7 @@ pub(super) fn summary_tooltip_ui(ui: &mut Ui, world: &GameWorld, c: &Citizen, su
             format_args!("{:.0}", band.work_speed_mult(&world.resources) * 100.0),
             format_args!("{:.0}", band.move_speed_mult(&world.resources) * 100.0)])).size(12.5).color(Color32::WHITE));
 
-    let pressure = happiness_pressure(c, world.resources.vanilla.as_deref());
+    let pressure = happiness_pressure(c, world.resources.mood_rules());
     let diff = c.morale_target - c.happiness;
     let trend = if diff.abs() <= 0.1 { lang::trf("ui.character_sheet.target_mood_s_stable", &[format_args!("{:.1}", c.morale_target)]) }
         else if diff > 0.0 { lang::trf("ui.character_sheet.target_mood_going_up_about", &[format_args!("{:.1}", c.morale_target), format_args!("{:+.1}", pressure.abs())]) }

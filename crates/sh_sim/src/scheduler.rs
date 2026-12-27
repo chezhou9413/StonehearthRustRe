@@ -24,7 +24,7 @@ use crate::hauling::{self, HaulOffers, is_container_slot, reroute_cargo, reserve
 use crate::jobs::JobId;
 use crate::nav::FailureCooldowns;
 use crate::resources::{DroppedItem, HarvestNode};
-use crate::storage::CarriedItem;
+use crate::storage::{CarriedItem, ItemQuality};
 use crate::voxel_world::VoxelWorld;
 use crate::world::GameWorld;
 
@@ -307,13 +307,13 @@ pub fn step_citizens_and_jobs(
                         CitizenTask::Eat { .. } => crate::world_gameplay::dining::reseat(world, i),
                         CitizenTask::Rescue { .. } => crate::survival_tasks::reroute_rescue(world, i),
                         CitizenTask::HealPatient { .. } => crate::survival_tasks::reroute_medic(world, i),
-                        CitizenTask::ClericCare { .. } => world.citizens[i].path.clear(),
                         CitizenTask::CollectTool(_) => world.reroute_promotion(i),
                         CitizenTask::ModWork { activity, .. } => activity.reroute(world, i),
                         CitizenTask::WorkSupply(trip) => trip.reroute(world, i),
                         CitizenTask::CraftDelivery(dest) => dest.reroute(world, i),
                         //先保留整趟预约，下一次推进会重新找合法取件或交付站位。
-                        CitizenTask::HaulPickup { .. } | CitizenTask::HaulDeliver { .. } => world.citizens[i].path.clear(),
+                        CitizenTask::ClericCare { .. } | CitizenTask::HaulPickup { .. }
+                        | CitizenTask::HaulDeliver { .. } => world.citizens[i].path.clear(),
                         CitizenTask::PickingUp { slot_idx, .. } | CitizenTask::PuttingDown { slot_idx, .. } => {
                             hauling::reroute(world, i, slot_idx);
                         }
@@ -347,13 +347,13 @@ pub fn step_citizens_and_jobs(
                         // 攀爬动画骨骼向局部 -Z 偏移站在梯外，朝向必须对准墙面（-normal）
                         let desired_yaw = (-normal.x as f32).atan2(-normal.y as f32);
                         world.citizens[i].yaw =
-                            lerp_angle(world.citizens[i].yaw, desired_yaw, (dt * 16.0).min(1.0));
+                            crate::walk::lerp_yaw(world.citizens[i].yaw, desired_yaw, (dt * 16.0).min(1.0));
                     }
                 } else if flat_dist > 1e-4 {
                     climb_dir = 0;
                     let desired_yaw = delta.x.atan2(delta.z);
                     world.citizens[i].yaw =
-                        lerp_angle(world.citizens[i].yaw, desired_yaw, (dt * 11.0).min(1.0));
+                        crate::walk::lerp_yaw(world.citizens[i].yaw, desired_yaw, (dt * 11.0).min(1.0));
                 }
 
                 let dist = delta.length();
@@ -376,8 +376,7 @@ pub fn step_citizens_and_jobs(
                 }
                 if let CitizenTask::Rescue { target_citizen_id, stage: 1, .. } = world.citizens[i].task {
                     let (cid, pos, yaw) = (world.citizens[i].id, world.citizens[i].pos, world.citizens[i].yaw);
-                    if let Some(patient) = world.citizens.iter_mut().find(|c| c.id == target_citizen_id
-                        && c.is_incapacitated() && c.rescue_reserved_by == Some(cid))
+                    if let Some(patient) = world.citizens.by_id_mut(target_citizen_id).filter(|c| c.is_incapacitated() && c.rescue_reserved_by == Some(cid))
                     {
                         patient.pos = pos;
                         patient.yaw = yaw;
@@ -486,7 +485,6 @@ pub fn step_citizens_and_jobs(
             CitizenTask::Pray { statue, action, played } => {
                 crate::world_gameplay::prayer::perform(world, i, statue, action, played);
             }
-            CitizenTask::PetChat { .. } => {}
             CitizenTask::VictoryParty { next } => world.join_victory_party(i, next, pathfind_budget),
             CitizenTask::Farewell { next } => world.join_farewell(i, next, pathfind_budget),
             CitizenTask::DepartTown { .. } => world.citizens[i].set_anim(AnimState::Idle, false),
@@ -728,11 +726,8 @@ pub fn step_citizens_and_jobs(
                     }
                 }
             }
-            CitizenTask::Eat { .. }
-            | CitizenTask::Sleep { .. }
-            | CitizenTask::AwaitExit { .. }
-            | CitizenTask::Panic { .. }
-            | CitizenTask::ClericCare { .. }
+            CitizenTask::PetChat { .. } | CitizenTask::Eat { .. } | CitizenTask::Sleep { .. }
+            | CitizenTask::AwaitExit { .. } | CitizenTask::Panic { .. } | CitizenTask::ClericCare { .. }
             | CitizenTask::Fight { .. } => {}
         }
     }
@@ -868,11 +863,6 @@ pub fn step_citizens_and_jobs(
         fields::FieldJobs::empty(world.towns.len())
     };
     let has_ready_traps = world.trapping_zones.iter().any(crate::TrappingZone::needs_patrol);
-    let has_downed_ally = world
-        .citizens
-        .iter()
-        .enumerate().any(|(j, c)| c.is_incapacitated() && c.rescue_requested && c.rescue_reserved_by.is_none()
-            && crate::survival_tasks::recovery_bed(world, j).is_none());
 
     //普通派工从上次让出时间的位置接续。
     if !idle_citizens.is_empty() {
@@ -894,10 +884,10 @@ pub fn step_citizens_and_jobs(
     let mut engineer_jobs = None;
     let mut activity_stations = None;
     let mut yield_idle = false;
-    let urgent = has_downed_ally || !world.spatial.buildings.open.is_empty() || world.towns.iter().any(|town| town.town_alert);
+    let urgent = !world.spatial.buildings.open.is_empty() || world.towns.iter().any(|town| town.town_alert);
     'worker: for (slot, c_idx) in idle_citizens.into_iter().enumerate() {
-        //每轮至少给一组居民机会。急救、召回和已有预约继续在当前步内完成。
-        if !yield_idle && slot > 0 && slot % 8 == 0
+        //每轮至少给一名工人机会，召回和已有预约继续在当前步内完成。
+        if !yield_idle && slot > 0
             && world.dispatch_deadline.is_some_and(|end| std::time::Instant::now() >= end) {
             yield_idle = true;
             world.dispatch_cursor = world.dispatch_cursor.wrapping_add(slot - 1);
@@ -933,7 +923,6 @@ pub fn step_citizens_and_jobs(
             continue;
         }
         if notice.is_none() {
-            if has_downed_ally && crate::survival_tasks::try_dispatch_rescue(world, c_idx) { continue; }
             let c = &world.citizens[c_idx];
             if world.current_order(c).0 != crate::PartyOrder::None { continue; }
             let town = world.town(owner);
@@ -1244,7 +1233,7 @@ fn resolve_pending_jobs(
                 } else {
                     if let HaulSource::Ground(id) = source {
                         let retry = hauling::retry_at(world);
-                        if let Some(item) = world.dropped_items.iter_mut().find(|d| d.id == id) {
+                        if let Some(item) = world.dropped_items.by_id_mut(id) {
                             item.haul_retry_at = retry;
                         }
                     }
@@ -1487,8 +1476,11 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
     let cid = world.citizens[c_idx].id;
     match world.citizens[c_idx].task {
         CitizenTask::ModWork { slot, activity, .. } => activity.release(world, c_idx, slot),
-        CitizenTask::Planter(work) => work.release(world, cid),
-        CitizenTask::Activity(work) => work.release(world, cid),
+        CitizenTask::Planter(crate::planters::PlanterWork { id, pickup, .. })
+        | CitizenTask::Activity(crate::activities::Work { id, pickup, .. }) => {
+            crate::work_supplies::release_source(world, pickup, cid);
+            world.release_furniture(id, cid);
+        }
         CitizenTask::Alter(work) => work.release(world, cid),
         CitizenTask::Fertilize(work) => work.release(world, cid),
         CitizenTask::ConsumeNeed(work) => work.release(world, cid),
@@ -1575,10 +1567,7 @@ pub(crate) fn interrupt_citizen_task(world: &mut GameWorld, c_idx: usize, backof
     if !world.citizens[c_idx].backpack.is_empty() {
         crate::work_supplies::drop_haul_pack(world, c_idx);
     }
-    if let Some(key) = world.citizens[c_idx].carrying_reserve.take() {
-        let owner = world.citizens[c_idx].work_player();
-        *world.reserve_entry(owner, &key) += 1;
-    }
+    world.return_carried_reserve(c_idx);
     if matches!(world.citizens[c_idx].task, CitizenTask::Sleep { .. }) {
         crate::world_gameplay::sleep::finish(world, c_idx);
     }
@@ -1634,6 +1623,12 @@ pub(crate) fn adjacent_preferred_cells(terrain: &VoxelWorld, center: IVec3) -> V
         cells.push(center);
     }
     cells
+}
+
+//地面交接和农活都要求同格，或高度差不超过一格的正交邻格。
+pub(crate) fn within_reach(stand: IVec3, target: IVec3) -> bool {
+    let delta = (stand - target).abs();
+    stand == target || (delta.x + delta.z == 1 && delta.y <= 1)
 }
 
 //同格和四邻都可以交接散货，取货、送货和改派按同一范围选点。
@@ -1720,7 +1715,7 @@ pub(crate) fn drop_cells(world: &GameWorld, center: IVec3, count: usize, owner: 
 //在指定领地的空地生成物资，返回实际落地件数。
 pub(crate) fn spawn_local_drops(world: &mut GameWorld, center: IVec3, kind: ResourceId, count: usize, owner: Option<u8>) -> usize {
     let cells = drop_cells(world, center, count, owner);
-    for &cell in &cells { place_owned_resource(world, kind, cell, None, owner); }
+    for &cell in &cells { place_owned_resource(world, kind, cell, ItemQuality::Normal, owner); }
     if cells.len() < count {
         log::warn!("{}", lang::trf("sim.scheduler.yes_we_t_find_enough", &[format_args!("{center}"), format_args!("{}", cells.len()), format_args!("{count}")]));
     }
@@ -1740,24 +1735,35 @@ pub(crate) fn drop_carried_for(world: &mut GameWorld, center: IVec3, item: Carri
     let cells = drop_cells(world, center, count, None);
     for i in 0..count {
         let cell = cells.get(i).copied().unwrap_or(center);
-        let at = place_owned_resource(world, item.resource_id(), cell, None, owner);
-        let drop = &mut world.dropped_items[at];
-        drop.quality = item.quality;
-        drop.maker = item.maker;
-        drop.component_id = item.component_id.or(drop.component_id);
-        if i == 0 { drop.food = item.food; drop.build_voxels = item.build_voxels; } else { drop.food.expires_at = item.food.expires_at; }
+        let unit = if i == 0 { item } else {
+            CarriedItem { component_id: None, build_voxels: 0, ..item.unopened_unit(&world.resources) }
+        };
+        place_owned_item(world, unit, cell, None, owner);
     }
 }
 
-//先确定散货归属再通知对应工坊，避免邻城收到错误的补料通知。
+//新产出的散货先确定品质和保质期，再按实物入库。
 pub(crate) fn place_owned_resource(
     world: &mut GameWorld,
     kind: ResourceId,
     cell: IVec3,
+    quality: ItemQuality,
+    harvest_owner: Option<u8>,
+) -> usize {
+    let item = CarriedItem::fresh(world, kind, quality);
+    place_owned_item(world, item, cell, None, harvest_owner)
+}
+
+//实物属性必须在库存检查之前就位，过期食物不能按新餐篮入库。
+pub(crate) fn place_owned_item(
+    world: &mut GameWorld,
+    item: CarriedItem,
+    cell: IVec3,
     stored_slot: Option<usize>,
     harvest_owner: Option<u8>,
 ) -> usize {
-    let index = place_ground_resource(world, kind, cell, stored_slot, harvest_owner);
+    let kind = item.resource_id();
+    let index = place_ground_item(world, item, cell, stored_slot, harvest_owner);
     if stored_slot.is_none() { world.stock_ground_item(index); }
     let owner = world.drop_owner(&world.dropped_items[index]).unwrap();
     if world.dropped_items[index].stored_slot.is_none() { world.request_hauling(owner); }
@@ -1766,9 +1772,9 @@ pub(crate) fn place_owned_resource(
 }
 
 //只登记地面实体和空间索引，营地物资不触发城镇入库与补料。
-pub(crate) fn place_ground_resource(
+pub(crate) fn place_ground_item(
     world: &mut GameWorld,
-    kind: ResourceId,
+    item: CarriedItem,
     cell: IVec3,
     stored_slot: Option<usize>,
     harvest_owner: Option<u8>,
@@ -1780,16 +1786,19 @@ pub(crate) fn place_ground_resource(
         slot.occupied_by = Some(id);
         slot.reserved_by = None;
     }
-    let food = fresh_food(world, kind);
+    let kind = item.resource_id();
+    let component_id = item.component_id.or_else(|| {
+        if world.resources.get(kind).tracked_object { std::num::NonZeroU32::new(id) } else { None }
+    });
     world.spatial.layout.items += 1;
     world.dropped_items.push(DroppedItem {
-        component_id: if world.resources.get(kind).tracked_object { std::num::NonZeroU32::new(id) } else { None },
+        component_id,
         id,
         kind,
-        quality: crate::storage::ItemQuality::Normal,
-        maker: None,
-        food,
-        build_voxels: 0,
+        quality: item.quality,
+        maker: item.maker,
+        food: item.food,
+        build_voxels: item.build_voxels,
         cell,
         pos,
         stored_slot,
@@ -1804,7 +1813,7 @@ pub(crate) fn place_ground_resource(
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     let index = world.dropped_items.len() - 1;
     if let Some(cargo) = world.spatial.cargo.get_mut() {
-        cargo.add(index, &world.dropped_items[index], &world.stockpile_slots);
+        cargo.add(index, &world.dropped_items[index], &world.stockpile_slots, &world.resources);
     }
     index
 }
@@ -1896,16 +1905,6 @@ pub(crate) fn release_plot_lock(plots: &mut [FarmPlotCell], plot_idx: usize, cit
     if let Some(plot) = plots.get_mut(plot_idx) {
         ironvoxel::ai::release(&mut plot.reserved_by, citizen_id);
     }
-}
-
-fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
-    let mut diff = (b - a) % std::f32::consts::TAU;
-    if diff > std::f32::consts::PI {
-        diff -= std::f32::consts::TAU;
-    } else if diff < -std::f32::consts::PI {
-        diff += std::f32::consts::TAU;
-    }
-    a + diff * t
 }
 
 

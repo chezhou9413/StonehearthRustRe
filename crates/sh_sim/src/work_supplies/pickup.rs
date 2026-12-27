@@ -8,33 +8,20 @@ use glam::IVec3;
 pub(super) struct Shortage {
     pub(super) row: usize,
     pub(super) shortage: u32,
-    cell: Option<IVec3>,
-    offer: Option<Offer>,
+    pub(super) offer: Option<Offer>,
 }
 
 impl Shortage {
-    //可替换的实物按实际货源定位。
-    pub(super) fn physical(row: usize, shortage: u32, offer: Option<Offer>) -> Self {
-        Self { row, shortage, cell: offer.map(|s| s.cell), offer }
-    }
-
-    //账本原料必须前往本城营地。
-    pub(super) fn camp(row: usize, shortage: u32, cell: Option<IVec3>) -> Self {
-        Self { row, shortage, cell, offer: None }
-    }
-
     //只有界面需要展示名称，派工和实际领料只检查能否完成。
     fn issue(self, world: &GameWorld, rec: &ResolvedRecipe) -> Option<PickupIssue> {
-        let cell = self.cell?;
+        let offer = self.offer?;
         let label = rec.ingredients[self.row].label.clone();
-        let (source, target) = if let Some(offer) = self.offer {
-            let name = &world.resources.get(offer.kind).display_name;
-            match offer.source {
-                Source::Ground(id) => (name.clone(), PickupTarget::Ground(id)),
-                Source::Container(id, _) => (lang::trf("sim.work_supplies.storage_cabinet", &[format_args!("{name}")]), PickupTarget::Container(id)),
-            }
-        } else { (lang::tr("sim.work_supplies.camps").to_owned(), PickupTarget::Camp) };
-        Some(PickupIssue { label, source, cell, target, shortage: self.shortage })
+        let name = &world.resources.get(offer.kind).display_name;
+        let source = match offer.source {
+            Source::Ground(_) => name.clone(),
+            Source::Container(..) => lang::trf("sim.work_supplies.storage_cabinet", &[format_args!("{name}")]),
+        };
+        Some(PickupIssue { label, source, cell: offer.cell, target: offer.source.target(), shortage: self.shortage })
     }
 }
 
@@ -43,7 +30,16 @@ impl Shortage {
 pub enum PickupTarget {
     Ground(u32),
     Container(u32),
-    Camp,
+}
+
+impl Source {
+    //工坊、牧场和医护都按实际货源定位。
+    pub(crate) fn target(self) -> PickupTarget {
+        match self {
+            Self::Ground(id) => PickupTarget::Ground(id),
+            Self::Container(id, _) => PickupTarget::Container(id),
+        }
+    }
 }
 
 //工单与配方页面共用的断路提示，地图只定位一处实际可补料的位置。
@@ -126,7 +122,7 @@ impl GameWorld {
         let Some(stock) = stock else { return Access::Ready };
         match self.local_inputs(stock, start, &rec.ingredients, order) {
             Ok(_) => Access::Ready,
-            Err(lack) if lack.cell.is_some() => Access::Blocked(lack),
+            Err(lack) if lack.offer.is_some() => Access::Blocked(lack),
             Err(_) => Access::NoSupply,
         }
     }
@@ -147,11 +143,10 @@ impl GameWorld {
             regions.push(region);
             match self.area_access(owner, rec, order, stock.filter(|_| !collecting), start) {
                 Access::Ready => return Access::Ready,
-                Access::NoBench => {}
                 //有空台时优先提示缺少的原料，只有所有可达台面都有人时才提示等待。
                 Access::Preparing if matches!(result, Access::NoBench | Access::Busy) => result = Access::Preparing,
                 Access::Busy if matches!(result, Access::NoBench) => result = Access::Busy,
-                Access::Preparing | Access::Busy => {}
+                Access::NoBench | Access::Preparing | Access::Busy => {}
                 found if !matches!(result, Access::Blocked(_)) => result = found,
                 _ => {}
             }

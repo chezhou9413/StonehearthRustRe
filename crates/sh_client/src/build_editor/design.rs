@@ -56,7 +56,10 @@ impl BuildingDraft {
         plan.transform(0, site.origin);
         let mut draft = Self::default();
         draft.template_name.clone_from(&site.name);
-        draft.base_ground_y = (!site.voxels.is_empty()).then_some(plan.ground);
+        //模板可能在房间下铺了地基或台阶，剖视从实际首层楼板开始。
+        draft.base_ground_y = (!site.voxels.is_empty()).then(|| site.voxels.iter()
+            .filter(|v| v.kind == BuildVoxelKind::Floor && v.world_cell.y >= plan.ground)
+            .map(|v| v.world_cell.y).min().unwrap_or(plan.ground));
         draft.layout = Layout {
             tiles: plan.tiles.into_iter().collect(),
             walls: plan.walls,

@@ -409,7 +409,7 @@ fn draw_dev_inspector(
                     state.dev_units.feedback(ui);
                     match selected {
                         Some(SelectedTarget::Citizen(id)) => {
-                            if let Some(c) = world.citizens.iter().find(|c| c.id == id) {
+                            if let Some(c) = world.citizens.by_id(id) {
                                 ui.label(
                                     RichText::new(lang::trf("ui.dev_tools.citizens_lv", &[format_args!("{id}"),
                                         format_args!("{}", c.name),
@@ -458,7 +458,7 @@ fn draw_dev_inspector(
                             }
                         }
                         Some(SelectedTarget::Building(id)) => {
-                            if let Some(b) = world.buildings.iter().find(|b| b.id == id) {
+                            if let Some(b) = world.building(id) {
                                 ui.label(
                                     RichText::new(lang::trf("ui.dev_tools.buildings", &[format_args!("{id}"), format_args!("{}", b.name)]))
                                         .strong()

@@ -100,27 +100,37 @@ impl HostileUnit {
         self.kind.special_range()
     }
 
-    //编队指定专属模板时，同步替换通用出场属性和外观引用。
-    pub(crate) fn assign_template(&mut self, def: &MonsterTuningDef, worth: u32, mode: GameModeKind, data: &VanillaData) {
-        self.template = Some(def.key.clone());
-        (self.max_hp, self.armor, self.stats) = EnemyStats::evaluate(self.kind, self.id, def, worth, mode, data);
-        self.hp = self.max_hp;
-    }
 }
 
 //战斗、狩猎和人物面板共用当前穿戴与职业等级。
 impl GameWorld {
-    //普通敌军采用遭遇模板，泰坦和触手保留剧情专用的生命和伤害流程。
-    pub(crate) fn monster_tuned_stats(&self, kind: MonsterKind, template: Option<&str>, id: u32, worth: u32) -> (f32, f32, EnemyStats) {
+    //以最终模板和编号一次确定初始战斗属性、装备和奖励。
+    pub(crate) fn make_hostile(&mut self, kind: MonsterKind, pos: [f32; 3], score: u32, template: Option<String>) -> HostileUnit {
+        let id = self.alloc_entity_id();
+        self.hostile_with_id(id, kind, pos, score, template)
+    }
+
+    //部分出击任务在分配兵种时就占用了编号，沿用该编号生成实体。
+    pub(crate) fn hostile_with_id(&self, id: u32, kind: MonsterKind, pos: [f32; 3], score: u32, template: Option<String>) -> HostileUnit {
         let data = self.resources.vanilla.as_ref().expect_text("sim.combat.enemy_needs_monster_template_go");
-        match kind {
+        let (hp, armor, stats) = match kind {
             MonsterKind::TitanGary => (500.0, 0.0, EnemyStats::default()),
             MonsterKind::BuildingTentacle => (data.tentacles.siege.health, 0.0, EnemyStats::default()),
             MonsterKind::SnaringTentacle => (data.tentacles.trap.health, 0.0, EnemyStats::default()),
             _ => {
-                let key = template.or_else(|| kind.tuning_key()).expect_text("sim.combat.average_enemy_lacks_battle_template");
-                EnemyStats::evaluate(kind, id, &data.monsters_gm.monsters[key], worth, self.game_mode, data)
+                let key = template.as_deref().or_else(|| kind.tuning_key()).expect_text("sim.combat.average_enemy_lacks_battle_template");
+                EnemyStats::evaluate(kind, id, &data.monsters_gm.monsters[key], score, self.game_mode, data)
             }
+        };
+        HostileUnit {
+            id, kind, pos, yaw: 0.0, hp, max_hp: hp, attack_cd: 0.5,
+            target_citizen: None, siege_aim: None, raiding: false, spawn_pos: pos,
+            wave_id: 0, target_town: None, camp_id: None, healing_target: None,
+            custom_name: None, anim_time: 0.0, moving: false, attack_anim_timer: 0.0,
+            melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
+            template, guard: None, armor, stats, buffs: Default::default(),
+            carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0,
+            retreat_goal: None, repath_timer: 0.0, path: Default::default(),
         }
     }
 

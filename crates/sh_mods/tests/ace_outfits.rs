@@ -9,7 +9,7 @@ use sh_sim::mod_combat::Unit;
 fn ace_outfits() {
     let db = common::ace_assets().unwrap();
     drinks(&db);
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     world.spawn_single_citizen(0, "试衣".to_owned(), "工人".to_owned()).unwrap();
     let i = world.citizens.len() - 1;
@@ -197,7 +197,7 @@ fn seasons(world: &GameWorld) {
 
 //固定升级抽签的结果，分别覆盖半退、醉酒、自然宿醉与主动醒酒。
 fn drinks(db: &sh_assets::AssetDatabase) {
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     let id = w.spawn_single_citizen(0, "酒馆".to_owned(), "工人".to_owned()).unwrap();
     let unit = Unit::citizen(id);
@@ -256,7 +256,7 @@ fn drinks(db: &sh_assets::AssetDatabase) {
 fn outdoor_weather(db: &sh_assets::AssetDatabase) {
     use sh_assets::vanilla::{orc_war::Role, raids::PartyRole, weather::exposure::Kind};
     use glam::IVec3;
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(20, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(20, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     let orc = "orcs/footman";
     let golem = "stonehearth_ace:monsters:forest:little_iron_golem";

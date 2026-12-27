@@ -127,13 +127,12 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
-    //互换的货物均送到对方旗帜附近，保留物品自身的全部状态。
-    fn receive_trade(&mut self, owner: u8, items: Vec<CarriedItem>) {
+    //货架销售和城镇互换都将原件交到收货方旗帜附近。
+    pub(crate) fn receive_trade(&mut self, owner: u8, items: Vec<CarriedItem>, radius: [i32; 2]) {
         if items.is_empty() { return; }
-        let radius = self.resources.vanilla.as_ref().expect_text("sim.player_trade.camps_loaded_material_delivered_range").embark.pack_radius;
         let cells = self.landing_cells(owner, radius);
         for (item, cell) in items.into_iter().zip(cells.into_iter().cycle()) {
-            self.place_trade_item(owner, cell, item);
+            crate::scheduler::place_owned_item(self, item, cell, None, Some(owner));
         }
     }
 
@@ -156,8 +155,10 @@ impl GameWorld {
             let (a, b) = Plan::exchange(self, plan.from, plan.to);
             self.set_player_gold(from, plan.from_gold);
             self.set_player_gold(to, plan.to_gold);
-            self.receive_trade(to, a);
-            self.receive_trade(from, b);
+            let radius = self.resources.vanilla.as_ref()
+                .expect_text("sim.player_trade.camps_loaded_material_delivered_range").embark.pack_radius;
+            self.receive_trade(to, a, radius);
+            self.receive_trade(from, b, radius);
             self.ledger.mark_dirty();
             self.equipment_dirty = true;
             self.refresh_player_summaries();

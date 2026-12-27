@@ -2,7 +2,7 @@ use glam::Vec3;
 use sh_sim::{AnimState, ConnectedPlayer, GameWorld};
 
 use super::{Pose, RenderMotion, rider_root, riding::Ride};
-use sh_sim::walk::{WalkPose, mount::MountPose};
+use sh_sim::walk::{WalkPose, lerp_yaw, mount::MountPose};
 
 //步行和骑乘共用同一个人物与名牌，只有远端上鞍时需要缓存飞行采样。
 pub(super) struct Ghost {
@@ -49,8 +49,7 @@ impl RenderMotion {
             let pose = &mut ghost.pose;
             let step = (feet - pose.pos) * t;
             pose.pos += step;
-            let turn = walk.yaw - pose.yaw;
-            pose.yaw += turn.sin().atan2(turn.cos()) * t;
+            pose.yaw = lerp_yaw(pose.yaw, walk.yaw, t);
             //攀爬动作只随实际升降推进，停在梯中时保持抓梯姿势。
             if walk.climbing {
                 let descending = if step.y.abs() > dt * 0.05 {

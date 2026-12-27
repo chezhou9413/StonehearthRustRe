@@ -24,7 +24,7 @@ mod renewal;
 pub use fields::FieldLayout;
 pub use renewal::CropRenewal;
 
-// 资源物品大类（兼容旧堆场简类，完整分类由 MaterialMask 承担）
+//任务和仓储界面使用的大类，详细的材质匹配由 MaterialMask 负责。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResourceCategory {
     Wood,
@@ -34,19 +34,7 @@ pub enum ResourceCategory {
     Other,
 }
 
-impl ResourceCategory {
-    pub fn from_str_loose(s: &str) -> Self {
-        match s.to_ascii_lowercase().as_str() {
-            "wood" => Self::Wood,
-            "stone" => Self::Stone,
-            "fiber" => Self::Fiber,
-            "food" => Self::Food,
-            _ => Self::Other,
-        }
-    }
-}
-
-// 数据驱动资源 ID（2 字节 Copy 句柄，热路径 O(1) 零分配索引）
+//物品在本次加载的目录中的索引。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct ResourceId(pub u16);
 
@@ -222,7 +210,7 @@ impl ResourceCatalog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct CropId(pub u16);
 
-// 单个作物的 JSON 数据定义（从 all_crops.json + initial_crops.json + *_crop.json 加载）
+//单个作物的种植条件、生长周期和收获数据。
 #[derive(Debug, Clone)]
 pub struct CropDef {
     pub id: CropId,
@@ -252,7 +240,6 @@ pub struct CropDef {
     //收获后从指定的生长阶段重新计时，不需要再次播种。
     pub post_harvest_stage: Option<u8>,
     pub level_requirement: u8,
-    pub is_initial_default: bool,
     //空产物阶段的下标，成熟后没有模型变化的阶段也逐次计时。
     pub rot_stage: Option<u8>,
     pub model_scale: f32,
@@ -544,16 +531,6 @@ fn check_order<'a>(
     Ok(())
 }
 
-//种植清单支持布尔键值表和字符串数组，禁用项不计入可选范围。
-pub(crate) fn collect_initial_crops(value: &Value, keys: &mut impl Extend<String>) {
-    match value {
-        Value::Object(entries) => keys.extend(entries.iter().filter(|(_, v)| v.as_bool() == Some(true))
-            .map(|(k, _)| k.clone())),
-        Value::Array(entries) => keys.extend(entries.iter().filter_map(Value::as_str).map(str::to_owned)),
-        _ => {}
-    }
-}
-
 impl CropCatalog {
     //休眠株没有计时器，重载和读档时必须保持同样的结果季。
     fn renewal_seasons(&self) -> impl Iterator<Item = (CropId, [bool; 4])> + '_ {
@@ -564,14 +541,7 @@ impl CropCatalog {
     pub(crate) fn load(reader: &TableReader<'_>,
         constants: &crate::vanilla::constants::VanillaConstants) -> crate::error::Result<Self> {
         let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
-        let mut initial_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let init_doc = registry.load_merged_json(vfs, "stonehearth:farmer:initial_crops")?;
-        if let Some(map) = init_doc.get("crops_by_kingdom").and_then(|v| v.as_object())
-        {
-            for list in map.values() { collect_initial_crops(list, &mut initial_keys); }
-        }
-
-        let mut candidates: Vec<(i32, String, String, u8, bool)> = Vec::new();
+        let mut candidates = Vec::new();
         let doc = registry.load_merged_json(vfs, "stonehearth:farmer:all_crops")?;
         {
             let map = doc["crops"].as_object()
@@ -591,8 +561,7 @@ impl CropCatalog {
                     Some(n) => n.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(||
                         AssetError::Definition(lang::trf("assets.defs.crops_value_requirement_must_integers", &[format_args!("{key}")])))?,
                 };
-                let is_init = initial_keys.is_empty() || initial_keys.contains(key);
-                candidates.push((ord, key.clone(), crop_uri.to_string(), lv, is_init));
+                candidates.push((ord, key.clone(), crop_uri.to_string(), lv));
             }
         }
         candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -600,7 +569,7 @@ impl CropCatalog {
         let mut items = Vec::new();
         let mut key_to_id = HashMap::new();
 
-        for (ord, key, uri, level_requirement, is_initial_default) in candidates {
+        for (ord, key, uri, level_requirement) in candidates {
             let row = &doc["crops"][&key];
             let giant = row.get("sh_core:giant").map(|r| GiantCrop::read(r, &key, resources)).transpose()?;
             let pollinatable = row.get("pollinatable").map(|v| v.as_bool()
@@ -696,7 +665,6 @@ impl CropCatalog {
                 renewal,
                 post_harvest_stage,
                 level_requirement,
-                is_initial_default,
                 rot_stage,
                 model_scale,
                 ridge_y_offset,

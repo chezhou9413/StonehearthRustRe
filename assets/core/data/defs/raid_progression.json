@@ -1,0 +1,6 @@
+{
+  "sh_core:raid_progression": {
+    "tier_days": [0, 3, 6, 10, 15, 21, 28, 36, 45],
+    "rest_hours": 12
+  }
+}

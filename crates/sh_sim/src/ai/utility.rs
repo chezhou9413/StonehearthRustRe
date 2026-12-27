@@ -6,8 +6,8 @@ pub struct TaskUtilityBand(pub f32);
 
 impl TaskUtilityBand {
     pub const INCAPACITATED: f32 = 1.00;
+    pub const RESCUE_ALLY: f32 = 0.98;
     pub const COMBAT_OR_STARVING: f32 = 0.95;
-    pub const RESCUE_ALLY: f32 = 0.88;
     pub const EXHAUSTED_SLEEP: f32 = 0.82;
     pub const HUNGRY_MEAL: f32 = 0.72;
     pub const JOB_SPECIALTY: f32 = 0.55;
@@ -23,11 +23,10 @@ pub fn active_task_band(task: &CitizenTask) -> f32 {
         | CitizenTask::Dance { .. } | CitizenTask::VictoryParty { .. } | CitizenTask::Farewell { .. }
         | CitizenTask::AdmireFire { .. } => TaskUtilityBand::IDLE_SOCIAL,
         CitizenTask::Fight { .. } | CitizenTask::Panic { .. } | CitizenTask::Teleport { .. }
-        | CitizenTask::DepartTown { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
+        | CitizenTask::DepartTown { .. } | CitizenTask::Promoting { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
         CitizenTask::Rescue { .. } => TaskUtilityBand::RESCUE_ALLY,
         CitizenTask::Sleep { .. } | CitizenTask::SeekBed { .. } => TaskUtilityBand::EXHAUSTED_SLEEP,
         CitizenTask::ConsumeNeed(_) | CitizenTask::Eat { .. } | CitizenTask::SeekFood { .. } => TaskUtilityBand::HUNGRY_MEAL,
-        CitizenTask::Promoting { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
         CitizenTask::CollectTool(_) | CitizenTask::CollectGear(_) | CitizenTask::AnimalWork(_) | CitizenTask::WorkSupply(_) | CitizenTask::CraftWork { .. }
         | CitizenTask::CraftHandling(_) | CitizenTask::CraftDelivery(_) | CitizenTask::ModWork { .. }
         | CitizenTask::FarmWork { .. } | CitizenTask::DropHarvest { .. }

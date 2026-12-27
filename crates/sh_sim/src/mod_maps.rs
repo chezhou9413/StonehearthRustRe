@@ -82,7 +82,7 @@ impl GameWorld {
             || !self.players.iter().any(|p| p.player_id == owner && p.is_camp_placed)
             || self.mod_state.maps.iter().any(|l| l.owner == owner && l.action == action)
             || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)
-                || !self.citizens.iter().any(|c| c.id == *id && self.can_leave_town(owner, c)))
+                || !self.citizens.by_id(*id).is_some_and(|c| self.can_leave_town(owner, c)))
             || !self.citizens.iter().any(|c| c.owner == owner && !ids.contains(&c.id)
                 && !self.is_temporary_ally(c) && c.race != crate::CitizenRace::Construct) {
             return None;

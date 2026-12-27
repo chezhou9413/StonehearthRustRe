@@ -53,7 +53,6 @@ pub struct VanillaConstants {
     pub days_per_month: u8,
     pub months_per_year: u8,
     pub start_year: u32,
-    pub encounter_day_offset: i32,
     pub start_hour: f32,
     pub sunrise_start: f32,
     pub sunrise_hour: f32,
@@ -131,7 +130,6 @@ impl VanillaConstants {
             days_per_month: 7,
             months_per_year: 12,
             start_year: 1000,
-            encounter_day_offset: 0,
             start_hour: 8.0,
             sunrise_start: 5.0,
             sunrise_hour: 6.0,
@@ -238,10 +236,6 @@ impl VanillaConstants {
         if let Some(m) = doc.get("months_per_year").and_then(|v| v.as_u64()) {
             self.months_per_year = m.max(1) as u8;
         }
-        let start = |key: &str| doc["start"][key].as_u64().and_then(|v| i32::try_from(v).ok())
-            .ok_or_else(|| crate::error::AssetError::Definition(format!("日历起点 start.{key} 必须是非负整数")));
-        self.encounter_day_offset = (self.season_transition.duration / 24.0) as i32
-            - (start("month")? * i32::from(self.days_per_month) + start("day")?);
         if let Some(y) = doc.pointer("/start/year").and_then(|v| v.as_u64()) {
             self.start_year = y as u32;
         }

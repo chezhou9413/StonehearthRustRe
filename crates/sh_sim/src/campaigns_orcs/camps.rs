@@ -56,22 +56,38 @@ impl GameWorld {
         Some(members)
     }
 
-    //由营地和袭扰队共用，首领依实体编号区分，避免同类驻军的死亡推进剧情。
-    pub(crate) fn place_khan_units(&mut self, owner: u8, tier: Tier, wave: u32, members: Vec<(Role, [f32; 3])>, rules: &Rules) -> u32 {
+    //营地和袭扰队在最终落点直接创建，按实体编号登记角色与首领。
+    pub(crate) fn place_khan_units(&mut self, owner: u8, tier: Tier, camp: Option<u32>, members: Vec<(Role, [f32; 3])>, rules: &Rules) -> u32 {
         let worth = self.town(owner).scores.net_worth();
         let home = self.player_camp(owner);
+        if camp.is_none() { self.wave_counter += 1; }
         let mut leader = None;
-        let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_orcs.orcs_need_monster_template");
-        for (h, (role, pos)) in self.hostiles.iter_mut().filter(|h| h.wave_id == wave).zip(members) {
+        for (i, (role, pos)) in members.into_iter().enumerate() {
+            let template = Some(rules.units[&role].template.clone());
+            let h = if let Some(id) = camp {
+                let mut h = self.make_hostile(kind(role), pos, worth, template);
+                h.station_at_camp(owner, self.wave_counter, id, i, home);
+                h
+            } else {
+                let mut h = self.raid_member(Some(owner), kind(role), pos, worth, template, i);
+                h.yaw = (home.x - pos[0]).atan2(home.z - pos[2]);
+                h
+            };
             leader.get_or_insert(h.id);
-            let unit = &rules.units[&role];
-            h.pos = pos;
-            h.spawn_pos = pos;
-            h.yaw = (home.x - pos[0]).atan2(home.z - pos[2]);
-            h.assign_template(&data.monsters_gm.monsters[&unit.template], worth, self.game_mode, data);
             self.towns[owner as usize].story.khan.units.insert(h.id, (role, tier));
+            self.hostiles.push(h);
         }
         leader.expect_text("sim.campaigns_orcs.s_least_one_member_battle")
+    }
+
+    //战役和模组共用营地部件与物资，驻军位置由各自的编队决定。
+    pub(crate) fn finish_khan_camp(&mut self, owner: u8, tier: Tier, id: u32,
+        members: Vec<(Role, [f32; 3])>, rules: &Rules) -> u32 {
+        let boss = self.place_khan_units(owner, tier, Some(id), members, rules);
+        self.install_raid_stores(id, CampKind::Khan(tier));
+        self.enemy_camps.last_mut().unwrap().props = rules.camps[&tier].props.iter().map(prop).collect();
+        self.scout_camp(id);
+        boss
     }
 
     //兵营、物资与宝箱各自使用营地部件的偏移。
@@ -87,13 +103,9 @@ impl GameWorld {
             log::warn!("{}", lang::trf("sim.campaigns_orcs.connected_ground_military_presence_building", &[format_args!("{}", spec.name)]));
             return;
         };
-        let guards = members.iter().map(|&(role, _)| (kind(role), None)).collect();
-        let id = self.place_enemy_camp(owner, CampKind::Khan(tier), &spec.name, center, guards);
-        let camp = self.enemy_camps.last_mut().unwrap();
-        camp.props = spec.props.iter().map(prop).collect();
-        camp.peaceful_truce = spec.neutral;
-        let boss = self.place_khan_units(owner, tier, self.wave_counter, members, rules);
-        self.scout_camp(id);
+        let id = self.begin_enemy_camp(owner, CampKind::Khan(tier), &spec.name, center);
+        self.enemy_camps.last_mut().unwrap().peaceful_truce = spec.neutral;
+        let boss = self.finish_khan_camp(owner, tier, id, members, rules);
         let state = &mut self.towns[owner as usize].story.khan;
         state.boss = Some(boss);
         state.camp = Some(id);

@@ -29,7 +29,7 @@ pub struct WorldDomainSnapshot {
     mod_battle: crate::mod_combat::State,
     work_cooldowns: std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>,
     pub(crate) mod_text: std::collections::BTreeMap<String, String>,
-    crafted_items: HashMap<String, u32>,
+    crafted_items: std::collections::BTreeMap<String, u32>,
     maker_names: Vec<crate::storage::ItemAuthor>,
     props: Vec<WorldProp>,
     harvest_nodes: Vec<HarvestNode>,

@@ -11,7 +11,7 @@ use sh_sim::{CitizenTask, EmbarkConfig, GameWorld, VoxelMaterial, calendar::FIXE
 #[ignore = "需要本地媒体包和已构建的 sh_core.dll"]
 fn meals_after_ladder() -> Result<(), Box<dyn std::error::Error>> {
     let db = core_assets()?;
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     let mut scripts = ModRuntime::load(&db);
     scripts.fire_world_init(&mut world);

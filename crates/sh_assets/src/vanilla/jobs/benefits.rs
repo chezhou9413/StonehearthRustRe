@@ -90,6 +90,12 @@ impl JobBenefits {
                         let last = if perk["type"] == "apply_chained_buff" {
                             Some(buff_field(perk, "last_buff")?)
                         } else { None };
+                        //可随老兵保留且离职时不移除的训练只带走属性，不带走技能和光环。
+                        if buff["reembarkable"] == true && perk["demote_fn"].is_null() && buff["modifiers"].is_object() {
+                            let mut retained = BattleBenefits::NONE;
+                            retained.apply_stats(&buff, uri)?;
+                            entries[index].retained = Some(retained);
+                        }
                         //同名天赋可能授予不同效果。按增益标识和独占类别替换，缺失的前级不会倒扣数值。
                         let same_group = |old: &Value| buff["unique_in_category"] == true
                             && buff["category"].is_string() && old["category"] == buff["category"];

@@ -130,9 +130,12 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
         Store::Zone(zone) => zone.name.clone(),
         Store::Box(f, _) => assets.catalog.get(&f.uri).map_or_else(|| f.uri.clone(), |entry| entry.display_name.clone()),
     };
-    if fuel.is_some() {
+    if let Some(bin) = fuel {
+        let rule = &world.resources.fuels[&bin.station];
+        let batches = bin.units(rule) / u32::from(rule.per_use);
         title.push_str(" · ");
-        title.push_str(lang::tr("ui.hud.fuel"));
+        if batches == 0 { title.push_str(lang::tr("ui.hud.fuel_shortage")); }
+        else { title.push_str(&lang::trf("ui.hud.fuel_batches_left", &[format_args!("{batches}")])); }
     } else if single && own {
         title.push_str(&format!("（{}）", selected.map_or(lang::tr("ui.hud.selection"), |cat| cat.display_name.as_str())));
     } else if let Some((f, st)) = linkable && st.link_group.is_some() {

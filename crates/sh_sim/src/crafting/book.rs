@@ -59,8 +59,7 @@ impl RecipeBook {
             for job in JobId::crafters(resources) {
                 for rec in &jobs[kingdom][job.index()].rows {
                     for ing in &rec.ingredients {
-                        let exact = if ing.currency { catalog.and_then(|c| c.currency) } else { ing.exact_res };
-                        for &id in ing.candidates.as_deref().unwrap_or(exact.as_slice()) {
+                        for &id in ing.matcher.items() {
                             let list = &mut users[id.0 as usize];
                             if list.last() != Some(&job) { list.push(job); }
                         }
@@ -85,7 +84,6 @@ impl ResolvedRecipe {
         self.ingredients == other.ingredients && self.produces == other.produces
             && self.unattended_times == other.unattended_times && self.variable_yields == other.variable_yields
             && self.workshop_uri == other.workshop_uri && self.talisman_job == other.talisman_job
-            && self.output_key == other.output_key && self.reserve_yield == other.reserve_yield
     }
 }
 
@@ -110,7 +108,7 @@ impl GameWorld {
     pub(crate) fn learnable_recipe_job(&self, owner: u8, id: &str) -> Option<JobId> {
         let kingdom = self.player_kingdom(owner);
         JobId::crafters(&self.resources).find(|&job| self.recipe_book.get(kingdom, job, id)
-            .is_some_and(|r| r.manual_unlock && r.source_id.is_some() && self.job_definition(owner, job).is_some()))
+            .is_some_and(|r| r.manual_unlock && self.job_definition(owner, job).is_some()))
     }
 
     //界面只借用当前城镇可见的配方，搜索时不复制图标路径和原料列表。
@@ -119,11 +117,20 @@ impl GameWorld {
             .map(AsRef::as_ref).filter(move |r| self.recipe_unlocked(owner, r))
     }
 
+    //搜索时说明本王国尚未选择的晋升路线会解锁哪些试炼材料，不开放下单权限。
+    pub fn trial_recipes(&self, owner: u8, job: JobId) -> impl Iterator<Item = (&ResolvedRecipe, usize)> {
+        let trials = &self.town_trials(owner).trials;
+        self.recipe_book.jobs[self.player_kingdom(owner) as usize][job.index()].rows.iter()
+            .map(AsRef::as_ref).filter(move |r| r.manual_unlock && !self.recipe_unlocked(owner, r))
+            .filter_map(move |r| trials.iter().position(|paths| paths.iter()
+                .any(|trial| trial.rewards.on_choice.contains(&r.id))).map(|i| (r, i + 2)))
+    }
+
     //开发者工具只列房主所属王国能够手动学习且尚未获得的配方。
     pub fn dev_locked_recipes(&self) -> impl Iterator<Item = &ResolvedRecipe> {
         self.recipe_book.jobs[self.player_kingdom(0) as usize].iter()
             .flat_map(|job| &job.rows).map(AsRef::as_ref)
-            .filter(|r| r.manual_unlock && r.source_id.is_some() && self.job_definition(0, r.job).is_some()
+            .filter(|r| r.manual_unlock && self.job_definition(0, r.job).is_some()
                 && !self.town(0).unlocked_recipes.contains(&r.id))
     }
 

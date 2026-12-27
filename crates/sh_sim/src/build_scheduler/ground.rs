@@ -5,13 +5,22 @@ use crate::nav::FailureCooldowns;
 use crate::{BuildWorkKind, CitizenTask, ConstructionPhase, ConstructionSite, GameWorld, VoxelMaterial};
 
 impl GameWorld {
-    //地基用土随建筑保管，拆除时原位回填，避免反复开工采出同一块矿。
+    //地基随建筑保留原地貌，拆除时原位回填。
     pub(crate) fn clear_building_cell(&mut self, index: usize, cell: IVec3) -> bool {
         let mat = self.terrain.get(cell.x, cell.y, cell.z);
         if mat.is_air() || mat == VoxelMaterial::Bedrock || !self.set_terrain_voxel(cell, VoxelMaterial::Air) {
             return false;
         }
         if mat.is_solid() { self.buildings[index].original_ground.push((cell, mat as u8)); }
+        true
+    }
+
+    //仅第一次挖开天然地层时结算产物，回填和人工铺设的地块已有地形差分。
+    pub(super) fn excavate_building_cell(&mut self, index: usize, cell: IVec3, worker: usize) -> bool {
+        let mat = self.terrain.get(cell.x, cell.y, cell.z);
+        let natural = mat.is_solid() && !self.voxel_diffs.contains_key(&cell);
+        if !self.clear_building_cell(index, cell) { return false; }
+        if natural { self.drop_excavation_yield(cell, worker, mat); }
         true
     }
 
@@ -111,14 +120,14 @@ fn next_road_cut(world: &GameWorld, site: &ConstructionSite, cell: IVec3, start:
     Some((reachable(stand)?, stand, path))
 }
 
-//挖出的土留在工地。修路时直接预约下一格，避免逐格回城等派工。
+//修路时直接预约下一格，避免逐格回城等派工。
 pub(super) fn finish_cut(world: &mut GameWorld, site_id: u32, idx: usize, worker: usize, budget: &mut usize) -> bool {
     let Some(index) = world.building_index(site_id) else { return false; };
     let cut = &mut world.buildings[index].excavation[idx];
     let cell = cut.cell;
     cut.done = true;
     cut.reserved_by = None;
-    if !world.clear_building_cell(index, cell) { return false; }
+    if !world.excavate_building_cell(index, cell, worker) { return false; }
     world.record_excavation(cell, worker);
 
     let site = &world.buildings[index];

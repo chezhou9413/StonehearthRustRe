@@ -115,8 +115,7 @@ impl GameWorld {
             if left <= 0.0 { self.stop_pasture_chat(i); }
             return;
         }
-        let Some(ci) = self.citizens.iter().position(|c| c.id == friend
-            && matches!(c.task, CitizenTask::PetChat { pet_id } if pet_id == a.id)) else {
+        let Some(ci) = self.citizen_index_if(friend, |c| matches!(c.task, CitizenTask::PetChat { pet_id } if pet_id == a.id)) else {
             self.stop_pasture_chat(i);
             return;
         };

@@ -25,7 +25,7 @@ pub(super) fn make(ui: &mut Ui, world: &GameWorld, id: ResourceId) -> Option<Jum
             }
             if !rec.ingredients.is_empty() { heading(ui, lang::tr("ui.compendium.materials")); }
             for (i, ing) in rec.ingredients.iter().enumerate() {
-                let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
+                let choices = ing.choices();
                 match choices {
                     [] => { ui.label(format!("{} × {}", ing.label, ing.amount)); }
                     &[item] => {
@@ -55,7 +55,7 @@ pub(super) fn make(ui: &mut Ui, world: &GameWorld, id: ResourceId) -> Option<Jum
 pub(super) fn uses(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, id: ResourceId) -> Option<Jump> {
     let owner = world.viewer;
     let rows: Vec<_> = world.workshop_consumers(owner, id).iter().flat_map(|&job| world.workshop_recipes(owner, job))
-        .filter(|rec| rec.ingredients.iter().any(|ing| ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice()).contains(&id)))
+        .filter(|rec| rec.ingredients.iter().any(|ing| ing.choices().contains(&id)))
         .flat_map(|rec| rec.produces.iter().map(move |&(product, _)| (rec, product))).collect();
     if rows.is_empty() {
         ui.label(lang::tr("ui.compendium.no_uses"));

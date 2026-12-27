@@ -25,21 +25,17 @@ impl GameWorld {
     }
 
     //触手可被常规作战命令选中，但不会离开目标追击居民。
-    fn spawn_tentacle(&mut self, owner: u8, kind: MonsterKind, pos: Vec3, yaw: f32, target: Target, target_name: String) {
-        let unit = self.alloc_entity_id();
-        let rules = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_titan.touching_requires_battle_data").tentacles;
-        let health = match target {
-            Target::Citizen(_) => rules.trap.health,
-            Target::Building(_) | Target::LostBuilding => rules.siege.health,
+    fn spawn_tentacle(&mut self, owner: u8, pos: Vec3, yaw: f32, target: Target, target_name: String) {
+        let kind = match target {
+            Target::Citizen(_) => MonsterKind::SnaringTentacle,
+            Target::Building(_) | Target::LostBuilding => MonsterKind::BuildingTentacle,
         };
+        let tentacle = self.make_hostile(kind, pos.to_array(), 0, None);
+        let unit = tentacle.id;
         self.hostiles.push(HostileUnit {
-            id: unit, kind, pos: pos.to_array(), yaw, hp: health, max_hp: health, stats: Default::default(),
-            attack_cd: 0.0, target_citizen: None, siege_aim: None, raiding: false, spawn_pos: pos.to_array(),
-            wave_id: 0, target_town: Some(owner), camp_id: None, healing_target: None, custom_name: Some(kind.label().into()),
-            anim_time: 0.0, moving: false, attack_anim_timer: 0.0, melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(), template: None, guard: None, armor: 0.0,
-            buffs: Default::default(), carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0,
-            retreat_goal: None, repath_timer: 0.0, path: Default::default(),
+            yaw, attack_cd: 0.0, target_town: Some(owner), custom_name: Some(kind.label().into()), ..tentacle
         });
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.campaigns_titan.touching_requires_battle_data").tentacles;
         self.campaigns.titan.tentacles.push(Tentacle {
             unit, pos, yaw, target_name, target, started: self.sim_time,
             next_tick: self.sim_time + rules.tick_hours * HOUR, resolved: false, closing: false, dying_at: None,
@@ -72,7 +68,7 @@ impl GameWorld {
         let name = self.citizens[ci].name.clone();
         self.citizens[ci].set_anim(crate::AnimState::Idle, true);
         let yaw = (self.next_rand_u32() % 4) as f32 * std::f32::consts::FRAC_PI_2;
-        self.spawn_tentacle(owner, MonsterKind::SnaringTentacle, pos, yaw, Target::Citizen(id), name.clone());
+        self.spawn_tentacle(owner, pos, yaw, Target::Citizen(id), name.clone());
         self.titan_alert(Some(owner), lang::message("sim.campaigns_titan.s_tangled_tentacle", &[format_args!("{name}")]), lang::message("sim.campaigns_titan.every_game_minutes_lost_give", &[format_args!("{:.0}", rules.tick_hours * 60.0), format_args!("{}", rules.damage)]), pos);
     }
 
@@ -130,7 +126,7 @@ impl GameWorld {
                         let pos = Vec3::from_array(p);
                         let wall = pos.clamp(origin.as_vec3(), max.as_vec3());
                         let yaw = (wall.x - pos.x).atan2(wall.z - pos.z);
-                        self.spawn_tentacle(owner, MonsterKind::BuildingTentacle, pos, yaw, Target::Building(id), name.clone());
+                        self.spawn_tentacle(owner, pos, yaw, Target::Building(id), name.clone());
                         self.titan_alert(Some(owner), lang::message("sim.campaigns_titan.we_ve_got_target_our", &[format_args!("{name}")]), lang::message("sim.campaigns_titan.game_starts_hour_destroys_tentacle", &[format_args!("{}", rules.delay_hours)]), pos);
                         return;
                     }

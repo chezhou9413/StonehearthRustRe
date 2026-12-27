@@ -3,7 +3,7 @@ use glam::IVec3;
 use super::{FarmPlotCell, FarmPlotState, FarmWorkKind, harvest};
 use crate::nav::FailureCooldowns;
 use crate::pathfinder::find_path_to_any;
-use crate::scheduler::{interrupt_citizen_task, release_plot_lock};
+use crate::scheduler::{interrupt_citizen_task, release_plot_lock, within_reach};
 use crate::{AnimState, CitizenTask, GameWorld, HeldTool, SimEvent};
 
 //清障和采收争用同一名农夫时，优先保住临近枯萎的作物。
@@ -28,12 +28,6 @@ pub(super) fn work_priority(
         FarmPlotState::Withered { .. } => (2, 0.0),
         _ => (3, 0.0),
     }
-}
-
-//农活需站在目标正交邻格或同格，高度差不超过一格。
-pub(super) fn within_reach(stand: IVec3, target: IVec3) -> bool {
-    let delta = (stand - target).abs();
-    stand == target || (delta.x + delta.z == 1 && delta.y <= 1)
 }
 
 //改种和撤田会主动取消播种任务，只需在开工和落种时查选种记录。
@@ -85,7 +79,7 @@ fn tend_here(world: &mut GameWorld, i: usize, zone: u32, kind: FarmWorkKind, inc
             || (next == FarmWorkKind::Plant && sowing_crop(world, p).is_none()) { continue; }
         let previous = if let Some(id) = p.reserved_by {
             //只接手同城尚在远处赶路的预约，不动采收、施肥和本轮尚未提交的派工。
-            let Some(other) = world.citizens.iter().position(|c| c.id == id && c.owner == p.owner
+            let Some(other) = world.citizen_index_if(id, |c| c.owner == p.owner
                 && c.path.len() > 2 && !within_reach(c.cell_pos(), p.cell)
                 && matches!(c.task, CitizenTask::FarmWork { plot_idx, kind, elapsed: 0.0, .. }
                     if plot_idx == idx && kind == next)) else { continue };

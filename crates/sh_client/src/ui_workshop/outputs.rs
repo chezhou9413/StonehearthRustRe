@@ -14,7 +14,7 @@ pub(super) fn placement(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect,
     view: &RecipeView<'_>, recipe: &ResolvedRecipe, actions: &mut UiActions,
 ) -> Option<RequirementLink> {
-    let id = recipe.building_product(&view.world.resources)?;
+    let id = recipe.primary_item();
     let item = view.world.resources.get(id);
     if item.meta.open_loot || item.meta.furniture.as_ref()?.hide_placement_ui { return None; }
     let counts = view.placement[id.0 as usize];

@@ -59,7 +59,7 @@ impl GameWorld {
             g.next_thought += 0.25;
             for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.pos.distance_squared(pos) <= 400.0
                 && self.terrain.has_line_of_sight(pos + Vec3::Y, c.pos + Vec3::Y)) {
-                add_vanilla_thought(c, Some(&data.traits_thoughts), "stonehearth:thoughts:kitties:jacko", "i18n(sim.campaigns_visitors.jack_watching_over_us)", 25, 48.0);
+                add_vanilla_thought(c, &data.traits_thoughts, "stonehearth:thoughts:kitties:jacko", 48.0);
             }
         }
         if self.sim_time < g.attack_end || g.strike.is_some() { return; }

@@ -50,10 +50,9 @@ impl Widgets<'_> {
             QUERY if key == "hostiles" => return Some(self.view.hostiles().len() as i64),
             QUERY if key == "objects" => return Some(self.view.objects().len() as i64),
             QUERY => return ModRuntime::query(self.world, self.owner, key, label),
-            WATER_VOLUME | FIXTURE_CAN_PLACE => return self.view.request(op, key, label, n),
-            SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
-            | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET
-            | SELECT | SELECT_NTH | FIELD | CAN_WORK | WORK_STATUS => return self.view.request(op, key, label, n),
+            WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
+            | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET | SELECT | SELECT_NTH | FIELD
+            | CAN_WORK | WORK_STATUS => return self.view.request(op, key, label, n),
             UI_RESET if !key.is_empty() => {
                 self.ui.data_mut(|d| {
                     d.remove::<bool>(id);

@@ -204,13 +204,11 @@ fn draw_header(
 fn reserves(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, owner: u8,
     q: &str, lines: &BTreeMap<(ResourceId, ItemQuality), InventoryLine>) -> bool {
     let mut other = Vec::new();
-    let mut add_other = |(key, count): (&String, &u32)| {
+    for (key, count) in world.town_reserves(owner).into_iter().flatten() {
         if *count == 0 || world.resources.find(key).is_some() || world.camp_food_resource(key).is_some()
-            || key.starts_with("unlocked:") || key.starts_with("talisman:") { return; }
+            || key.starts_with("unlocked:") || key.starts_with("talisman:") { continue; }
         other.push((key.clone(), *count));
-    };
-    if owner == 0 { world.crafted_items.iter().for_each(&mut add_other); }
-    else if let Some(player) = world.players.iter().find(|p| p.player_id == owner) { player.reserve_items.iter().for_each(add_other); }
+    }
     if !q.is_empty() { other.retain(|(name, _)| name.to_lowercase().contains(q)); }
     let mut any = !other.is_empty();
     if any {

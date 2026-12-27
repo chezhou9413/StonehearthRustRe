@@ -266,7 +266,7 @@ impl Party {
             }
         }
         self.members.retain_mut(|m| {
-            let Some(hi) = world.hostiles.iter().position(|h| h.id == m.id) else { return false };
+            let Some(hi) = world.hostiles.index_of(m.id) else { return false };
             let h = &world.hostiles[hi];
             if h.hp <= 0.0 { return false; }
             if world.sim_time >= m.deadline || (ci.is_none() && khan_origin.is_none()) {

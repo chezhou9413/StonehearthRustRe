@@ -133,8 +133,7 @@ impl Tonics {
                     tonic
                 }
                 Potion::Recall { radius: 0, .. } => return Err(invalid()),
-                Potion::Joy { thought, .. } if thoughts.find_thought(thought)
-                    .and_then(|id| thoughts.get_thought(id).duration_hours).is_none() => return Err(invalid()),
+                Potion::Joy { thought, .. } if thoughts.thought(thought).and_then(|def| def.duration_hours).is_none() => return Err(invalid()),
                 _ => {
                     let item = resources.find(&uri).ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.i_t_find_medicine", &[format_args!("{uri}")])))?;
                     Tonic { kind: TonicKind::Potion, item, hours: 0.0 }

@@ -89,7 +89,7 @@ pub(super) fn window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase
             ui.push_id(bed.id, |ui| {
                 if let Some(problem) = world.bed_change_problem(bed.owner, bed) {
                     ui.colored_label(Color32::GOLD, problem);
-                    if let Some(c) = world.citizens.iter().find(|c| Some(c.id) == bed.occupant_citizen) {
+                    if let Some(c) = bed.occupant_citizen.and_then(|id| world.citizens.by_id(id)) {
                         ui.label(format!("{} · {}", c.name, c.status_text(&world.resources)));
                     }
                     return;

@@ -5,8 +5,7 @@ use glam::{IVec2, IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::combat::{
-    CombatTarget, EquippedGear,
-    HostileUnit, MonsterKind,
+    CombatTarget, HostileUnit, MonsterKind,
 };
 use crate::ecology::{
     BulletinItem, BulletinKind, CritterKind, PastureZone,
@@ -65,8 +64,7 @@ impl GameWorld {
 
     //名册成员和新移民获得开拓精神，期满后由想法表切换到安居阶段。
     pub(crate) fn add_pioneer(&mut self, mut c: Citizen) {
-        add_vanilla_thought(&mut c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-            "stonehearth:thoughts:town:founding:pioneering_spirit", lang::tr("sim.world_gameplay.open_spirit"), 12, 72.0);
+        add_vanilla_thought(&mut c, self.resources.thoughts(), "stonehearth:thoughts:town:founding:pioneering_spirit", 72.0);
         self.init_personality(&mut c);
         self.citizens.push(c);
     }
@@ -206,10 +204,9 @@ impl GameWorld {
         let sleep = &vanilla.constants.sleep;
         let thresholds = &sleep.thresholds;
         let base_happiness = self.happiness_baseline();
-        let thoughts_cat = Some(&vanilla.traits_thoughts);
+        let thoughts_cat = &vanilla.traits_thoughts;
         let wading = vanilla.kingdoms.iter().find(|k| k.biome == self.biome && k.customs.is_some())
-            .and_then(|k| vanilla.traits_thoughts.find_thought(&k.customs.as_ref()?.wading))
-            .map(|id| vanilla.traits_thoughts.get_thought(id));
+            .and_then(|k| thoughts_cat.thought(&k.customs.as_ref()?.wading));
 
         //腐败服务按整游戏小时批量更新。
         if self.tick_count % crate::calendar::TICKS_PER_HOUR == 0 {
@@ -220,11 +217,15 @@ impl GameWorld {
         //周期性采样环境、黑暗与多阶段对话
         self.survival_sample_timer += dt;
         let do_env_sample = self.survival_sample_timer >= 2.0;
+        //每半秒按剩余意志时间派人，床边送药仍使用原有的环境采样周期。
+        if !do_env_sample && self.tick_count % 10 == 0 {
+            crate::survival_tasks::dispatch_care(self, false);
+        }
         if do_env_sample {
             let _timing = sh_assets::profile::system("sim.world_gameplay.ambulance_weather");
             self.survival_sample_timer = 0.0;
             self.refresh_medic_requests();
-            crate::survival_tasks::dispatch_care(self);
+            crate::survival_tasks::dispatch_care(self, true);
             traits::weather_opinions(self, false);
             traits::empathy(&mut self.citizens, &self.resources, thoughts_cat);
         }
@@ -303,7 +304,7 @@ impl GameWorld {
                     self.warn_if_critical(i, meals.hourly_health_loss);
                 }
                 if do_mood_tick {
-                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:starving", lang::tr("sim.world_gameplay.i_m_hungry_i_m"), -18, 2.0);
+                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:starving", 2.0);
                 }
                 if self.citizens[i].hp <= 0.0 {
                     //交战和遭袭期间保留救援机会，单纯因饥饿耗尽生命则直接去世。
@@ -319,11 +320,11 @@ impl GameWorld {
                 }
             } else if self.citizens[i].food_energy <= meals.famished {
                 if do_mood_tick {
-                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:famished", lang::tr("sim.world_gameplay.i_m_so_hungry"), -10, 2.0);
+                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:famished", 2.0);
                 }
             } else if self.citizens[i].food_energy <= meals.hungry {
                 if do_mood_tick {
-                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:hungry", lang::tr("sim.world_gameplay.i_m_hungry_i_want"), -4, 2.0);
+                    add_vanilla_thought(&mut self.citizens[i], thoughts_cat, "stonehearth:thoughts:hunger:hungry", 2.0);
                 }
             }
             if recovery_due { health::regenerate(self, i); }
@@ -340,9 +341,9 @@ impl GameWorld {
                 traits::step_appeal(c, thoughts_cat, appeal_rules, sim_hours * 20.0);
                 let sleepiness = c.effective_sleepiness(&self.resources);
                 if sleepiness > thresholds.fatigued_thought_threshold {
-                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:fatigued", lang::tr("sim.world_gameplay.i_m_tired"), -14, 2.0);
+                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:fatigued", 2.0);
                 } else if sleepiness > thresholds.tired_thought_threshold {
-                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:tired", lang::tr("sim.world_gameplay.i_m_tired_i_m"), -6, 2.0);
+                    add_vanilla_thought(c, thoughts_cat, "stonehearth:thoughts:sleepiness:tired", 2.0);
                 }
                 prayer::consider(self, i, hour, sim_hours * 20.0);
                 social::trait_thoughts(&mut self.citizens[i], thoughts_cat);
@@ -363,7 +364,7 @@ impl GameWorld {
                 }
                 if do_mood_tick {
                     let effect = self.mod_state.resident_effects(&self.resources, &self.citizens[i]);
-                    recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, Some(&vanilla), base_happiness + effect.happiness);
+                    recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, &vanilla, base_happiness + effect.happiness);
                 }
                 continue;
             }
@@ -400,7 +401,7 @@ impl GameWorld {
 
             if do_mood_tick {
                 let effect = self.mod_state.resident_effects(&self.resources, &self.citizens[i]);
-                recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, Some(&vanilla), base_happiness + effect.happiness);
+                recompute_happiness_with_catalog(&mut self.citizens[i], sim_hours * 20.0, &vanilla, base_happiness + effect.happiness);
             }
         }
 
@@ -651,8 +652,8 @@ impl GameWorld {
             if self.on_expedition(&self.citizens[i])
                 || matches!(self.citizens[i].task, CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. }
                     | CitizenTask::DepartTown { .. } | CitizenTask::Teleport { .. }) { continue; }
-            //战地施法和床边魔法都由护理任务推进，自动索敌不能在生效帧前抢走动作。
-            if matches!(self.citizens[i].task, CitizenTask::ClericCare { .. }
+            //护送和施法由护理任务推进，索敌和编队不能在途中抢走救援者。
+            if matches!(self.citizens[i].task, CitizenTask::Rescue { .. } | CitizenTask::ClericCare { .. }
                 | CitizenTask::HealPatient { magic: true, .. }) { continue; }
 
             let c = &self.citizens[i];
@@ -1018,6 +1019,16 @@ impl GameWorld {
         let residents: Vec<_> = self.citizens.iter().zip(&menace).map(|(c, &threat)| {
             (!c.is_incapacitated()).then(|| target_info(c.id, c.owner, c.pos, threat))
         }).collect();
+        //袭击队员先通报正在交战的目标，后排无需等自己挨打才接应。
+        let mut wave_contacts = crate::nav::FastIdMap::default();
+        for h in &self.hostiles {
+            if h.raiding && h.wave_id != 0 && h.hp > 0.0 && !self.hostile_at_truce(h)
+                && let Some(i) = h.target_citizen.and_then(|id| self.citizens.index_of(id))
+                && residents[i].is_some()
+            {
+                wave_contacts.entry(h.wave_id).or_insert(i);
+            }
+        }
         //敌人只改自己的追击状态和目标槽位，按原顺序收集寻路请求，伤害仍在后面顺序结算。
         let enemies = self.hostiles.par_iter_mut().zip(hostile_targets.par_iter_mut())
             .zip(objectives.par_iter_mut()).enumerate().with_min_len(16);
@@ -1049,7 +1060,9 @@ impl GameWorld {
                 || story.is_some_and(|s| s.gm.wave_members.get(&m.id).is_some_and(|look| look.siege)));
             let mut target = None;
             let thief_fleeing = m.kind.is_thief() && m.carried_loot.is_some();
-            let order = m.raid_order(&self.towns).or_else(|| story.and_then(|s| {
+            let assignment = m.raid_order(&self.towns);
+            let assault = m.raiding && assignment.is_none() && !m.kind.is_thief() && objective.is_none();
+            let order = assignment.or_else(|| story.and_then(|s| {
                 s.tribute.pillage_goal(m.wave_id)
                     .or_else(|| s.khan.pillage_goal(m.wave_id))
                     .or_else(|| (m.kind == MonsterKind::StoneGolem).then(|| s.wild.goal(m.wave_id)).flatten())
@@ -1081,6 +1094,7 @@ impl GameWorld {
                 let grid = pos.floor();
                 let region = self.topology.region_of(start);
                 let locked = m.target_citizen.and_then(|id| self.citizens.index_of(id));
+                let contact = if assault { wave_contacts.get(&m.wave_id).copied() } else { None };
                 let mut best = f32::INFINITY;
                 let mut defending = false;
                 let mut pursuing_guardian = None;
@@ -1091,10 +1105,10 @@ impl GameWorld {
                     let distance = grid.distance_squared(candidate.grid);
                     let extra = aggro.and_then(|table| table.get(&id)).copied().unwrap_or_default();
                     //同队目击的袭击者可以绕路接应，实际出手仍须满足射程与视线。
-                    let alerted = extra > 0.0 && distance <= 4.0 * sight * sight;
+                    let alerted = (extra > 0.0 || i.is_some() && i == contact) && distance <= 4.0 * sight * sight;
                     if !is_locked && !alerted && distance > sight * sight { return; }
                     //堆场小队只响应附近拦截，避免一出营就被远处的居民引走。
-                    if order.is_some() && (!alerted && intercept.is_some_and(|limit| d2 > limit)
+                    if !assault && order.is_some() && (!alerted && intercept.is_some_and(|limit| d2 > limit)
                         || m.kind.is_thief() && d2 > reach * reach) { return; }
                     //追兵只会被附近居民和增援截住。
                     if objective.is_some() && d2 > if is_locked { 18.0 * 18.0 } else { 12.0 * 12.0 } {
@@ -1129,14 +1143,15 @@ impl GameWorld {
                     if let Some(c) = &residents[i] { consider(Some(i), c, range); }
                 };
                 if let Some(i) = locked { resident(i); }
+                if let Some(i) = contact && Some(i) != locked { resident(i); }
                 if let Some(known) = aggro {
                     for id in known.keys() {
-                        if let Some(i) = self.citizens.index_of(*id) && Some(i) != locked { resident(i); }
+                        if let Some(i) = self.citizens.index_of(*id) && Some(i) != locked && Some(i) != contact { resident(i); }
                     }
                 }
                 self.spatial.citizens.query_radius(grid, sight, nearby);
                 for &i in nearby.iter() {
-                    if Some(i) != locked && !aggro.is_some_and(|known| known.contains_key(&self.citizens[i].id)) { resident(i); }
+                    if Some(i) != locked && Some(i) != contact && !aggro.is_some_and(|known| known.contains_key(&self.citizens[i].id)) { resident(i); }
                 }
                 if !guardians.is_empty() && !m.kind.is_tentacle() && !m.defending() {
                     let reach_for = |radius| if ranged.is_some() { range } else { range - 0.5 + radius };
@@ -1641,44 +1656,36 @@ impl GameWorld {
         best.map(|(_, target, ppos)| (target, ppos))
     }
 
-    //向初始敌军和后续召唤物传递所属波次与目标领地。
+    //重复使用指定的兵种顺序填满队伍。
     pub(crate) fn spawn_town_squad(&mut self, target_town: Option<u8>, center: [f32; 3], squad: &[MonsterKind], count: usize) -> u32 {
+        self.spawn_formation(target_town, center, (0..count).map(|i| (squad[i % squad.len()], None)))
+    }
+
+    //普通队伍和指定装备的剧情队伍共用落位顺序。
+    pub(crate) fn spawn_formation(&mut self, target_town: Option<u8>, center: [f32; 3],
+        members: impl ExactSizeIterator<Item = (MonsterKind, Option<String>)>) -> u32 {
         self.wave_counter += 1;
-        let wid = self.wave_counter;
-        let nw = self.town(target_town.unwrap_or(0)).scores.net_worth();
-        for i in 0..count {
-            let kind = squad[i % squad.len()];
-            let [x, y, z] = self
-                .formation_ground(center, (i as f32 - (count as f32 * 0.5)) * 2.0, (i % 2) as f32 * 2.2)
-                .unwrap_or(center);
-            let mut monster = self.make_hostile(kind, [x, y, z], nw);
-            monster.raiding = true;
-            monster.wave_id = wid;
-            monster.target_town = target_town;
-            monster.anim_time = i as f32 * 0.3;
+        let worth = self.town(target_town.unwrap_or(0)).scores.net_worth();
+        let count = members.len();
+        for (i, (kind, template)) in members.enumerate() {
+            let pos = self.squad_position(center, i, count);
+            let monster = self.raid_member(target_town, kind, pos, worth, template, i);
             self.hostiles.push(monster);
         }
-        wid
+        self.wave_counter
     }
 
-    //静态地标守卫与袭击队伍共用战斗属性，只有袭击队伍登记波次和目的城镇。
-    pub(crate) fn make_hostile(&mut self, kind: MonsterKind, pos: [f32; 3], worth: u32) -> HostileUnit {
-        self.make_tuned_hostile(kind, pos, worth, None)
+    //在集结点左右交错排布，越出可走范围时留在集结点。
+    pub(crate) fn squad_position(&self, center: [f32; 3], i: usize, count: usize) -> [f32; 3] {
+        self.formation_ground(center, (i as f32 - count as f32 * 0.5) * 2.0, (i % 2) as f32 * 2.2).unwrap_or(center)
     }
 
-    //创建时就使用指定调校，保证初始生命、护甲和击败奖励对应同一个模板。
-    pub(crate) fn make_tuned_hostile(&mut self, kind: MonsterKind, pos: [f32; 3], worth: u32, template: Option<String>) -> HostileUnit {
-        let id = self.alloc_entity_id();
-        let (hp, armor, stats) = self.monster_tuned_stats(kind, template.as_deref(), id, worth);
+    //已经选好位置的队伍无需重新排阵。
+    pub(crate) fn raid_member(&mut self, target_town: Option<u8>, kind: MonsterKind, pos: [f32; 3],
+        score: u32, template: Option<String>, i: usize) -> HostileUnit {
         HostileUnit {
-            id, kind, pos, yaw: 0.0, hp, max_hp: hp, attack_cd: 0.5,
-            target_citizen: None, siege_aim: None, raiding: false, spawn_pos: pos,
-            wave_id: 0, target_town: None, camp_id: None, healing_target: None,
-            custom_name: None, anim_time: 0.0, moving: false, attack_anim_timer: 0.0,
-            melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
-            template, guard: None, armor, stats, buffs: Default::default(),
-            carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0,
-            retreat_goal: None, repath_timer: 0.0, path: VecDeque::new(),
+            raiding: true, wave_id: self.wave_counter, target_town, anim_time: i as f32 * 0.3,
+            ..self.make_hostile(kind, pos, score, template)
         }
     }
 
@@ -2071,99 +2078,22 @@ impl GameWorld {
         let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         let id = self.alloc_entity_id();
         let role = self.resources.get(item.kind).display_name.clone();
-        let mut hist = vec![0u8; self.workshops.len()];
-        hist[JobId::Worker.index()] = 1;
-        let c = Citizen {
-            id,
-            owner,
-            name: format!("{role} {id}"),
-            role,
-            race: CitizenRace::Construct,
-            outfit_style: OutfitStyle::ArmorSteel,
-            job: JobId::Worker,
-            job_level: 1,
-            job_xp: 0.0,
-            attributes: Default::default(),
-            protection_ticks: vec![0; hist.len()],
-            job_levels_history: hist,
-            job_xp_history: Default::default(),
-            allowed_jobs: None,
-            work_orders: Default::default(),
-            working_for: None,
-            saved_work_orders: Default::default(),
-            avoid_taming: false,
-            avoid_training: false,
-            promotion_order: None,
-            gender: CitizenGender::Male,
-            mind: 3,
-            body: 6,
-            spirit: 5,
-            trait_effects: Default::default(),
-            traits: Vec::new(),
-            work_speed: self.resources.careers.golem_work_speed,
-            appearance_id: spec.job as usize,
-            golem: Some(item),
-            home_cell: cell,
-            pos,
-            yaw,
-            anim_state: AnimState::Idle,
-            anim_time: 0.0,
-            prev_anim_state: AnimState::Idle,
-            prev_anim_time: 0.0,
-            anim_blend: 1.0,
-            path: VecDeque::new(),
-            move_speed: self.resources.careers.golem_move_speed,
-            idle_timer: 0.2,
-            path_fail_streak: 0,
-            idle_rounds: 0,
-            carrying: None,
-            carrying_quality: Default::default(),
-            carrying_maker: None,
-            carrying_component: None,
-            carrying_food: Default::default(),
-            carrying_voxels: 0,
-            fertilizer_bags: Vec::new(),
-            carrying_reserve: None,
-            backpack: Vec::new(),
-            craft_pack: Vec::new(),
-            haul_stops: Vec::new(),
-            held_tool: None,
-            task: CitizenTask::Idle,
-            party: None,
-            hp: spec.max_health as f32,
-            max_hp: spec.max_health as f32,
-            guts_ticks: 0,
-            guts: self.resources.max_guts(),
-            rescue_reserved_by: None,
-            rescue_requested: false,
-            recuperating_on_ground: false,
-            gear: EquippedGear::default(),
-            attack_cd: 0.0,
-            cleric: Default::default(),
-            food_energy: self.resources.meal_rules().maximum,
-            sleepiness: 0.0,
-            happiness: 85.0,
-            morale_target: 85.0,
-            journal: Default::default(),
-            environment: Default::default(),
-            teleport_day: None,
-            thoughts: Vec::new(),
-            bubble: None,
-            extra_traits: Vec::new(),
-            social_satisfaction: f32::from(self.resources.social_rules().human.maximum),
-            prayer_need: 0,
-            social_timer: 0.0,
-            prayer_timer: 1.0,
+        let mut c = self.new_citizen(crate::entity::CitizenStart {
+            id, owner, name: format!("{role} {id}"),
+            role, race: CitizenRace::Construct, outfit_style: OutfitStyle::ArmorSteel,
+            gender: CitizenGender::Male, appearance_id: spec.job as usize,
+            job: JobId::Worker, job_level: 1, history: self.initial_job_levels(JobId::Worker, 1),
+            attributes: Default::default(), stats: [3, 6, 5],
+            traits: Vec::new(), extra_traits: Vec::new(),
+            gear: Default::default(), golem: Some(item),
+            home_cell: cell, pos,
+            yaw, animation: (AnimState::Idle, 0.0),
+            idle_timer: 0.2, happiness: 85.0,
             preferences: crate::survival::ItemPreferences::default(),
-            last_appeal_pos: [0.0; 3],
-            last_appeal_score: 0.0,
-            conversation: None,
-            buffs: Default::default(),
-            melee: Default::default(),
-            attack_recovery: 0.0,
-            courage_pulse: None,
-            tonic_cd_hours: 0.0,
-        };
+        });
+        c.food_energy = self.resources.meal_rules().maximum;
+        c.sleepiness = 0.0;
+        c.social_satisfaction = f32::from(self.resources.social_rules().human.maximum);
         self.citizens.push(c);
         self.refresh_player_summaries();
     }

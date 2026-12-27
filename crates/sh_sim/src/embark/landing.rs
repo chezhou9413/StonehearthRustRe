@@ -6,7 +6,8 @@ use sh_assets::defs::ResourceId;
 
 use crate::entity::{AnimState, PropKind};
 use crate::storage::ItemQuality;
-use crate::{GameWorld, KingdomKind};
+use crate::GameWorld;
+use sh_assets::vanilla::{LoadoutPackDef, VanillaData};
 
 //从中心向外逐圈检查，先看四个轴向，再展开侧边和角落。
 fn camp_offsets(radius: i32, step: i32) -> impl Iterator<Item = (i32, i32)> {
@@ -156,8 +157,7 @@ impl GameWorld {
         for &(kind, amount, quality) in lots {
             for _ in 0..amount {
                 let cell = spots.next().unwrap();
-                let i = crate::scheduler::place_owned_resource(self, kind, cell, None, Some(owner));
-                self.dropped_items[i].quality = quality;
+                crate::scheduler::place_owned_resource(self, kind, cell, quality, Some(owner));
             }
             if self.resources.get(kind).meta.equipment.is_some() { self.equipment_dirty = true; }
         }
@@ -177,14 +177,11 @@ impl GameWorld {
     }
 
     //物资包和王国自带的信物都是实物，金币只记入对应玩家的账户。
-    pub(crate) fn seed_starting_pack_for_town(&mut self, owner: u8, kingdom: KingdomKind, key: &str, first: usize,
-        supplies: Option<&super::Supplies>) {
-        let data = self.resources.vanilla.clone().expect_text("sim.embark.camping_needs_kingdom_package_catalogue");
-        let start = &data.ecology.kingdoms[kingdom as usize];
-        let slot = self.players.iter().find(|p| p.player_id == owner).unwrap().kingdom_profile;
-        let profile = slot.map(|i| &data.kingdoms[i as usize]);
-        let pack = data.loadouts(kingdom as u8, slot).iter()
-            .find(|p| p.key == key).expect_text("sim.embark.material_packages_checked_site_selection");
+    pub(crate) fn seed_starting_pack_for_town(&mut self, owner: u8, data: &VanillaData, pack: &LoadoutPackDef,
+        first: usize, supplies: Option<&super::Supplies>) {
+        let player = self.players.iter().find(|p| p.player_id == owner).unwrap();
+        let start = &data.ecology.kingdoms[player.kingdom_idx as usize];
+        let profile = player.kingdom_profile.map(|i| &data.kingdoms[i as usize]);
         let mut items = Vec::new();
         //独立物资包已包含起始工具和原料，不再附送基础王国的信物。
         if !profile.is_some_and(|p| p.loadouts.is_some()) {

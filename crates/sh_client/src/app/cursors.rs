@@ -155,7 +155,7 @@ impl RunningState {
         if let Some(SelectedTarget::Hostile(id)) = hovered
             && (self.tool == ToolMode::PartyAttack || self.combat_selection().is_some())
         {
-            return if self.world.hostiles.iter().any(|m| m.id == id && self.world.can_target_enemy(m)) {
+            return if self.world.hostiles.by_id(id).is_some_and(|m| self.world.can_target_enemy(m)) {
                 "attack_cursor"
             } else { "invalid" };
         }
@@ -221,7 +221,8 @@ impl RunningState {
             }
         }
         match self.tool {
-            ToolMode::Select | ToolMode::PlaceCampBanner => "default",
+            ToolMode::Select | ToolMode::PlaceCampBanner | ToolMode::PartyDefend | ToolMode::PartyAttack
+            | ToolMode::PartyMove | ToolMode::Teleport(_) | ToolMode::SignalPing => "default",
             ToolMode::Harvest => "harvest",
             ToolMode::Forage => "terrain",
             ToolMode::MineTunnel | ToolMode::MineCustom => "mine",
@@ -232,7 +233,6 @@ impl RunningState {
             ToolMode::Farm => "zone_farm",
             ToolMode::ZoneTrapping => "zone_trapping_grounds",
             ToolMode::ZonePasture => "zone_pasture",
-            ToolMode::PartyDefend | ToolMode::PartyAttack | ToolMode::PartyMove | ToolMode::Teleport(_) | ToolMode::SignalPing => "default",
             ToolMode::BuildLadder => "ladder",
             ToolMode::PlaceTemplate => "place_template",
             ToolMode::BuildCustomRoom => "room",

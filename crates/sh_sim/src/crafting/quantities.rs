@@ -21,7 +21,7 @@ impl ResolvedRecipe {
 
     //计算每批必须消耗的指定物品，可用其他材料替代的原料不提前扣除。
     pub fn direct_input(&self, item: ResourceId) -> u32 {
-        self.ingredients.iter().filter(|ing| ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice()) == [item])
+        self.ingredients.iter().filter(|ing| ing.choices() == [item])
             .map(|ing| ing.amount).fold(0, u32::saturating_add)
     }
 
@@ -32,7 +32,6 @@ impl ResolvedRecipe {
 
     //可净增的物品按净产量折算，同物品加工单按一批的处理件数计算。
     pub fn batch_units(&self, item: ResourceId) -> u32 {
-        if self.produces.is_empty() { return self.reserve_yield; }
         let gross = self.produced_units(item);
         let net = gross.saturating_sub(self.direct_input(item));
         if net > 0 { net } else { gross }
@@ -110,11 +109,6 @@ impl GameWorld {
                 let remaining = queue.scheduled_batches(o);
                 if remaining == 0 { continue; }
                 let Some(recipe) = self.workshop_recipe(owner, job, &o.recipe_id) else { continue };
-                if recipe.produces.is_empty()
-                    && let Some(id) = self.primary_item(owner, recipe).or_else(|| recipe.building_product(&self.resources))
-                {
-                    add(id, remaining.saturating_mul(recipe.reserve_yield), o.id);
-                }
                 recipe.visit_products(|id, per_batch| {
                     let produced = remaining.saturating_mul(per_batch);
                     let consumed = if net { self.outstanding_input(o, &recipe.ingredients, id, remaining) } else { 0 };
@@ -124,42 +118,27 @@ impl GameWorld {
         }
     }
 
-    //实物配方按首件产物归组，转职信物使用本城职业表里的物品。
-    pub(crate) fn primary_item(&self, owner: u8, recipe: &ResolvedRecipe) -> Option<ResourceId> {
-        recipe.produces.first().map(|&(id, _)| id)
-            .or_else(|| recipe.talisman_job.and_then(|job| self.physical_talisman_res(owner, job)))
-    }
-
-    //与整轮派工一样，主产物包括可兑现的账面成品，不把施工预约再用于补货目标。
-    pub fn count_recipe_output(&self, owner: u8, recipe: &ResolvedRecipe) -> u32 {
-        let Some(id) = self.primary_item(owner, recipe) else { return self.reserve_count(owner, &recipe.output_key); };
-        let mut count = 0u32;
-        self.visit_workshop_stock(owner, Some(id), |_, n, _| count = count.saturating_add(n));
-        self.visit_available_reserves(owner, |_, kind, n| {
-            if kind == id { count = count.saturating_add(n); }
-        });
-        count
-    }
-
-    //已被预订的货物仍在原处。标记地面和箱内实物，工位成品、在途和交易暂存分开计入。
-    pub(crate) fn visit_workshop_stock(&self, owner: u8, only: Option<ResourceId>,
-        mut add: impl FnMut(ResourceId, u32, bool)) {
-        let accepts = |id| only.is_none_or(|target| target == id);
-        if let Some(id) = self.resources.vanilla.as_ref().and_then(|data| data.recipes.currency)
-            && accepts(id) {
-            add(id, self.player_gold(owner), false);
+    //地面、箱内、工位成品、在途和交易暂存各计一次，预约不改变实物数量。
+    pub(super) fn maintenance_stock(&self, owner: u8) -> Vec<u32> {
+        let mut stock = vec![0u32; self.resources.len()];
+        let mut add = |id: ResourceId, n| {
+            let count = &mut stock[id.0 as usize];
+            *count = count.saturating_add(n);
+        };
+        if let Some(id) = self.resources.vanilla.as_ref().and_then(|data| data.recipes.currency) {
+            add(id, self.player_gold(owner));
         }
         for d in &self.dropped_items {
-            if accepts(d.kind) && self.drop_owner(d) == Some(owner) && self.intact_unit(d) {
-                add(d.kind, 1, true);
+            if self.drop_owner(d) == Some(owner) && self.intact_unit(d) {
+                add(d.kind, 1);
             }
         }
         for c in &self.citizens {
             let Some(id) = c.carrying else { continue };
-            if accepts(id) && c.hand_owner() == owner && c.carrying_voxels == 0
+            if c.hand_owner() == owner && c.carrying_voxels == 0
                 && !c.carrying_food.expired(self.tick_count)
                 && self.resources.get(id).meta.food.as_ref().is_none_or(|s| c.carrying_food.portions == c.carrying_food.full_portions(s)) {
-                add(id, 1, false);
+                add(id, 1);
             }
         }
         let boxes = self.furniture.iter().filter(|f| f.owner == owner && f.built)
@@ -167,12 +146,10 @@ impl GameWorld {
         let products = self.workshops.iter().flat_map(|q| &q.orders).filter(|o| o.owner == owner).flat_map(|o| &o.products);
         let escrow = self.traders.iter().filter(|t| t.owner == owner).flat_map(|t| &t.escrow);
         let packs = self.citizens.iter().filter(|c| c.work_player() == owner).flat_map(|c| c.packed_items());
-        let moving = products.chain(escrow).chain(packs);
-        for (item, stored) in boxes.map(|item| (item, true)).chain(moving.map(|item| (item, false))) {
-            let id = item.resource_id();
-            if !accepts(id) { continue; }
+        for item in boxes.chain(products).chain(escrow).chain(packs) {
             let units = self.intact_stack_units(item);
-            if units > 0 { add(id, units, stored); }
+            if units > 0 { add(item.resource_id(), units); }
         }
+        stock
     }
 }

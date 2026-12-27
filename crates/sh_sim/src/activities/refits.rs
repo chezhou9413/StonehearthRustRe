@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ResourceId, storage::ItemQuality, work_supplies::Source};
+use crate::storage::ItemQuality;
 use sh_assets::activities::Refit;
 
 impl PlacedFurniture {
@@ -100,24 +100,5 @@ impl GameWorld {
         }
         if !drops.is_empty() { self.drop_gathered_items(owner, cell, drops); }
         self.ledger.mark_dirty();
-    }
-}
-
-impl Work {
-    //箱内预约参与其他工单的可用量计算。
-    pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        match self.pickup? { (Source::Container(id, q), kind) => Some((id, kind, q)), _ => None }
-    }
-
-    //从散货或货箱领一件，再去原地改装。失去通路时让出工单和原料。
-    pub(super) fn pickup(mut self, w: &mut GameWorld, i: usize, idx: usize, budget: &mut usize) {
-        let pickup = self.pickup.take().unwrap();
-        work_supplies::collect_for_site(w, i, budget, pickup, CitizenTask::Activity(self), |w, feet| {
-            let mut goals = w.installation_stands(&w.furniture[idx]);
-            goals.retain(|&g| w.topology.are_connected(feet, g));
-            if goals.contains(&feet) { Some(Vec::new()) }
-            else if goals.is_empty() { None }
-            else { find_path_to_any(&w.terrain, feet, &goals) }
-        });
     }
 }

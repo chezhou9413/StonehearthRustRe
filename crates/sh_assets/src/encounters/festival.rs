@@ -183,7 +183,7 @@ impl Festival {
                 Stage::Visit { model, next } => catalog.visitors.get(model).is_some_and(|body| body.stay.is_some())
                     && self.arrival.as_ref().and_then(|a| a.group.as_ref()).is_some_and(|g| !g.is_empty())
                     && !next.is_empty() && next.iter().all(valid),
-                Stage::Dismiss { next } => next.iter().all(valid),
+                Stage::Dismiss { next } | Stage::Count { next, .. } => next.iter().all(valid),
                 Stage::Guard { key, next, .. } => catalog.quests.get(key).is_some_and(|q| q.defence.is_some())
                     && next.iter().all(valid),
                 Stage::Victory { key, waves, next, .. } => catalog.quests.get(key).and_then(|q| q.defence.as_ref())
@@ -194,7 +194,6 @@ impl Festival {
                     && range(*distance) && next.iter().all(valid),
                 Stage::Celebrate { ceremony, next } => resources.vanilla.as_ref()
                     .is_some_and(|v| v.celebrations.festivals.contains_key(ceremony)) && next.iter().all(valid),
-                Stage::Count { next, .. } => next.iter().all(valid),
                 Stage::Weather => self.season.is_some(),
                 Stage::Depart | Stage::Close => true,
             };

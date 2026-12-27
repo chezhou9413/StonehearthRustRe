@@ -182,8 +182,7 @@ impl GameWorld {
             }
             self.furniture[index].gizmo = Some(state);
             //机关重新接敌时立即撤销在途维修，不干涉安装和搬运预约。
-            if let Some(id) = repairer && let Some(i) = self.citizens.iter().position(|c| c.id == id
-                && matches!(c.task, crate::CitizenTask::RepairSiege { furniture_id, .. }
+            if let Some(id) = repairer && let Some(i) = self.citizen_index_if(id, |c| matches!(c.task, crate::CitizenTask::RepairSiege { furniture_id, .. }
                     if furniture_id == self.furniture[index].id)) {
                 crate::scheduler::interrupt_citizen_task(self, i, false);
             }

@@ -153,8 +153,7 @@ impl GameWorld {
             let bit = 1u16 << index;
             if mask & bit != 0 { continue; }
             if self.workshop_producers(owner, id).any(|recipe| {
-                known.contains(recipe.job)
-                    && recipe.produces.first().is_some_and(|entry| entry.0 == id)
+                known.contains(recipe.job) && recipe.primary_item() == id
             }) {
                 mask |= bit;
             }

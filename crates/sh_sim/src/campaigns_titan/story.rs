@@ -106,14 +106,14 @@ impl GameWorld {
     pub(super) fn grant_titan_thoughts(&mut self, owner: u8, victory: bool) {
         const VICTORY: &str = "stonehearth:thoughts:titan:victory:titan_victory";
         const PEACE: &str = "stonehearth:thoughts:titan:peace:no_more_titan";
-        let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
+        let catalog = self.resources.thoughts();
         for c in &mut self.citizens {
             if c.owner != owner || c.race == crate::CitizenRace::Construct { continue; }
             if victory && !c.thoughts.iter().any(|t| t.key == VICTORY) {
-                add_vanilla_thought(c, catalog, VICTORY, "i18n(sim.campaigns_titan.we_beat_titan)", 20, 120.0);
+                add_vanilla_thought(c, catalog, VICTORY, 120.0);
             }
             if !c.thoughts.iter().any(|t| t.key == PEACE) {
-                add_vanilla_thought(c, catalog, PEACE, "i18n(sim.campaigns_titan.titan_will_never_come_again)", 12, f32::MAX);
+                add_vanilla_thought(c, catalog, PEACE, f32::MAX);
             }
         }
     }

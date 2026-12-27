@@ -6,7 +6,7 @@ use super::Visits;
 use crate::combat::defense::Response;
 use crate::pathfinder::find_path_to_any;
 use crate::scheduler::adjacent_preferred_cells;
-use crate::world_gameplay::step_along_voxel_path;
+use crate::world_gameplay::{standing_cell, step_along_voxel_path};
 use crate::{BulletinKind, CritterKind, GameWorld, MonsterKind};
 
 mod guardian;
@@ -81,11 +81,6 @@ impl Visits {
         let g = cat.guardian?;
         (cat.leaving.is_none() && g.hp > 0.0 && g.attack_end > now).then_some(g.motion)
     }
-}
-
-//脚底坐标按水平取整、竖直就近取层，避免跨台阶时落进实心方块。
-fn standing_cell(pos: Vec3) -> IVec3 {
-    IVec3::new(pos.x.floor() as i32, pos.y.round() as i32, pos.z.floor() as i32)
 }
 
 impl GameWorld {

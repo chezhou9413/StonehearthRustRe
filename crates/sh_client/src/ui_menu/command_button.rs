@@ -12,7 +12,7 @@ pub(super) const UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
 //底栏和展开菜单使用同一套紧凑尺寸，窄按钮保留原图比例。
 pub(super) fn icon_size(item: &Item) -> Vec2 {
-    if item.image.ends_with("/manage_bulletins.png") || item.image.ends_with("/multiplayer_menu.png") {
+    if item.image.ends_with("/manage_bulletins.png") || item.image.ends_with("/multiplayer_menu.png") || item.image.ends_with("/quest_icon.png") {
         Vec2::new(40.0, 60.0)
     } else if item.image.contains("/party_") {
         Vec2::new(36.0, 60.0)

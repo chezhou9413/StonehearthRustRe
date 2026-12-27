@@ -78,7 +78,7 @@ pub fn draw_building_designer_hud(
         return None;
     }
     let site = match (*tool, selected) {
-        (ToolMode::Select, Some(SelectedTarget::Building(id))) => world.buildings.iter().find(|b| b.id == id),
+        (ToolMode::Select, Some(SelectedTarget::Building(id))) => world.building(id),
         _ => None,
     };
     let editable = state.editing_draft(*tool, selected);
@@ -136,7 +136,7 @@ pub(crate) fn line(ui: &mut egui::Ui, rect: Rect, text: &str, size: f32, color: 
     });
 }
 
-//独立的楼层升降与屋顶显隐按钮。
+//楼层、屋顶和墙面剖视共用设计器侧栏。
 fn draw_height_menu(
     layout: &Layout,
     panels: &Panels,
@@ -151,7 +151,7 @@ fn draw_height_menu(
     let roof_hidden = state.active_draft.hide_roof;
 
     layout.area(ctx, "building3_height_menu", layout.floors(panels), 4.0, |ui| {
-        //三排按钮各占 43 像素，楼层号单独占一行。图标的透明边不参与命中。
+        //楼层号单独占一行，图标的透明边不参与命中。
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.vertical_centered(|ui| {
             let button = Vec2::new(55.0, 43.0);
@@ -163,6 +163,12 @@ fn draw_height_menu(
                 if count != state.active_draft.selected_fixtures.len() {
                     state.custom_build.selection_materials(&state.active_draft, assets);
                 }
+                actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
+            }
+            let cut = state.vision.building != crate::terrain_vision::BuildingVision::Normal;
+            let icon = "stonehearth/ui/game/widgets/terrain_vision/images/building_xray.png";
+            if paper_icon_btn(ui, tex, assets, icon, button, cut, true, lang::tr("ui.build_designer.interior_view")).clicked() {
+                state.vision.cycle_buildings();
                 actions.sfx.push(crate::audio::SfxKind::BuildCheckbox);
             }
             let up = ToolIcon::Up.button(ui, tex, button, false, true, lang::tr("ui.build_designer.switch_first_floor"));

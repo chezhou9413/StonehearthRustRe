@@ -275,13 +275,49 @@ impl super::VanillaData {
         profile.and_then(|i| self.kingdoms[i as usize].loadouts.as_deref())
             .unwrap_or(&self.ecology.loadouts_by_kingdom[base as usize])
     }
+
+    //只在本派系可选的清单中解析物资包编号。
+    pub fn loadout(&self, base: u8, profile: Option<u8>, key: &str) -> Option<&super::LoadoutPackDef> {
+        self.loadouts(base, profile).iter().find(|p| p.key == key)
+    }
+}
+
+//基础王国和扩展王国共用一份开局作物表，缺省的扩展王国沿用基础王国的清单。
+pub(super) type InitialCrops = BTreeMap<String, BTreeSet<String>>;
+
+//种植清单支持布尔键值表和字符串数组，休耕与禁用项不计入已学会的作物。
+pub(super) fn initial_crops(reader: &super::treasure::TableReader<'_>, crops: &crate::defs::CropCatalog) -> Result<InitialCrops> {
+    let doc = reader.registry.load_merged_json(reader.vfs, "stonehearth:farmer:initial_crops")?;
+    let invalid = |id: &str| AssetError::Definition(lang::trf("assets.vanilla.invalid_initial_crops", &[format_args!("{id}")]));
+    let by_kingdom = doc["crops_by_kingdom"].as_object().ok_or_else(|| invalid("crops_by_kingdom"))?;
+    let mut seeds = BTreeMap::new();
+    for (id, list) in by_kingdom {
+        let mut keys = BTreeSet::new();
+        match list {
+            serde_json::Value::Object(entries) => {
+                for (key, value) in entries {
+                    if value.as_bool().ok_or_else(|| invalid(id))? { keys.insert(key.clone()); }
+                }
+            }
+            serde_json::Value::Array(entries) => {
+                for value in entries { keys.insert(value.as_str().ok_or_else(|| invalid(id))?.to_owned()); }
+            }
+            _ => return Err(invalid(id)),
+        }
+        keys.remove("fallow");
+        if let Some(key) = keys.iter().find(|key| !crops.contains_crop(key)) {
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.initial_seeds_cite_unknown_crops",
+                &[format_args!("{id}"), format_args!("{key}")])));
+        }
+        seeds.insert(id.clone(), keys);
+    }
+    Ok(seeds)
 }
 
 //前三个王国编号保留给本体，联机选人时同一份目录最多容纳 256 项。
 pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCatalog,
     ecology: &EcologyCatalog, jobs: &JobCatalog, trials: &[TownTrials], materials: &super::MaterialRegistry,
-    traits: &super::TraitsAndThoughtsCatalog, crops: &crate::defs::CropCatalog, races: &Races) -> Result<Vec<Kingdom>> {
-    let seeds = registry.load_merged_json(vfs, "stonehearth:farmer:initial_crops")?;
+    traits: &super::TraitsAndThoughtsCatalog, seeds: &mut InitialCrops, races: &Races) -> Result<Vec<Kingdom>> {
     let mut result = Vec::<Kingdom>::new();
     for package in registry.summaries() {
         let Some(path) = &package.kingdom_defs else { continue };
@@ -309,15 +345,7 @@ pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, resources: &ResourceCat
             }
             let loadouts = row.loadouts.map(|uri| super::crops_ecology::load_loadouts(
                 vfs, registry, resources, &registry.resolve_uri(&uri, path)?)).transpose()?;
-            let initial_crops = seeds["crops_by_kingdom"].get(&row.id).map(|list| {
-                let mut keys = BTreeSet::new();
-                crate::defs::collect_initial_crops(list, &mut keys);
-                keys.remove("fallow");
-                keys
-            });
-            if let Some(keys) = &initial_crops && let Some(key) = keys.iter().find(|k| !crops.contains_crop(k)) {
-                return Err(invalid(&lang::trf("assets.vanilla.initial_seeds_cite_unknown_crops", &[format_args!("{key}")])));
-            }
+            let initial_crops = seeds.remove(&row.id);
             let mut supplies = Vec::new();
             for (uri, &amount) in &row.supplies {
                 let id = resources.find(uri).filter(|_| amount > 0)

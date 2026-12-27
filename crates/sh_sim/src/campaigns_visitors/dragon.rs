@@ -116,22 +116,16 @@ impl GameWorld {
     pub(super) fn start_dragonborn_visit(&mut self, owner: u8, now: f32) -> bool {
         let Some((king, egg, gate, origin)) = self.place_dragon_castle(owner) else { return false };
         let data = self.resources.vanilla.clone().expect_text("sim.campaigns_visitors.castle_siege_requires_definition_dragon");
+        let ranks = [
+            (MonsterKind::WolfSkeleton, "undead_dragonborn/wolf_skeleton"),
+            (MonsterKind::Skeleton, "undead_dragonborn/scaled_undead"),
+            (MonsterKind::SkeletonGiant, "undead_dragonborn/skeleton_giants"),
+        ];
         let mut squad = Vec::new();
-        let kinds = [MonsterKind::WolfSkeleton, MonsterKind::Skeleton, MonsterKind::SkeletonGiant];
-        for (kind, range) in kinds.into_iter().zip(data.visits.enemy_counts) {
-            squad.extend(std::iter::repeat_n(kind, self.loot_count(range) as usize));
+        for (member, range) in ranks.into_iter().zip(data.visits.enemy_counts) {
+            squad.extend(std::iter::repeat_n(member, self.loot_count(range) as usize));
         }
-        let wave = self.spawn_town_squad(Some(owner), origin, &squad, squad.len());
-        let worth = self.town(owner).scores.net_worth();
-        for m in self.hostiles.iter_mut().filter(|m| m.wave_id == wave) {
-            let key = match m.kind {
-                MonsterKind::WolfSkeleton => "undead_dragonborn/wolf_skeleton",
-                MonsterKind::Skeleton => "undead_dragonborn/scaled_undead",
-                MonsterKind::SkeletonGiant => "undead_dragonborn/skeleton_giants",
-                _ => continue,
-            };
-            m.assign_template(&data.monsters_gm.monsters[key], worth, self.game_mode, &data);
-        }
+        let wave = self.spawn_formation(Some(owner), origin, squad.into_iter().map(|(kind, key)| (kind, Some(key.to_owned()))));
         let guard = DragonGuard {
             owner, wave, king, egg, gate, gate_id: self.alloc_entity_id(), until: now + data.visits.siege_hours, king_hp: DragonGuard::KING_HEALTH,
             gate_hp: Some(DragonGuard::GATE_HEALTH), egg_destroyed: false, bulletin: 0, page: Page::Plea,
@@ -195,11 +189,9 @@ impl GameWorld {
             (Plea, 0 | 1) => Spirit,
             (Plea, 2) | (Urgent, _) => Guard,
             (Spirit, _) => Urgent,
-            (Thanks, 0) => Name,
-            (Thanks, 1) => Duty,
+            (Thanks, 0) | (Years | Duty, 1) => Name,
+            (Thanks, 1) | (Name | Years, 0) => Duty,
             (Thanks, 2) | (Name, 1) | (Duty, 2) => Years,
-            (Name | Years, 0) => Duty,
-            (Years | Duty, 1) => Name,
             (Duty, 0) | (Years, 2) => Hatch,
             (Hatch, _) => Fading,
             (Failed, _) => { self.town_mut(owner).story.visits.dragon_guard = None; return true; }

@@ -49,7 +49,8 @@ impl GameWorld {
                         || self.is_plot_blocked_by_obstacle(cell) || cells.contains(&cell) { continue; }
                     cells.push(cell);
                     let item = if let Some(kind) = store.initial && (x0..x0 + fw).contains(&x) && (z0..z0 + fh).contains(&z) {
-                        let at = crate::scheduler::place_ground_resource(self, kind, cell, None, None);
+                        let item = CarriedItem::fresh(self, kind, Default::default());
+                        let at = crate::scheduler::place_ground_item(self, item, cell, None, None);
                         self.dropped_items[at].camp_loot = Some(CampLoot { camp: id, lootable: store.lootable, stolen_from: None });
                         Some(self.dropped_items[at].id)
                     } else { None };
@@ -70,14 +71,9 @@ impl GameWorld {
         let slot = camp.store_slots.iter().position(|s| s.item.is_none()).unwrap();
         let loot = CampLoot { camp: camp.id, lootable: false, stolen_from: Some(camp.owner) };
         let cell = camp.store_slots[slot].cell;
-        let at = crate::scheduler::place_ground_resource(self, item.resource_id(), cell, None, None);
+        let at = crate::scheduler::place_ground_item(self, item, cell, None, None);
         let drop = &mut self.dropped_items[at];
         drop.camp_loot = Some(loot);
-        drop.quality = item.quality;
-        drop.maker = item.maker;
-        drop.component_id = item.component_id.or(drop.component_id);
-        drop.food = item.food;
-        drop.build_voxels = item.build_voxels;
         self.enemy_camps[ci].store_slots[slot].item = Some(drop.id);
     }
 
@@ -144,9 +140,9 @@ impl GameWorld {
         let pos = Vec3::from_array(h.pos);
         self.store_raid_item(ci, item);
         self.events.push(SimEvent::ItemDelivered { pos, kind: item.resource_id(), animated: false });
-        let thoughts = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
+        let thoughts = self.resources.thoughts();
         for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != crate::CitizenRace::Construct) {
-            crate::survival::add_vanilla_thought(c, thoughts, &rules.orders.theft_thought, "i18n(sim.campaigns_tribute.stack_stolen)", -2, 48.0);
+            crate::survival::add_vanilla_thought(c, thoughts, &rules.orders.theft_thought, 48.0);
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
@@ -155,7 +151,7 @@ impl GameWorld {
     pub(super) fn handle_raid_item(&mut self, hi: usize, zone: u32, member: &mut Member, rules: &Rules) {
         let h = &mut self.hostiles[hi];
         if !member.adjacent(h, &self.terrain) { return; }
-        let Some(i) = self.dropped_items.iter().position(|d| Some(d.id) == member.item)
+        let Some(i) = member.item.and_then(|id| self.dropped_items.index_of(id))
             .filter(|&i| loose_in_zone(self, i, zone)) else {
             member.clear_item();
             return;

@@ -66,7 +66,7 @@ struct Planner<'a> {
     world: &'a GameWorld,
     owner: u8,
     stock: Vec<u32>,
-    reserves: crate::work_supplies::PlanInputs<'a>,
+    reserves: crate::work_supplies::PlanInputs,
     ancestors: Vec<&'a ResolvedRecipe>,
     queues: limits::QueueBudget,
     promises: promises::Promises,
@@ -171,7 +171,7 @@ impl<'a> Planner<'a> {
         let mut manual = Vec::new();
         for (ing, missing) in recipe.ingredients.iter().zip(lacks) {
             if missing == 0 { continue; }
-            let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
+            let choices = ing.choices();
             let need = self.take_surplus(choices, missing);
             if need == 0 { continue; }
             let Some((child, item)) = supplier::choose(self, choices, need) else {
@@ -196,7 +196,7 @@ impl<'a> Planner<'a> {
         self.ancestors.pop();
         //后面一行的副产物也可能补足前面的缺口，但不能用尚未开工的本配方倒补自己的材料。
         for (ing, need, paused) in manual {
-            let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
+            let choices = ing.choices();
             let missing = self.take_surplus(choices, need);
             if missing > 0 { self.plan.gap(&ing.label, missing, choices, paused); }
         }
@@ -238,7 +238,7 @@ impl GameWorld {
                 if recipe.maintenance_yield() == 0 {
                     return Err(lang::tr("sim.crafting.net_increase_main_product_please").into());
                 }
-                super::Production::collect(self, owner).output(self, recipe).supply_batches(self, recipe, n, source)
+                super::Production::collect(self, owner).output(recipe).supply_batches(self, recipe, n, source)
             }
         };
         let mut stock = self.physical_stock(owner);
@@ -256,8 +256,14 @@ impl GameWorld {
     }
 
     //普通制作与工地订货都由本城按当前库存和已排工单展开前置配方。
-    pub(crate) fn queue_with_supplies(&mut self, owner: u8, job: JobId, recipe_id: String, mode: CraftOrderMode) -> Result<(), String> {
-        let plan = self.craft_plan(owner, &CraftRequest::Queue { job, recipe_id, mode })?;
+    pub(crate) fn queue_with_supplies(&mut self, owner: u8, job: JobId, recipe_id: String, mode: CraftOrderMode, front: bool) -> Result<(), String> {
+        let mut plan = self.craft_plan(owner, &CraftRequest::Queue { job, recipe_id, mode })?;
+        //以各工坊原来的首单为锚点，保留前置材料到成品的顺序。
+        if front {
+            for step in &mut plan.orders {
+                step.before = self.workshops[step.job.index()].visible_orders(owner).next().map(|o| o.id);
+            }
+        }
         self.apply_craft_plan(owner, plan)
     }
 
@@ -275,8 +281,7 @@ impl GameWorld {
         if !plan.full.is_empty() { return Err(lang::tr("sim.crafting.s_enough_room_workshop_please").into()); }
         if !plan.orders.is_empty() { self.rev_world_state = self.rev_world_state.wrapping_add(1); }
         for step in plan.orders {
-            let next = self.next_order_id;
-            self.enqueue_craft_order(owner, step.job, step.recipe_id, step.mode);
+            let next = self.enqueue_craft_order(owner, step.job, step.recipe_id, step.mode);
             if let Some(order_id) = step.before {
                 self.workshops[step.job.index()].place_at(owner, next, order_id);
             }

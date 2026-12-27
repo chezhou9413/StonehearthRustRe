@@ -1,7 +1,6 @@
 use sh_assets::i18n as lang;
-use super::{Alter, FailureCooldowns, GameWorld, IVec3, ResourceId, Site, interrupt_citizen_task};
-use crate::{AnimState, CitizenTask, HeldTool, JobId, SimEvent, pathfinder::find_path_to_any,
-    storage::ItemQuality, work_supplies::{self, Source}};
+use super::{Alter, FailureCooldowns, GameWorld, ResourceId, Site, interrupt_citizen_task};
+use crate::{AnimState, CitizenTask, HeldTool, JobId, SimEvent, work_supplies::{self, Source}};
 use serde::{Deserialize, Serialize};
 use sh_assets::encounters::{alterations::Motion, devices::Device};
 
@@ -25,7 +24,7 @@ impl Site {
 pub struct Work {
     pub(crate) id: u32,
     index: u16,
-    pickup: Option<(Source, ResourceId)>,
+    pub(crate) pickup: Option<(Source, ResourceId)>,
     remaining: f32,
 }
 
@@ -34,14 +33,6 @@ fn qualified(w: &GameWorld, i: usize, action: &Alter<ResourceId>) -> bool {
     let c = &w.citizens[i];
     if action.jobs.is_empty() { c.job == JobId::Worker }
     else { action.jobs.iter().any(|j| j == c.job.alias(&w.resources)) }
-}
-
-//导航只尝试与出发点连通的合法站位。
-fn route(w: &GameWorld, start: IVec3, mut goals: Vec<IVec3>) -> Option<Vec<IVec3>> {
-    if goals.contains(&start) { return Some(Vec::new()); }
-    goals.retain(|&g| w.topology.are_connected(start, g));
-    if goals.is_empty() { return None; }
-    find_path_to_any(&w.terrain, start, &goals)
 }
 
 impl GameWorld {
@@ -70,8 +61,8 @@ impl GameWorld {
             let goals = site.goals(self);
             let inputs = site.inputs(self, action);
             let plan = if inputs.is_empty() {
-                route(self, start, goals).map(|p| (None, p))
-            } else if goals.iter().any(|&g| self.topology.are_connected(start, g)) {
+                work_supplies::site_route(self, start, goals).map(|p| (None, p))
+            } else if self.topology.any_connected(start, &goals) {
                 if matches!(action.device, Some(Device::Recycler)) {
                     let selected = inputs[0];
                     work_supplies::route_public(self, i, selected)
@@ -99,11 +90,6 @@ impl GameWorld {
 }
 
 impl Work {
-    //箱柜内同批物品仍能分给其他工人。
-    pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        match self.pickup? { (Source::Container(id, q), k) => Some((id, k, q)), _ => None }
-    }
-
     //施工信息使用物品自身的命令名称。
     pub(crate) fn label(self, res: &sh_assets::defs::ResourceCatalog) -> String {
         if self.pickup.is_some() { return lang::tr("sim.alterations.collection_materials").into(); }
@@ -130,7 +116,7 @@ impl Work {
             || !qualified(w, i, action) { return interrupt_citizen_task(w, i, false); }
         if let Some(pickup) = self.pickup.take() {
             return work_supplies::collect_for_site(w, i, budget, pickup, CitizenTask::Alter(self),
-                |w, feet| route(w, feet, site.goals(w)));
+                |w| site.goals(w));
         }
         let inputs = site.inputs(w, action);
         let needs_item = !inputs.is_empty();

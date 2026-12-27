@@ -145,7 +145,7 @@ fn buttons(
     let show_decision = report.pending_decision && !status.expired && report.all_met();
     let can_accept = show_decision && !status.pop_full();
     let can_focus = !status.expired
-        && report.admitted_id.is_some_and(|id| world.citizens.iter().any(|c| c.id == id));
+        && report.admitted_id.is_some_and(|id| world.citizens.by_id(id).is_some());
     let both = show_decision || can_focus;
     for first in [true, false] {
         if !first && !both { break; }

@@ -90,13 +90,10 @@ impl TownCeremony {
         let rules = self.rules(world);
         let [base, spread] = rules.duration_hours;
         let fireworks = rules.fireworks.then_some(world.sim_time);
-        if self.festival.is_some() && self.instruments.is_empty() && let Some(key) = &rules.thought {
-            let catalog = &world.resources.vanilla.as_ref().unwrap().traits_thoughts;
-            if let Some(thought) = catalog.find_thought(key) {
-                let def = catalog.get_thought(thought);
-                for c in world.citizens.iter_mut().filter(|c| c.owner == self.owner && c.race != CitizenRace::Construct) {
-                    crate::survival::add_defined_thought(c, def, 24.0);
-                }
+        if self.festival.is_some() && self.instruments.is_empty() && let Some(key) = &rules.thought
+            && let Some(def) = world.resources.thoughts().thought(key) {
+            for c in world.citizens.iter_mut().filter(|c| c.owner == self.owner && c.race != CitizenRace::Construct) {
+                crate::survival::add_defined_thought(c, def, 24.0);
             }
         }
         let end = world.sim_time + (base + spread * world.next_rand_f32()) * HOUR;
@@ -256,8 +253,7 @@ impl GameWorld {
         if rules.town_subject { topics.push(crate::survival::TalkSubject::Town); }
         let factor = if party.instruments.is_empty() { 1.0 } else { 0.5 };
         let thought = if !party.instruments.is_empty() && let Some(key) = &rules.thought {
-            let catalog = &self.resources.vanilla.as_ref().unwrap().traits_thoughts;
-            catalog.find_thought(key).map(|id| catalog.get_thought(id))
+            self.resources.thoughts().thought(key)
         } else { None };
         let mut count = party.guests.len();
         for c in self.citizens.iter_mut().filter(|c| c.owner == owner && c.race != CitizenRace::Construct) {
@@ -265,7 +261,7 @@ impl GameWorld {
             c.sleepiness *= 1.0 - factor;
             c.social_satisfaction += (f32::from(self.resources.social_rules().human.maximum) - c.social_satisfaction) * factor;
             if let Some(def) = thought {
-                crate::survival::add_defined_thought(c, def, def.duration_hours.unwrap_or(24.0));
+                crate::survival::add_defined_thought(c, def, 24.0);
             }
             for &topic in &topics { c.preferences.remember(topic, 1, self.sim_time); }
             count += 1;

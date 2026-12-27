@@ -38,44 +38,7 @@ pub struct GameCalendar {
     pub is_night: bool,
 }
 
-impl Default for GameCalendar {
-    fn default() -> Self {
-        Self {
-            elapsed_days: 0,
-            day_in_year: 0,
-            year: VANILLA_START_YEAR,
-            month: 1,
-            day: 1,
-            hour: 8.0,
-            is_night: false,
-        }
-    }
-}
-
 impl GameCalendar {
-    pub fn new(season: Season) -> Self {
-        Self::new_for_biome(BiomeKind::TEMPERATE, season)
-    }
-
-    // 按生态季节起始日初始化历法（温带夏开局第21天，沙漠秋开局第42天，极地冬开局第35天）
-    pub fn new_for_biome(biome: BiomeKind, season: Season) -> Self {
-        let day_in_year = match (biome.climate, season) {
-            (Climate::Temperate, Season::Spring) => 0,
-            (Climate::Temperate, Season::Summer) => 21,
-            (Climate::Temperate, Season::Autumn) => 42,
-            (Climate::Temperate, Season::Winter) => 63,
-            (Climate::Desert, Season::Spring) => 0,
-            (Climate::Desert, Season::Summer) => 14,
-            (Climate::Desert, Season::Autumn) => 42,
-            (Climate::Desert, Season::Winter) => 70,
-            (Climate::Arctic, Season::Spring) => 0,
-            (Climate::Arctic, Season::Summer) => 7,
-            (Climate::Arctic, Season::Autumn) => 28,
-            (Climate::Arctic, Season::Winter) => 35,
-        };
-        Self::starting_on(day_in_year)
-    }
-
     //按照已加载的群系季节表设置开局日期。
     pub(crate) fn starting_on(day_in_year: u32) -> Self {
         let month = ((day_in_year / DAYS_PER_MONTH as u32) as u8) + 1;
@@ -129,12 +92,6 @@ impl GameCalendar {
         let new_season = season_for_day_in_year(self.day_in_year, season_starts);
         let season_changed = (new_season != prev_season).then_some(new_season);
         (phase_changed, season_changed, crossed_weather_hour)
-    }
-
-    // 推进历法时间（默认四季均分 21 天，供常规调用方复用）
-    pub fn advance(&mut self, sim_dt: f32) -> (Option<bool>, Option<Season>) {
-        let (p, s, _) = self.advance_with_biome(sim_dt, [0, 21, 42, 63]);
-        (p, s)
     }
 
     pub fn set_hour(&mut self, h: f32) -> Option<bool> {
@@ -215,14 +172,15 @@ impl GameCalendar {
         let day_az = (day_t - 0.5) * 2.3;
         let day_dir = Vec3::new(day_az.sin(), day_elev * 1.15, 0.42).normalize();
 
-        let nt = if h >= 21.0 { (h - 21.0) / 8.0 } else { (h + 3.0) / 8.0 };
-        let moon_elev = (nt.clamp(0.0, 1.0) * std::f32::consts::PI).sin().max(0.30);
+        //黄昏从月出端开始，凌晨按同一条弧线移动到月落端。
+        let nt = if h >= 12.0 { ((h - 21.0) / 8.0).max(0.0) } else { ((h + 3.0) / 8.0).min(1.0) };
+        let moon_elev = (nt * std::f32::consts::PI).sin().max(0.30);
         let moon_az = (nt - 0.5) * 1.8;
         let moon_dir = Vec3::new(-moon_az.sin(), moon_elev * 1.05, 0.36).normalize();
 
         let blend = smoothstep(((night_factor - 0.55) / 0.35).clamp(0.0, 1.0));
         let sun_dir = day_dir.lerp(moon_dir, blend).normalize();
-        // 日月交替瞬间轻微压低直射权重避免阴影交错跳变
+        //日月交替时轻微压低直射权重，避免阴影跳变。
         let crossover_fade = 1.0 - (4.0 * blend * (1.0 - blend)) * 0.45;
 
         //白昼生态×季节基础色（保持明朗体素色调）

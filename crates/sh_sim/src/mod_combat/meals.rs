@@ -31,7 +31,7 @@ impl GameWorld {
             let taste = &defs.tastes[idx];
             if taste.preference != preference || !self.citizens[i].has_trait_uri(&taste.trait_uri) { continue; }
             let thought = cat.get_thought(taste.thought);
-            crate::survival::add_defined_thought(&mut self.citizens[i], thought, thought.duration_hours.unwrap_or_default());
+            crate::survival::add_defined_thought(&mut self.citizens[i], thought, 0.5);
             if let Some(slot) = taste.status { self.set_mod_status(owner, id, Unit::citizen(id), slot, false); }
         }
     }

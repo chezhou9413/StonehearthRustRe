@@ -30,7 +30,7 @@ impl GameWorld {
     //定位与小队命令都指向当前首领，其他同类敌人无法替代。
     pub fn khan_leader(&self, owner: u8) -> Option<&HostileUnit> {
         let boss = self.towns[owner as usize].story.khan.boss?;
-        self.hostiles.iter().find(|m| m.id == boss && m.hp > 0.0)
+        self.hostiles.by_id(boss).filter(|m| m.hp > 0.0)
     }
 
     //只展示当前需要的锣，工坊制作和从库存摆放使用同一物品编号。

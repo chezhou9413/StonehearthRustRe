@@ -11,7 +11,6 @@ pub use plan::{CraftPlan, CraftRequest, PlannedCraft, SupplyGap};
 
 
 use sh_assets::defs::{ResourceCatalog, ResourceId};
-use std::sync::Arc;
 use sh_assets::vanilla::recipes::{RecipeCatalog, RecipeId, RecipeIngredientMatcher, VanillaRecipeDef};
 
 use crate::jobs::JobId;
@@ -68,6 +67,8 @@ pub(crate) enum IngredientWait {
     Stuck,
     //原料已放齐，工位自行加工。存档保留抽取后的时间，读档无需重新计时。
     Processing { stage: usize, started: u64, until: u64, factor: f32, frozen: Option<u64> },
+    //未派单的缺料提示不占用工作台，也不阻止其他工匠接单。
+    Missing { deadline: u64 },
 }
 
 //工坊单条排队订单。
@@ -98,7 +99,6 @@ pub struct CraftOrder {
     //按取料顺序放到台面，成品生成后不再保留原料。
     pub laid: usize,
     pub products: Vec<crate::storage::CarriedItem>,
-    pub reserve_supplies: Vec<(usize, String)>,
     //临时工位占用的地格或固定设备旁的退料位置。
     pub supply_cell: Option<glam::IVec3>,
 }
@@ -264,24 +264,37 @@ impl WorkshopQueue {
     }
 }
 
-//编译后的原料要求可指定单件物品、一组可替换物品或账本品种。
+//沿用加载阶段编译的物品和材质条件，金币只参与余额结算。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedIngredient {
     pub currency: bool,
-    pub exact_res: Option<ResourceId>,
-    pub candidates: Option<Arc<[ResourceId]>>,
+    pub matcher: RecipeIngredientMatcher,
     pub material: Option<String>,
-    pub legacy_key: String,
     pub material_icon: Option<String>,
     pub label: String,
     pub amount: u32,
+}
+
+impl ResolvedIngredient {
+    //派工、采集和补料只处理需要实际领取的物品。
+    pub fn choices(&self) -> &[ResourceId] {
+        if self.currency { &[] } else { self.matcher.items() }
+    }
+
+    //精确指定的实物和只有一种候选的材质在模组查询中仍有区别。
+    pub fn exact_item(&self) -> Option<ResourceId> {
+        match self.matcher {
+            RecipeIngredientMatcher::Exact(id) if !self.currency => Some(id),
+            _ => None,
+        }
+    }
 }
 
 //编译后的配方仅在本次加载中保留目录下标，存档与工单仍引用稳定编号。
 #[derive(Debug, Clone)]
 pub struct ResolvedRecipe {
     pub id: String,
-    pub source_id: Option<RecipeId>,
+    pub source_id: RecipeId,
     pub job: JobId,
     pub category: RecipeCategory,
     pub category_name: String,
@@ -304,12 +317,12 @@ pub struct ResolvedRecipe {
     pub ingredients: Vec<ResolvedIngredient>,
     pub talisman_job: Option<JobId>,
     pub produces: Vec<(ResourceId, u32)>,
-    pub output_key: String,
-    pub(crate) reserve_yield: u32,
-    pub placeable_uri: Option<String>,
 }
 
 impl ResolvedRecipe {
+    //加载时已校验非空产物表，首件统一用于维持库存、蓝图与教学。
+    pub fn primary_item(&self) -> ResourceId { self.produces[0].0 }
+
     //新批次按开工者当时的心情和困倦计算，固定动作配方沿用动作时长。
     pub fn duration_for(&self, worker: &crate::Citizen, world: &crate::GameWorld) -> f32 {
         let resources = &world.resources;
@@ -345,20 +358,10 @@ fn map_category(cat_key: &str) -> RecipeCategory {
     }
 }
 
-//按成品声明的职业识别信物，普通工具和装备不能充当转职物品。
-fn detect_talisman_job(resources: &ResourceCatalog, recipe: &VanillaRecipeDef) -> Option<JobId> {
-    let &(id, _) = recipe.produces.first()?;
-    let alias = resources.get(id).meta.talisman_job.as_deref()?;
-    JobId::by_alias(resources, alias)
-}
-
 //保留职业目录的排序、风味文本和配方指定的工作动作。
 fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Option<ResolvedRecipe> {
     let job = JobId::by_alias(resources, &rdef.job_alias)?;
-    let primary_res = rdef.produces.first().map(|&(rid, _)| resources.get(rid));
-    let output_key = primary_res.map(|d| d.key.clone()).unwrap_or_else(|| rdef.key.clone());
-    let worth = primary_res.map(|d| d.meta.net_worth_gold).unwrap_or(10);
-    let placeable_uri = primary_res.map(|d| d.uri.clone());
+    let primary = resources.get(rdef.produces[0].0);
     let rules = resources.workshop_rules();
     let effect = rdef.work_effect.as_str();
     let seconds = rdef.effort.map_or_else(|| rules.unit_seconds(effect) * rdef.work_units,
@@ -376,49 +379,28 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
     };
     let work_secs = seconds.round() * crate::calendar::SIM_SECONDS_PER_HOUR / 3600.0;
     let currency = resources.vanilla.as_ref().and_then(|data| data.recipes.currency);
-    let ings: Vec<_> = rdef
-        .ingredients
-        .iter()
-        .map(|ing| match &ing.matcher {
-            RecipeIngredientMatcher::Exact(rid) => {
-                let res = resources.get(*rid);
-                let payment = Some(*rid) == currency;
-                ResolvedIngredient {
-                    currency: payment,
-                    exact_res: (!payment).then_some(*rid),
-                    material: None,
-                    candidates: None,
-                    legacy_key: res.key.clone(),
-                    material_icon: if payment { res.icon_path.clone() } else { None },
-                    label: ing.display_label.clone(),
-                    amount: u32::from(ing.count),
-                }
-            },
-            RecipeIngredientMatcher::Material(ids) => {
-                let rule = resources.vanilla.as_ref()
-                    .and_then(|data| data.constants.stack_rules.get(ing.material.as_deref()?));
-                ResolvedIngredient {
-                    currency: false,
-                    exact_res: None,
-                    candidates: Some(ids.clone()),
-                    material: ing.material.clone(),
-                    legacy_key: String::new(),
-                    material_icon: rule.and_then(|r| r.icon.clone()),
-                    label: rule.and_then(|r| r.name.clone()).unwrap_or_else(|| ing.display_label.clone()),
-                    amount: ing.count.max(1) as u32,
-                }
-            }
-        })
-        .collect();
-    let produces = rdef
-        .produces
-        .iter()
-        .map(|&(rid, qty)| (rid, qty.max(1) as u32))
-        .collect();
+    let ings: Vec<_> = rdef.ingredients.iter().map(|ing| {
+        let payment = matches!(ing.matcher, RecipeIngredientMatcher::Exact(id) if Some(id) == currency);
+        let rule = resources.vanilla.as_ref()
+            .and_then(|data| data.constants.stack_rules.get(ing.material.as_deref()?));
+        let material_icon = if payment {
+            resources.get(ing.matcher.items()[0]).icon_path.clone()
+        } else {
+            rule.and_then(|r| r.icon.clone())
+        };
+        ResolvedIngredient {
+            currency: payment,
+            matcher: ing.matcher.clone(),
+            material: ing.material.clone(),
+            material_icon,
+            label: rule.and_then(|r| r.name.clone()).unwrap_or_else(|| ing.display_label.clone()),
+            amount: u32::from(ing.count),
+        }
+    }).collect();
+    let produces = rdef.produces.iter().map(|&(rid, qty)| (rid, u32::from(qty))).collect();
     Some(ResolvedRecipe {
         id: rdef.full_id.clone(),
-        source_id: Some(rdef.id),
-        reserve_yield: 1,
+        source_id: rdef.id,
         job,
         category: map_category(&rdef.category_key),
         category_name: rdef.category_name.clone(),
@@ -437,12 +419,10 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         unattended_times: rdef.unattended_times.clone(),
         variable_yields: rdef.variable_yields.clone(),
         work_secs,
-        worth,
+        worth: primary.meta.net_worth_gold,
         ingredients: ings,
-        talisman_job: detect_talisman_job(resources, rdef),
+        talisman_job: primary.meta.talisman_job.as_deref().and_then(|alias| JobId::by_alias(resources, alias)),
         produces,
-        output_key,
-        placeable_uri,
     })
 }
 

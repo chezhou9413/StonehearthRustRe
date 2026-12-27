@@ -577,8 +577,8 @@ impl MonsterKind {
             Self::DuckDuck | Self::Ostrich | Self::LittleStoneGolem => 10.0,
             Self::Wolf | Self::GoblinWolf | Self::WolfSkeleton | Self::GoblinThief | Self::Jacko => 11.0,
             Self::GoblinRaider | Self::GoblinGuard | Self::GoblinWorker | Self::KoboldWolf | Self::Boar | Self::GoblinNinjaThief => 14.0,
-            Self::Entling | Self::EntlingMage | Self::GoblinWolfTrainer | Self::GoblinMarauder | Self::GoblinBannerman => 16.0,
-            Self::Skeleton | Self::Cougar => 16.0,
+            Self::Entling | Self::EntlingMage | Self::GoblinWolfTrainer | Self::GoblinMarauder
+            | Self::GoblinBannerman | Self::Skeleton | Self::Cougar => 16.0,
             Self::Zombie | Self::KoboldArcher | Self::KoboldThief | Self::Alligator => 18.0,
             Self::OrcCleric => 19.0,
             Self::MimicChest | Self::AlligatorBonehide => 22.0,
@@ -593,21 +593,19 @@ impl MonsterKind {
             Self::OgoSkullbonker => 52.0,
             Self::OrcWarchief => 62.0,
             Self::CorruptBeetle => 5.0,
-            Self::TitanGary => 0.0,
-            Self::BuildingTentacle | Self::SnaringTentacle => 0.0,
+            Self::TitanGary | Self::BuildingTentacle | Self::SnaringTentacle => 0.0,
         }
     }
 
     //模板未指定大小时沿用实体的渲染比例。
     pub fn render_scale(self) -> f32 {
         match self {
-            Self::CorruptBeetle => 0.10,
             Self::TitanGary => 3.0,
             Self::BuildingTentacle => 0.30,
             Self::SnaringTentacle | Self::GoblinWolf => 0.15,
             Self::CorruptZilla => 0.24,
             Self::SkeletonGiant => 0.22,
-            Self::OgoSkullbonker => 0.09,
+            Self::OgoSkullbonker | Self::LittleStoneGolem => 0.09,
             Self::Mountain => 0.25,
             Self::OrcWarchief => 0.17,
             Self::OgreDestroyer | Self::OgreTank | Self::Ent => 0.16,
@@ -620,7 +618,6 @@ impl MonsterKind {
             | Self::Alligator
             | Self::CorruptWolf => 0.12,
             Self::Wight | Self::MimicChest | Self::OrcCleric | Self::OrcThief | Self::Boar | Self::Jacko => 0.11,
-            Self::LittleStoneGolem => 0.09,
             _ => 0.10,
         }
     }

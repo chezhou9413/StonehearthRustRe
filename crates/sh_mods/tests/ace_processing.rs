@@ -8,7 +8,7 @@ use sh_sim::{EmbarkConfig, GameWorld, JobId, PlayerCommand, calendar::{FIXED_TIC
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_processing() {
     let db = common::ace_assets().unwrap();
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     let recipes = &db.resources.vanilla.as_ref().unwrap().recipes.recipes;
     for (key, min, max) in [("ace_black_tea", 5, 7), ("ace_coffee", 7, 9), ("ace_ale", 4, 6), ("ace_mead", 4, 5)] {
@@ -31,7 +31,7 @@ fn ace_processing() {
     worker.job = job;
     worker.job_level = 6;
     world.spawn_resource_drops(IVec2::splat(9), db.resources.find("stonehearth_ace:food:dairy:curdling_mixture").unwrap(), 1);
-    world.apply_player_command(0, PlayerCommand::EnqueueCraft { job_idx: slot, recipe_id, maintain: false, count: 1 });
+    world.apply_player_command(0, PlayerCommand::EnqueueCraft { job_idx: slot, recipe_id, maintain: false, count: 1, front: false });
     for _ in 0..1200 {
         world.step_one_tick();
         if world.workshops[slot].orders[0].unattended_stage().is_some() { break; }

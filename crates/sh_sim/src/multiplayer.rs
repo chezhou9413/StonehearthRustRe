@@ -311,6 +311,7 @@ pub enum PlayerCommand {
         hit_cell: [i32; 3],
         normal_xz: [i32; 2],
     },
+    HaulTownItems,
     LootItemsRect {
         a: [i32; 2],
         b: [i32; 2],
@@ -377,6 +378,7 @@ pub enum PlayerCommand {
         job: bool,
     },
     EnqueueCraft {
+        front: bool,
         job_idx: usize,
         recipe_id: String,
         maintain: bool,
@@ -484,6 +486,7 @@ pub enum PlayerCommand {
     },
     MarkBulletinShown { bulletin_id: u32 },
     HandleBulletin { bulletin_id: u32 },
+    ClearBulletins { ids: Vec<u32> },
     ResolveBulletin {
         bulletin_id: u32,
         choice_idx: u8,
@@ -584,6 +587,7 @@ pub enum PlayerCommand {
     SetRescue {
         citizen_id: u32,
         requested: bool,
+        rescuer_id: Option<u32>,
     },
     SetAutoRescue {
         enabled: bool,

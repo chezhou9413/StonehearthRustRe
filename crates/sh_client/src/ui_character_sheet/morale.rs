@@ -1,6 +1,6 @@
 use sh_assets::i18n as lang;
 use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use sh_assets::{AssetDatabase, i18n::t, vanilla::traits_thoughts::VanillaThoughtDef};
+use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{Citizen, GameWorld, survival::{MoodBand, ThoughtEntry, happiness_pressure}};
 
 use super::{IMAGES, fit_text, image, text};
@@ -156,7 +156,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
     let arrow = ui.ctx().animate_value_with_time(ui.id().with(("morale", c.id)), position.clamp(2.0, 498.0), 0.5);
     image(ui, tex, assets, "morale_bar_arrow", Rect::from_center_size(
         pos2(bar.left() + 9.0 + arrow, bar.bottom() - 14.0), vec2(46.0, 32.0)));
-    let pressure = happiness_pressure(c, world.resources.vanilla.as_deref());
+    let pressure = happiness_pressure(c, world.resources.mood_rules());
     if position <= 2.0 || position >= 498.0 || (c.morale_target - c.happiness).abs() <= 0.1 { return; }
     let (direction, x) = if pressure < 0.0 { ("decrease", r.left() + 17.0) } else { ("increase", r.right() - 86.0) };
     let tick = if pressure.abs() <= 4.0 { 1 } else if pressure.abs() <= 19.0 { 2 } else { 3 };

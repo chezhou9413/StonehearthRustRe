@@ -1,5 +1,7 @@
 mod blueprint;
 
+use crate::citizen_models::outfit;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -35,6 +37,7 @@ impl MatrixFilter {
                 n.starts_with("torso")
                     || n.starts_with("leftshoulder")
                     || n.starts_with("rightshoulder")
+                    || matches!(n.as_str(), "hat" | "helmet" | "hood")
             }
             Self::HeadEarTorso => n.contains("head") || n.contains("ear") || n == "torso",
             Self::OrcBody => n == "torso" || n == "leftshoulder" || n == "rightshoulder",
@@ -168,20 +171,11 @@ impl PortraitRenderer {
                         spec.eyes_material_path(),
                     ],
                 );
-                let outfit_path = match trader_layers {
-                    Some(layers) => layers.first().map_or_else(|| crate::model_cache::trader_outfit(spec.is_female), String::as_str),
-                    None => portrait_outfit_path(outfit_style, spec.is_female),
-                };
-                let fallback_outfit = if spec.is_female {
-                    "stonehearth/jobs/worker/worker_outfit/worker_outfit_female.qb"
-                } else {
-                    "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb"
-                };
-                if let Some(p) = self
-                    .get_or_load_part(assets, outfit_path, MatrixFilter::HumanOutfit)
-                    .or_else(|| self.get_or_load_part(assets, fallback_outfit, MatrixFilter::HumanOutfit))
-                {
-                    parts.push(p);
+                let layers = outfit::layers(assets, outfit_style, race, spec.is_female, trader_layers)
+                    .inspect_err(|e| log::warn!("{e}")).ok()?;
+                for (i, path) in layers.iter().enumerate() {
+                    let filter = if trader_layers.is_some() && i > 0 { MatrixFilter::All } else { MatrixFilter::HumanOutfit };
+                    if let Some(p) = self.get_or_load_part(assets, path, filter) { parts.push(p); }
                 }
                 if let Some(p) = self.get_or_load_part(
                     assets,
@@ -202,47 +196,24 @@ impl PortraitRenderer {
                 {
                     parts.push(p);
                 }
-                let beard = if epic_beard && !spec.is_female {
-                    Some("stonehearth/entities/humans/male/beard_epic.qb")
-                } else {
-                    spec.face_hair_model_path()
-                };
-                if let Some(fhp) = beard
+                if let Some(fhp) = spec.face_hair_model_path(epic_beard)
                     && let Some(p) = self.get_or_load_part(assets, fhp, MatrixFilter::All)
                 {
                     parts.push(p);
                 }
-                for path in trader_layers.into_iter().flatten().skip(1).map(String::as_str).chain(hat) {
-                    if let Some(p) = self.get_or_load_part(assets, path, MatrixFilter::All) { parts.push(p); }
+                if let Some(path) = hat && let Some(p) = self.get_or_load_part(assets, path, MatrixFilter::All) {
+                    parts.push(p);
                 }
             }
             CitizenRace::Rabbit => {
-                const FUR_MAPS: [&str; 4] = [
-                    "stonehearth/data/materials/material_maps/rabbit_biped_fur_brown_material_map.json",
-                    "stonehearth/data/materials/material_maps/rabbit_biped_fur_cream_material_map.json",
-                    "stonehearth/data/materials/material_maps/rabbit_biped_fur_gray_material_map.json",
-                    "stonehearth/data/materials/material_maps/rabbit_biped_fur_pink2_material_map.json",
-                ];
-                let fur = FUR_MAPS[appearance_id % FUR_MAPS.len()];
+                let (path, fur) = outfit::rabbit(appearance_id, spec.is_female);
                 remap = self.build_cached_remap(assets, "stonehearth:color_map:rabbit_biped:skin", &[fur]);
-                let bfile = if (appearance_id & 1) == 0 { "body.qb" } else { "body_2.qb" };
-                let path = format!("stonehearth/entities/rabbit_biped/{gdir}/{bfile}");
                 if let Some(p) = self.get_or_load_part(assets, &path, MatrixFilter::HeadEarTorso) {
                     parts.push(p);
                 }
             }
             CitizenRace::Orc => {
-                let (head_p, body_p) = if spec.is_female {
-                    (
-                        "stonehearth/entities/monsters/orcs/orc/female/orc_female_head.qb",
-                        "stonehearth/entities/monsters/orcs/orc/female/orc_female_body.qb",
-                    )
-                } else {
-                    (
-                        "stonehearth/entities/monsters/orcs/orc/male/orc_male_head.qb",
-                        "stonehearth/entities/monsters/orcs/orc/male/orc_male_body.qb",
-                    )
-                };
+                let (body_p, head_p) = outfit::orc(spec.is_female);
                 if let Some(p) = self.get_or_load_part(assets, body_p, MatrixFilter::OrcBody) {
                     parts.push(p);
                 }
@@ -264,11 +235,7 @@ impl PortraitRenderer {
                 }
             }
             CitizenRace::Goblin => {
-                let body_p = if (appearance_id & 1) == 0 {
-                    "stonehearth/entities/monsters/goblins/goblin/goblin_body.qb"
-                } else {
-                    "stonehearth/entities/monsters/goblins/goblin/goblin_desert/goblin_body_desert.qb"
-                };
+                let body_p = outfit::goblin(appearance_id);
                 if let Some(p) = self.get_or_load_part(assets, body_p, MatrixFilter::HeadEarTorso) {
                     parts.push(p);
                 }
@@ -580,31 +547,5 @@ fn rasterize_face(
                 rgba_buf[p4 + 3] = 255;
             }
         }
-    }
-}
-
-//按服装风格与性别解析肖像用的上衣体素路径（支持三大派系默认服与常用衣甲）。
-fn portrait_outfit_path(outfit: OutfitStyle, is_female: bool) -> &'static str {
-    match (outfit, is_female) {
-        (OutfitStyle::RayyaDesert, true) => "rayyas_children/jobs/worker/worker_outfit/worker_outfit_female.qb",
-        (OutfitStyle::RayyaDesert, false) => "rayyas_children/jobs/worker/worker_outfit/worker_outfit.qb",
-        (OutfitStyle::RayyaGold, true) => "rayyas_children/entities/decoration/exotic_trade_monument/outfit_worker_goldthread/outfit_worker_goldthread_female.qb",
-        (OutfitStyle::RayyaGold, false) => "rayyas_children/entities/decoration/exotic_trade_monument/outfit_worker_goldthread/outfit_worker_goldthread.qb",
-        (OutfitStyle::Northern, true) => "northern_alliance/jobs/worker/winter_worker_outfit/winter_worker_outfit_female.qb",
-        (OutfitStyle::Northern, false) => "northern_alliance/jobs/worker/winter_worker_outfit/winter_worker_outfit.qb",
-        (OutfitStyle::Winter, true) => "stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit_female.qb",
-        (OutfitStyle::Winter, false) => "stonehearth/jobs/worker/winter_worker_outfit/winter_worker_outfit.qb",
-        (OutfitStyle::Fine, true) => "stonehearth/jobs/worker/worker_outfit_2/worker_outfit_2_female.qb",
-        (OutfitStyle::Fine, false) => "stonehearth/jobs/worker/worker_outfit_2/worker_outfit_2.qb",
-        (OutfitStyle::ArmorCloth, true) => "stonehearth/entities/armor/cloth_padded_vest/cloth_padded_vest_female.qb",
-        (OutfitStyle::ArmorCloth, false) => "stonehearth/entities/armor/cloth_padded_vest/cloth_padded_vest.qb",
-        (OutfitStyle::ArmorLeather, true) => "stonehearth/entities/armor/leather_vest/leather_vest_female.qb",
-        (OutfitStyle::ArmorLeather, false) => "stonehearth/entities/armor/leather_vest/leather_vest.qb",
-        (OutfitStyle::ArmorIron, true) => "stonehearth/entities/armor/iron_mail/iron_mail_female.qb",
-        (OutfitStyle::ArmorIron, false) => "stonehearth/entities/armor/iron_mail/iron_mail.qb",
-        (OutfitStyle::ArmorSteel, true) => "stonehearth/entities/armor/steel_mail/steel_mail_female.qb",
-        (OutfitStyle::ArmorSteel, false) => "stonehearth/entities/armor/steel_mail/steel_mail.qb",
-        (OutfitStyle::JobDefault, true) => "stonehearth/jobs/worker/worker_outfit/worker_outfit_female.qb",
-        (OutfitStyle::JobDefault, false) => "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb",
     }
 }

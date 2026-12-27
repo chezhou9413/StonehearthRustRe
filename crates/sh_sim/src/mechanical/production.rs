@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use sh_assets::{mechanical::Process, native::abi};
-use crate::{GameWorld, ResourceId, scheduler::fresh_food, storage::{CarriedItem, ItemQuality}};
+use crate::{GameWorld, ResourceId, storage::{CarriedItem, ItemQuality}};
 use super::{Circuit, PERIOD, process};
 
 //只在本轮借用货位，提交前不改变物品下标。已由居民预约的数量不进入余量表。
@@ -168,8 +168,7 @@ impl Stock {
             if !bin.outputs.is_empty() { world.request_hauling(owner); }
             for (kind, count) in bin.outputs {
                 for _ in 0..count {
-                    let mut item = CarriedItem::new(kind, ItemQuality::Normal, 1);
-                    item.food = fresh_food(world, kind);
+                    let mut item = CarriedItem::fresh(world, kind, ItemQuality::Normal);
                     if world.resources.get(kind).tracked_object {
                         item.component_id = std::num::NonZeroU32::new(world.alloc_entity_id());
                     }

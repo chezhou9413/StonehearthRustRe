@@ -135,7 +135,7 @@ impl GameWorld {
         let path = crate::pathfinder::find_path_to_any(&self.terrain, start, &goals)?;
         let source = sources[path.last().unwrap_or(&start)];
         if let Source::Ground(id) = source {
-            self.dropped_items.iter_mut().find(|d| d.id == id)?.reserved_by = Some(c.id);
+            self.dropped_items.by_id_mut(id)?.reserved_by = Some(c.id);
         }
         Some((source, path))
     }

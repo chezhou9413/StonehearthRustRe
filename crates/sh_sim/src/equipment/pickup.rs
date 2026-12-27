@@ -20,10 +20,7 @@ pub struct GearPickup {
 impl GearPickup {
     //向仓储、制作和交易共享取件预约。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        match self.source {
-            Some(Source::Container(id, grade)) => Some((id, self.kind, grade)),
-            _ => None,
-        }
+        self.source?.box_pickup(self.kind)
     }
 
     //释放尚未完成的这一次领取，旧装备仍在身上。
@@ -34,7 +31,7 @@ impl GearPickup {
         } else {
             let owner = c.owner;
             let key = world.resources.get(self.kind).key.clone();
-            *world.reserve_entry(owner, &key) += 1;
+            world.add_reserve(owner, key, 1);
         }
         world.equipment_dirty = true;
         world.rev_world_state = world.rev_world_state.wrapping_add(1);
@@ -153,14 +150,14 @@ impl GameWorld {
         };
         match choice.source {
             Some(Source::Ground(id)) => {
-                let Some(item) = self.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by.is_none())
+                let Some(item) = self.dropped_items.by_id_mut(id).filter(|d| d.reserved_by.is_none())
                     else { return false };
                 item.reserved_by = Some(c.id);
             }
             Some(Source::Container(..)) => {}
             None => {
                 let key = self.resources.get(choice.kind).key.clone();
-                *self.reserve_entry(c.owner, &key) -= 1;
+                self.take_reserve(c.owner, &key, 1);
             }
         }
         self.release_patrol(i, false);

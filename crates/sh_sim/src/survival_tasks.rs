@@ -12,7 +12,7 @@ mod medicine;
 mod aid;
 pub(crate) use aid::dispatch_care;
 mod rescue;
-pub(crate) use rescue::{try_dispatch_rescue, request_rescue, step_citizen_rescue, reroute_rescue, interrupt_rescue};
+pub(crate) use rescue::{request_rescue, step_citizen_rescue, reroute_rescue, interrupt_rescue};
 mod recovery;
 pub(crate) use recovery::{collapse, step_downed, restore_guts, evacuate_patient, stop_assistance};
 pub(crate) use medicine::{step_medication, try_dispatch_medic, reroute_medic};
@@ -33,10 +33,7 @@ pub(crate) fn drop_held_item_now(world: &mut GameWorld, i: usize) {
     if let Some(item) = world.citizens[i].take_hand_cargo() {
         crate::scheduler::drop_carried_for(world, cell, item, Some(world.citizens[i].hand_owner()));
     }
-    if let Some(key) = world.citizens[i].carrying_reserve.take() {
-        let owner = world.citizens[i].work_player();
-        *world.reserve_entry(owner, &key) += 1;
-    }
+    world.return_carried_reserve(i);
 }
 
 //结算后只等出口，不再进食或反复恢复体力。可离开时才把床椅交给下一位。
@@ -110,7 +107,7 @@ pub(crate) fn redirect_furniture_users(world: &mut GameWorld, affected: impl Fn(
 }
 
 //先按需求排序直达首选目标。首选路线受阻时，所有备选共用一次寻路，同一站位保留优先级最高的目标。
-fn needs_path<T: Copy>(world: &GameWorld, start: IVec3, candidates: impl Iterator<Item = (T, Vec<IVec3>)>)
+pub(crate) fn needs_path<T: Copy>(world: &GameWorld, start: IVec3, candidates: impl Iterator<Item = (T, Vec<IVec3>)>)
     -> Option<(T, Vec<IVec3>)> {
     let region = world.topology.region_of(start);
     if region == 0 { return None; }
@@ -331,8 +328,7 @@ fn permanent_death(world: &mut GameWorld, dead_idx: usize, cause: DeathCause) {
             world.encounter_subject(i, crate::survival::TalkSubject::Death);
             world.journal_note(i, crate::town::journal::JournalEvent::Death, &dead.name);
             let c = &mut world.citizens[i];
-            crate::survival::add_vanilla_thought(c, world.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-                "stonehearth:thoughts:violence:townmember_died", lang::tr("sim.survival_tasks.i_m_paying_tribute_my"), -10, 168.0);
+            crate::survival::add_vanilla_thought(c, world.resources.thoughts(), "stonehearth:thoughts:violence:townmember_died", 168.0);
         }
     }
     let reason = match cause {

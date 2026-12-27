@@ -98,7 +98,7 @@ pub fn draw_farm_window(
     let toggle = own && zone.can_toggle_harvest(world);
     let fertilize = own && !world.crops.fertilizers.is_empty() && (zone.underground
         || world.crops.layouts.get(zone.layout as usize).is_none_or(|s| s.allow_fertilizing));
-    let size = vec2(358.0, 366.0 + if toggle { 44.0 } else { 0.0 } + if fertilize { 44.0 } else { 0.0 });
+    let size = vec2(358.0, 396.0 + if toggle { 44.0 } else { 0.0 } + if fertilize { 44.0 } else { 0.0 });
     let avail = ctx.available_rect();
     let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
     let left = (avail.right() - size.x - 8.0)
@@ -181,8 +181,9 @@ pub fn draw_farm_window(
                         .on_hover_text(&summary_text);
                 }
 
+                progress::environment(ui, body, world, zone, &stats);
                 if toggle {
-                    let rect = Rect::from_min_size(body.min + vec2(0.0, 208.0), vec2(body.width(), 38.0));
+                    let rect = Rect::from_min_size(body.min + vec2(0.0, 238.0), vec2(body.width(), 38.0));
                     skin::region(ui, rect, |ui| {
                         let mut enabled = !zone.harvest_disabled;
                         if ui.checkbox(&mut enabled, lang::tr("ui.farm.automatic_harvesting_when_mature")).changed() {
@@ -193,7 +194,7 @@ pub fn draw_farm_window(
                 }
                 if fertilize {
                     use sh_sim::farming::FertilizerChoice as Choice;
-                    let rect = Rect::from_min_size(body.min + vec2(0.0, if toggle { 252.0 } else { 208.0 }), vec2(body.width(), 38.0));
+                    let rect = Rect::from_min_size(body.min + vec2(0.0, if toggle { 282.0 } else { 238.0 }), vec2(body.width(), 38.0));
                     skin::region(ui, rect, |ui| {
                         let name = |choice| match choice {
                             Choice::Off => lang::tr("ui.farm.fattening"),
@@ -203,7 +204,7 @@ pub fn draw_farm_window(
                         };
                         let mut selected = zone.fertilizer;
                         ui.horizontal(|ui| {
-                            let used = world.farm_plots.iter().filter(|p| p.zone_id == id && p.fertilizer.is_some()).count();
+                            let used = stats.fertilized_cells;
                             ui.label(lang::trf("ui.farm.fertilizing_stan", &[format_args!("{used}")])).on_hover_text(lang::tr("ui.farm.need_learn_fatten_farmers_fertilizer"));
                             egui::ComboBox::from_id_salt("farm_fertilizer").width(176.0).selected_text(name(selected)).show_ui(ui, |ui| {
                                 for choice in [Choice::Off, Choice::Best, Choice::Lowest].into_iter()

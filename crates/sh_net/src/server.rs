@@ -67,13 +67,21 @@ pub struct HostNetworkServer {
 }
 
 impl HostNetworkServer {
-    // 绑定指定端口并启动后台接入监听线程（支持 LAN 与公网直连）
+    //房主和独立服务端共用监听线程，两个地址族的连接编号统一递增。
     pub fn bind(port: u16) -> Result<Self, String> {
         let addr = format!("0.0.0.0:{port}");
         let listener = TcpListener::bind(&addr).map_err(|e| lang::trf("net.server.listen_port_failed", &[format_args!("{addr}"), format_args!("{e}")]))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| lang::trf("net.server.setup_non_stop_listening_failed", &[format_args!("{e}")]))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let mut listeners = vec![listener];
+        //Windows 的 IPv6 监听默认只接受 IPv6，双栈域名和直连都要开放同一端口。
+        match TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port)) {
+            Ok(listener) => listeners.push(listener),
+            Err(e) => log::warn!("本机仅开放 IPv4 直连，无法监听 [::]:{port}，{e}"),
+        }
+        for socket in &listeners {
+            socket.set_nonblocking(true)
+                .map_err(|e| lang::trf("net.server.setup_non_stop_listening_failed", &[format_args!("{e}")]))?;
+        }
 
         let (tx_in, rx_in) = mpsc::channel::<PeerInbound>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -84,20 +92,23 @@ impl HostNetworkServer {
                 if stop_rx.try_recv().is_ok() {
                     break;
                 }
-                match listener.accept() {
-                    Ok((stream, _peer_addr)) => {
-                        let _ = stream.set_nodelay(true);
-                        let _ = stream.set_nonblocking(false);
-                        connection += 1;
-                        spawn_peer_io(stream, tx_in.clone(), connection);
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(12));
-                    }
-                    Err(_) => {
-                        thread::sleep(std::time::Duration::from_millis(50));
+                let mut accepted = false;
+                for listener in &listeners {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            accepted = true;
+                            if let Err(e) = stream.set_nonblocking(false).and_then(|_| stream.set_nodelay(true)) {
+                                log::warn!("设置联机连接失败，{e}");
+                                continue;
+                            }
+                            connection += 1;
+                            spawn_peer_io(stream, tx_in.clone(), connection);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(e) => log::warn!("端口 {port} 接入失败，{e}"),
                     }
                 }
+                if !accepted { thread::sleep(Duration::from_millis(12)); }
             }
         });
 
@@ -119,6 +130,7 @@ impl HostNetworkServer {
         })
     }
 
+    //返回操作系统实际分配的端口。
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -153,7 +165,8 @@ impl HostNetworkServer {
                     | PlayerCommand::AssignPartyMember { .. } => orders_changed[*player_id as usize] = true,
                     PlayerCommand::ToggleTownAlert => self.town_dirty = true,
                     //横幅展示和收起只同步这名玩家，答复仍需同步剧情和实际扣货。
-                    PlayerCommand::MarkBulletinShown { .. } | PlayerCommand::HandleBulletin { .. } => peer.pending.towns = true,
+                    PlayerCommand::MarkBulletinShown { .. } | PlayerCommand::HandleBulletin { .. }
+                    | PlayerCommand::ClearBulletins { .. } => peer.pending.towns = true,
                     PlayerCommand::DeployPavise { .. } | PlayerCommand::SelectGear { .. } | PlayerCommand::SetEquipmentRole { .. } => self.roster_dirty = true,
                     PlayerCommand::SetCitizenWorkOrders { .. } | PlayerCommand::RenameCitizen { .. }
                     | PlayerCommand::SetCitizenRace { .. } | PlayerCommand::SetCitizenOutfit { .. }

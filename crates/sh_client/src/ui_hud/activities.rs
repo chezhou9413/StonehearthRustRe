@@ -81,7 +81,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     let opt = &rows[n];
                     let name = resolve_text(&opt.label);
                     ui.label(lang::trf("ui.hud.current_task", &[format_args!("{name}")]));
-                    if let Some(c) = w.citizens.iter().find(|c| Some(c.id) == f.reserved_by) {
+                    if let Some(c) = f.reserved_by.and_then(|id| w.citizens.by_id(id)) {
                         ui.label(lang::trf("ui.hud.processing", &[format_args!("{}", c.name)]));
                     } else {
                         ui.label(lang::tr("ui.hud.waiting_workers_materials"));
@@ -125,7 +125,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 let ratio = f32::from(hp) / f32::from(t.health);
                 ui.add(egui::ProgressBar::new(ratio).text(lang::trf("ui.hud.long_time", &[format_args!("{hp}"), format_args!("{}", t.health)])));
                 if ratio * 100.0 < f32::from(t.disable) { ui.label(lang::tr("ui.hud.training_suspended_pending_rehabilitation_engine")); }
-                else if let Some(c) = w.citizens.iter().find(|c| Some(c.id) == f.reserved_by) {
+                else if let Some(c) = f.reserved_by.and_then(|id| w.citizens.by_id(id)) {
                     ui.label(lang::trf("ui.hud.use", &[format_args!("{}", c.name)]));
                 } else { ui.label(lang::tr("ui.hud.idle")); }
                 ui.separator();

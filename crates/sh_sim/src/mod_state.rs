@@ -48,7 +48,7 @@ impl crate::GameWorld {
 
     //经验通过现有倍率、等级上限、成长和升级事件结算。
     pub fn mod_experience(&mut self, owner: u8, id: u32, amount: u32) {
-        if let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) {
+        if let Some(i) = self.owned_citizen_index(owner, id) {
             self.award_experience(i, amount as f32, false);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }

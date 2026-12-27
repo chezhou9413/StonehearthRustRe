@@ -114,7 +114,7 @@ impl GameWorld {
     //工匠真正站定开工才启动设备，备料和赶路时保留台面状态。
     pub fn craft_time(&self, order: &CraftOrder) -> Option<f32> {
         let worker = order.assigned_to?;
-        let c = self.citizens.iter().find(|c| c.id == worker)?;
+        let c = self.citizens.by_id(worker)?;
         match c.task {
             crate::CitizenTask::CraftWork { order_id, elapsed, .. }
                 if order_id == order.id && elapsed > 0.0 && c.path.is_empty() => Some(c.anim_time),
@@ -206,7 +206,7 @@ impl GameWorld {
             return (lang::tr("sim.work_supplies.items_workspace_have_expired_await").into(), true);
         }
         let owner = order.owner;
-        let received = order.supplies.len() + order.reserve_supplies.len();
+        let received = order.supplies.len();
         let needed: u32 = rec.ingredients.iter().filter(|ing| !ing.currency).map(|ing| ing.amount).sum();
         let paused = self.workshops[rec.job.index()].paused(owner) || !self.town(owner).work_enabled.job;
         if order.assigned_to.is_none() && !paused && !self.town(owner).town_alert
@@ -244,7 +244,7 @@ impl GameWorld {
             return (lang::trf("sim.work_supplies.processing_completed_waiting_completion_tradesme", &[format_args!("{}", rec.min_level)]), false);
         }
         if let Some(id) = order.assigned_to {
-            let worker = self.citizens.iter().find(|c| c.id == id);
+            let worker = self.citizens.by_id(id);
             let name = worker.map_or(lang::tr("sim.work_supplies.crafter"), |c| c.name.as_str());
             let status = if let Some(IngredientWait::Searching { deadline, .. }) = order.ingredient_wait
                 && worker.is_some_and(|c| matches!(c.task, crate::CitizenTask::CraftWork { .. })) {

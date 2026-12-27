@@ -175,13 +175,12 @@ impl GameWorld {
 
     //只给完成采集的居民叠加十二小时心情，战斗摧毁不授予采集想法。
     pub(crate) fn reward_titan_harvest(&mut self, i: usize, kind: HarvestKind) {
-        let (key, label, delta) = if kind == HarvestKind::EvilRoot {
-            ("stonehearth:thoughts:titan:roots:harvested_root", "i18n(sim.campaigns_titan.remove_root_evil)", 6)
+        let key = if kind == HarvestKind::EvilRoot {
+            "stonehearth:thoughts:titan:roots:harvested_root"
         } else {
-            ("stonehearth:thoughts:titan:roots:harvested_bramble", "i18n(sim.campaigns_titan.cleared_corrosive_thorns)", 3)
+            "stonehearth:thoughts:titan:roots:harvested_bramble"
         };
-        crate::survival::add_vanilla_thought(&mut self.citizens[i],
-            self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts), key, label, delta, 12.0);
+        crate::survival::add_vanilla_thought(&mut self.citizens[i], self.resources.thoughts(), key, 12.0);
     }
 
     //战后清除仍存在的植物，取消未完成的采集任务。

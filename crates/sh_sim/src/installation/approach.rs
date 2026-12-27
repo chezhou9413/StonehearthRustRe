@@ -182,8 +182,7 @@ impl GameWorld {
         let stands = self.installation_stands(f);
         if pickup {
             let source = match delivery {
-                Delivery::Waiting(ItemSource::Ground(drop)) => self.dropped_items.iter()
-                    .find(|d| d.id == drop && d.kind == kind && d.reserved_by == Some(id)).map(|d| d.pos),
+                Delivery::Waiting(ItemSource::Ground(drop)) => self.dropped_items.by_id(drop).filter(|d| d.kind == kind && d.reserved_by == Some(id)).map(|d| d.pos),
                 Delivery::Waiting(ItemSource::Container(source, ..)) | Delivery::Relocating(source) =>
                     self.furniture.iter().find(|f| f.id == source && f.built).map(|f| f.pos),
                 _ => None,

@@ -68,7 +68,7 @@ pub(super) fn edit_site(state: &mut RunningState, action: SiteEditAction, brushe
         SiteEditAction::Plan => place_draft(state, false),
         SiteEditAction::Cancel => {
             if let Some(id) = restore_draft(state) {
-                state.selected = state.world.buildings.iter().any(|s| s.id == id).then_some(SelectedTarget::Building(id));
+                state.selected = state.world.building(id).is_some().then_some(SelectedTarget::Building(id));
                 state.tool = ToolMode::Select;
                 state.audio.play_ui(SfxKind::UiCancel);
             }
@@ -136,7 +136,7 @@ pub(super) fn import_templates(state: &mut RunningState, assets: &sh_assets::Ass
 //在本地副本上改名，不带入施工进度、工人预约或脚手架。
 pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name: String) {
     let design = if let Some(id) = site_id {
-        state.world.buildings.iter().find(|s| s.id == id && s.owner == state.world.viewer
+        state.world.building(id).filter(|s| s.owner == state.world.viewer
             && s.phase != sh_sim::ConstructionPhase::Demolishing)
             .ok_or_else(|| lang::tr("client.app.unable_preserve_site_longer_exists").to_owned())
             .map(|site| site.to_blueprint())

@@ -75,7 +75,7 @@ impl GameWorld {
         interrupt_citizen_task(self, i, false);
         crate::survival_tasks::drop_held_item_now(self, i);
         if let Source::Ground(id) = source {
-            let Some(d) = self.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by.is_none()) else { return false; };
+            let Some(d) = self.dropped_items.by_id_mut(id).filter(|d| d.reserved_by.is_none()) else { return false; };
             d.reserved_by = Some(who);
         }
         self.citizens[i].path = path.into();
@@ -90,8 +90,7 @@ impl GameWorld {
 impl ConsumeNeed {
     //取用箱内货物与制作、搬运和其他居民共用逐件预约。
     pub(crate) fn box_pickup(self) -> Option<(u32, ResourceId, ItemQuality)> {
-        let Source::Container(id, grade) = self.source else { return None; };
-        Some((id, self.item, grade))
+        self.source.box_pickup(self.item)
     }
 
     //任务名随实际选择的消耗品变化。
@@ -132,8 +131,9 @@ impl ConsumeNeed {
             return;
         }
         let restore = def.supplies[self.supply].1;
-        let poured = self.box_pickup().is_some_and(|(v, kind, grade)| world.serve_one(owner, v, kind, grade).is_some());
-        if poured || self.box_pickup().is_none_or(|(box_id, kind, grade)| world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade))
+        let pickup = self.box_pickup();
+        let poured = pickup.is_some_and(|(v, kind, grade)| world.serve_one(owner, v, kind, grade).is_some());
+        if poured || pickup.is_none_or(|(box_id, kind, grade)| world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade))
             && work_supplies::take_unit(world, self.source, self.item, id).is_some() {
             if !poured { world.workshop_item_used(owner, self.item); }
             world.update_need(i, self.slot, restore.into(), Some(self.item));

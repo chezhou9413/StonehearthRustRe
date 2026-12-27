@@ -8,7 +8,7 @@ use sh_sim::{EmbarkConfig, GameWorld, VoxelMaterial, hydrology};
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_water() {
     let db = common::ace_assets().unwrap();
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     let ns = "stonehearth_ace";
     let cell = IVec3::new(10, 7, 10);

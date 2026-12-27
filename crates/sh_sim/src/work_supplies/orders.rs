@@ -178,36 +178,26 @@ pub(super) fn collect(
         reservations::release_pending(world, job, id);
         return;
     }
-    let Some(claim) = order.claim_index(row, physical) else {
+    let Some((claim, source, kind)) = order.claim_for(row, physical) else {
         wait_for_ingredient(world, i, job, id, bench);
         return;
     };
-    if let Some((source, kind)) = physical {
-        if let Source::Container(box_id, grade) = source
-            && !world.reserved_unit_in_box(worker, box_id, kind, grade) {
-            wait_for_ingredient(world, i, job, id, bench);
-            return;
-        }
-        let Some(pos) = source.contact(world, owner, cell) else {
-            wait_for_ingredient(world, i, job, id, bench);
-            return;
-        };
-        let Some(item) = take_unit(world, source, kind, who) else {
-            wait_for_ingredient(world, i, job, id, bench);
-            return;
-        };
-        world.workshops[job.index()].orders[idx].supplies.push((row, item));
-        world.workshop_item_used(owner, kind);
-        CraftHandling::gather(&mut world.citizens[i], job, id, bench, kind, pos);
-    } else {
-        let key = recipe.ingredients[row].legacy_key.clone();
-        if !super::camp_pickup(world, owner).is_some_and(|(_, stands)| stands.contains(&cell)) {
-            wait_for_ingredient(world, i, job, id, bench);
-            return;
-        }
-        world.workshops[job.index()].orders[idx].reserve_supplies.push((row, key));
-        world.citizens[i].task = world.workshops[job.index()].orders[idx].craft_task(job, bench);
+    if let Source::Container(box_id, grade) = source
+        && !world.reserved_unit_in_box(worker, box_id, kind, grade) {
+        wait_for_ingredient(world, i, job, id, bench);
+        return;
     }
+    let Some(pos) = source.contact(world, owner, cell) else {
+        wait_for_ingredient(world, i, job, id, bench);
+        return;
+    };
+    let Some(item) = take_unit(world, source, kind, who) else {
+        wait_for_ingredient(world, i, job, id, bench);
+        return;
+    };
+    world.workshops[job.index()].orders[idx].supplies.push((row, item));
+    world.workshop_item_used(owner, kind);
+    CraftHandling::gather(&mut world.citizens[i], job, id, bench, kind, pos);
     let order = &mut world.workshops[job.index()].orders[idx];
     order.received(claim);
     order.ingredient_wait = None;
@@ -227,10 +217,7 @@ pub(crate) fn release_craft_lock(world: &mut GameWorld, job: JobId, id: u32, who
     let owner = order.owner;
     if order.batch_seconds.is_none() && order.products.is_empty() {
         let unlaid = order.supplies.split_off(order.laid);
-        for (_, key) in std::mem::take(&mut order.reserve_supplies) {
-            *world.reserve_entry(owner, &key) += 1;
-        }
-        let cell = world.citizens.iter().find(|c| c.id == who).unwrap().cell_pos();
+        let cell = world.citizens.by_id(who).unwrap().cell_pos();
         for (_, item) in unlaid { drop_carried_for(world, cell, item, Some(owner)); }
     }
     world.workshops[job.index()].retire(id);
@@ -333,7 +320,7 @@ pub(crate) fn release_workbench(world: &mut GameWorld, bench: u32) {
             .filter(|o| o.bench_id == Some(bench)).map(|o| (o.id, o.assigned_to, o.on_bench())).collect();
         for (id, assigned, started) in affected {
             if let Some(who) = assigned
-                && let Some(i) = world.citizens.iter().position(|c| c.id == who && working_on(c.task, job, id))
+                && let Some(i) = world.citizen_index_if(who, |c| working_on(c.task, job, id))
             {
                 station_lost(world, i, job, id, started);
             } else {
@@ -360,9 +347,6 @@ pub(crate) fn return_supplies(world: &mut GameWorld, job: JobId, id: u32) {
     order.laid = 0;
     let supplies = std::mem::take(&mut order.supplies);
     let products = std::mem::take(&mut order.products);
-    for (_, key) in std::mem::take(&mut order.reserve_supplies) {
-        *world.reserve_entry(owner, &key) += 1;
-    }
     for item in supplies.into_iter().map(|(_, item)| item).chain(products) {
         drop_carried_for(world, cell.expect_text("sim.work_supplies.surface_material_downgraded"), item, Some(owner));
     }

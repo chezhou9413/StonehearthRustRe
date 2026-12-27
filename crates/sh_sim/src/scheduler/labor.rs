@@ -179,8 +179,12 @@ impl Labor {
         //已确定有更高分的采集任务时，省去整趟箱柜和货位的搜索。
         let mut delivery = if caps.haul && self.haul && [gathering, clear_score].into_iter().flatten()
             .all(|s| s < rules.restock.priority.score(1.0)) {
-            let offers = self.offers.get_or_insert_with(|| HaulOffers::new(world));
-            offers.plan(world, i).map(|plan| (offers, plan))
+            //大城空转时最多每四步重查一次，成功出单或有新货就立即恢复逐步派工。
+            if self.offers.is_none() && world.tick_count >= world.next_haul_review {
+                self.offers = Some(HaulOffers::new(world));
+                if world.citizens.len() >= 200 { world.next_haul_review = world.tick_count + 4; }
+            }
+            self.offers.as_mut().and_then(|offers| offers.plan(world, i).map(|plan| (offers, plan)))
         } else { None };
         let hauling = delivery.as_ref().map(|(_, plan)| rules.restock.priority.score(plan.rating));
         let mut harvest = harvest;
@@ -206,6 +210,7 @@ impl Labor {
                 Chore::Deliver => {
                     let (offers, plan) = delivery.take().unwrap();
                     let (source, slot_idx, goals) = offers.reserve(world, i, plan);
+                    world.next_haul_review = 0;
                     self.hauling[owner as usize] = true;
                     return Some(PendingAssignment::HaulPickup { citizen_idx: i, source, slot_idx, start, goals });
                 }

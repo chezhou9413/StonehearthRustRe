@@ -106,7 +106,7 @@ impl GameWorld {
                 //先解除搬迁关联，删除原件时才不会连带撤销本单。
                 self.furniture[index].delivery = next;
                 let mut old = self.remove_furniture_raw(i);
-                let item = CarriedItem { component_id: old.component_id, maker: old.maker, ..CarriedItem::new(kind, old.quality, 1) };
+                let item = old.as_carried(kind, &self.resources);
                 let target = self.furniture.iter_mut().find(|f| f.id == id).unwrap();
                 old.id = id;
                 old.cell = target.cell;

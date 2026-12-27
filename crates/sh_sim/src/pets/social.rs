@@ -129,7 +129,7 @@ impl GameWorld {
         }
         let raw_pos = self.wild_critters[wi].pos;
         let p = Vec3::from_array(raw_pos);
-        let Some(ci) = self.citizens.iter().position(|c| c.id == friend && !c.is_incapacitated()) else {
+        let Some(ci) = self.citizen_index_if(friend, |c| !c.is_incapacitated()) else {
             self.wild_critters[wi].path.clear();
             pet.action = PetAction::Follow;
             return;

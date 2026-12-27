@@ -78,7 +78,8 @@ impl RunningState {
                 marks.door_facing(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, f.rotation_deg, invalid);
                 continue;
             }
-            marks.fixture_footprint(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, f.rotation_deg, invalid);
+            let arrow = if spec.workshop.as_ref().is_some_and(|w| w.work_from_back) { f.rotation_deg + 180 } else { f.rotation_deg };
+            marks.fixture_footprint(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, arrow, invalid);
             let paint = if invalid { Paint::new([255, 0, 0], 128, 128, 0.0) }
                 else if selected.contains(&i) { Paint::new([255, 255, 0], 16, 128, 0.0) }
                 else { Paint::new([255, 255, 192], 16, 128, 0.0) };
@@ -158,6 +159,7 @@ impl RunningState {
         }
         let options = self.settings.zone_visibility;
         let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone);
+        let building = self.ui_state.designing(self.tool);
         let highlighted = |zone| self.tool == ToolMode::Select && (self.selected == Some(zone) || hovered == Some(zone));
         map_marks::zone_marks(&mut marks, &mut scene.zone_cells, &self.world, &frustum, cut, &self.renderer.building_cut, |zone, rgb| {
             if highlighted(zone) { return Some(Paint::new([255; 3], 15, 245, 0.0)); }
@@ -169,7 +171,7 @@ impl RunningState {
                 _ => return None,
             };
             if overview || editing { Some(Paint::designation(rgb, 110)) }
-            else { always.then(|| Paint::new(rgb, 22, 195, 0.0)) }
+            else { (building || always).then(|| Paint::new(rgb, 22, 195, 0.0)) }
         });
         if self.ui_state.editing_draft(self.tool, self.selected) {
             for &p in self.ui_state.active_draft.unsupported.iter().take(256) {
@@ -199,7 +201,6 @@ impl RunningState {
             && self.world.ore_name(self.world.terrain.get(p.x, p.y, p.z)).is_some() {
             marks.draft_box(p, p, Paint::new([255, 224, 98], 24, 255, 0.08));
         }
-        let building = self.ui_state.designing(self.tool);
         let placing = self.ui_state.show_furniture_panel || matches!(self.tool,
             ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
             | ToolMode::MoveCampProp(_) | ToolMode::PlaceCampBanner | ToolMode::BuildLadder);

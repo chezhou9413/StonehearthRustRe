@@ -16,9 +16,18 @@ fn amount(order: &CraftOrder) -> String {
     }
 }
 
-//从侧栏或详情选择同一订单时，保留工单编号、模式和剩余数量。
-fn select(state: &mut WorkshopPage, job: JobId, order: &CraftOrder, actions: &mut UiActions) {
-    state.inspect(super::WorkshopTarget::order(job, order));
+//侧栏与详情列表共用查看、置顶和暂停快捷键。
+fn select(ui: &Ui, state: &mut WorkshopPage, view: &RecipeView<'_>, orders: &[&CraftOrder], order: &CraftOrder, actions: &mut UiActions) {
+    let modifiers = ui.input(|i| i.modifiers);
+    if modifiers.shift {
+        let op = CraftQueueOp::PlaceAt { order: order.id, target: orders[0].id };
+        drag::emit_queue_op(view.job, view.owner, orders, op, actions);
+    } else if modifiers.ctrl && !order.awaiting_final_pickup() {
+        pause::send(view, orders, order, actions);
+        return;
+    } else {
+        state.inspect(super::WorkshopTarget::order(view.job, order));
+    }
     actions.sfx.push(SfxKind::WorkshopHighlight);
 }
 
@@ -158,10 +167,8 @@ pub(super) fn sidebar(
                     if drag::emit_queue_op(job, view.owner, orders, CraftQueueOp::Remove(order.id), actions) {
                         actions.sfx.push(SfxKind::WorkshopTrash);
                     }
-                } else if resp.clicked() && ui.input(|i| i.modifiers.shift) && !order.awaiting_final_pickup() {
-                    pause::send(view, orders, order, actions);
                 } else if resp.clicked() && recipe.is_some() {
-                    select(state, job, order, actions);
+                    select(ui, state, view, orders, order, actions);
                 }
             }
             preview
@@ -227,7 +234,7 @@ fn detail(
         skin::icon(ui, &t, at(10.0, 15.0, 60.0, 60.0), Color32::WHITE);
     }
     skin::caption(ui, at(155.0, 0.0, 200.0, 90.0), Align2::LEFT_CENTER, &recipe.name, 18.0, Color32::WHITE);
-    if let Some(c) = worker.and_then(|id| world.citizens.iter().find(|c| c.id == id))
+    if let Some(c) = worker.and_then(|id| world.citizens.by_id(id))
         && let Some(portrait) = tex.get_or_render_member_portrait(ui.ctx(), assets, c.race, c.outfit_style,
             c.appearance_id, c.has_trait_uri("stonehearth:traits:magnificent_beard"))
     {
@@ -343,10 +350,11 @@ pub(super) fn order_list(
                 }
                 let drag = drag.on_hover_ui(|ui| {
                     ui.label(tip);
+                    ui.weak(lang::tr("ui.workshop.shift_left_pause_restore_list"));
                     super::outputs::on_bench(ui, view, order, Color32::WHITE);
                 });
                 if drag.clicked() && view.world.workshop_recipe(view.owner, job, &order.recipe_id).is_some() {
-                    select(state, job, order, actions);
+                    select(ui, state, view, orders, order, actions);
                 }
             }
             preview

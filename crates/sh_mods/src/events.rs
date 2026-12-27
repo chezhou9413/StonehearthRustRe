@@ -169,17 +169,16 @@ impl ModRuntime {
             let Some(target) = point(&ev) else { continue };
             let (key, pos) = match ev {
                 SimEvent::HarvestComplete { pos, kind, .. } => (kind.key(), pos),
-                SimEvent::ItemDelivered { pos, kind, .. } => (resources.get(kind).uri.as_str(), pos),
+                SimEvent::ItemDelivered { pos, kind, .. } | SimEvent::GearEquipped { kind, pos, .. }
+                    => (resources.get(kind).uri.as_str(), pos),
                 SimEvent::FarmCropPlanted { pos, crop } | SimEvent::FarmCropGrown { pos, crop, .. }
                     | SimEvent::FarmCropHarvested { pos, crop, .. } => (crops.get(crop).uri.as_str(), pos),
                 SimEvent::BuildingPlaced { pos, .. } | SimEvent::BuildingCompleted { pos, .. }
-                    | SimEvent::FarmWaterChanged { pos, .. }
-                    | SimEvent::FurnitureBuilt { pos, .. } => ("", pos),
+                | SimEvent::FarmWaterChanged { pos, .. } | SimEvent::FurnitureBuilt { pos, .. }
+                | SimEvent::QuestAccepted { pos, .. } | SimEvent::QuestCompleted { pos, .. }
+                | SimEvent::TownTierUp { pos, .. } | SimEvent::ClericHealed { pos, .. } => ("", pos),
                 SimEvent::CitizenPromoted { pos, job, .. } | SimEvent::ItemCrafted { pos, job, .. }
                     | SimEvent::CitizenLevelUp { pos, job, .. } | SimEvent::ModWorkFinished { pos, job, .. } => (job.alias(&resources), pos),
-                SimEvent::GearEquipped { kind, pos, .. } => (resources.get(kind).uri.as_str(), pos),
-                SimEvent::QuestAccepted { pos, .. } | SimEvent::QuestCompleted { pos, .. }
-                    | SimEvent::TownTierUp { pos, .. } | SimEvent::ClericHealed { pos, .. } => ("", pos),
                 SimEvent::TownAlertToggled { owner, .. } | SimEvent::QuestFailed { owner, .. } => ("", world.player_camp(owner)),
                 SimEvent::ShopTraded { owner, bought, .. } => (if bought { "buy" } else { "sell" }, world.player_camp(owner)),
                 SimEvent::WeatherChanged { weather_idx } => (

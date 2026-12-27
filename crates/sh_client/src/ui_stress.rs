@@ -15,7 +15,7 @@ use crate::ui_shell_kit::{
 //建造测试不限时，工地拆除后仍能一键重开同一张图。
 fn construction_hud(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     id: u32, test: ConstructionTest, build: &mut CustomBuildConfig, actions: &mut UiActions) {
-    let site = world.buildings.iter().find(|s| s.id == id);
+    let site = world.building(id);
     egui::Area::new(egui::Id::new("construction_test"))
         .order(Order::Background)
         .default_pos(Pos2::new(14.0, 86.0))
@@ -97,7 +97,7 @@ fn construction_hud(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                         let mut button = crate::ui_game_skin::skin_button(ui, tex, assets, label, size, false);
                         if blocked { button = button.on_hover_text(build.issue_tip(world, s)); }
                         if button.clicked() {
-                            if let Some(c) = world.citizens.iter().find(|c| Some(c.id) == stranded) {
+                            if let Some(c) = stranded.and_then(|id| world.citizens.by_id(id)) {
                                 actions.focus_pos = Some(c.pos);
                                 actions.select_target = Some(SelectedTarget::Citizen(c.id));
                             } else if blocked {

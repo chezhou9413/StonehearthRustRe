@@ -25,7 +25,7 @@ pub(super) fn hint(kind: &Need, met: bool) -> Option<&'static str> {
 
 //优先查看本城已有工单，避免把进行中的制作当作新需求。
 fn production(world: &GameWorld, owner: u8, id: ResourceId, missing: u32) -> Option<WorkshopTarget> {
-    if let Some(target) = WorkshopTarget::existing(world, owner, |r| r.building_product(&world.resources) == Some(id)) {
+    if let Some(target) = WorkshopTarget::existing(world, owner, |r| r.primary_item() == id) {
         return Some(target);
     }
     world.blueprint_recipe(owner, id, None).map(|recipe| WorkshopTarget::product(recipe, id, missing))

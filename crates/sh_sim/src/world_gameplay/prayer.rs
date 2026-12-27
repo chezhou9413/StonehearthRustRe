@@ -55,7 +55,7 @@ fn watch_lights(world: &mut GameWorld, i: usize) {
     let start = c.cell_pos();
     if !world.resources.vanilla.as_ref().unwrap().kingdoms.iter()
         .any(|k| k.night_effect.is_some() && (k.biome == world.biome || world.kingdom_id(owner) == Some(k.id.as_str()))) { return; }
-    let count = world.immigration_capacity(owner).0 as usize;
+    let count = world.immigration_capacity(owner).0;
     let first = world.next_rand_u32() as usize;
     for n in 0..count {
         let index = (first + n) % count;

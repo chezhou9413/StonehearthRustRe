@@ -237,64 +237,63 @@ impl GameWorld {
             //回程途中路径受阻时重新寻路，抵达出口或无路可走时离场。
             party.guests.retain_mut(|g| !g.path.is_empty() || self.plan_guest_exit(owner, g));
             return !party.guests.is_empty() && self.sim_time < until;
-        } else {
-            let invite_due = self.sim_time >= party.next_invite;
-            if invite_due {
-                party.next_invite = self.sim_time + HOUR / 6.0;
-                for (idx, guest) in party.guests.iter().enumerate() {
-                    if guest.path.is_empty() && !self.is_party_spot(party.center, guest_cell(guest.pos), radius(guest))
-                        && !repath_guests.contains(&idx)
-                    {
-                        repath_guests.push(idx);
-                    }
+        }
+        let invite_due = self.sim_time >= party.next_invite;
+        if invite_due {
+            party.next_invite = self.sim_time + HOUR / 6.0;
+            for (idx, guest) in party.guests.iter().enumerate() {
+                if guest.path.is_empty() && !self.is_party_spot(party.center, guest_cell(guest.pos), radius(guest))
+                    && !repath_guests.contains(&idx)
+                {
+                    repath_guests.push(idx);
                 }
             }
-            if !repath_guests.is_empty() {
-                let mut goals = self.free_party_cells(party);
-                for idx in repath_guests {
-                    if goals.is_empty() { break; }
-                    let from = guest_cell(party.guests[idx].pos);
-                    let Some(path) = find_path_to_any(&self.terrain, from, &goals) else { continue };
-                    if let Some(end) = path.last() { goals.retain(|p| p != end); }
-                    party.guests[idx].emote = None;
-                    party.guests[idx].time = 0.0;
-                    party.guests[idx].path = path.into();
-                }
+        }
+        if !repath_guests.is_empty() {
+            let mut goals = self.free_party_cells(party);
+            for idx in repath_guests {
+                if goals.is_empty() { break; }
+                let from = guest_cell(party.guests[idx].pos);
+                let Some(path) = find_path_to_any(&self.terrain, from, &goals) else { continue };
+                if let Some(end) = path.last() { goals.retain(|p| p != end); }
+                party.guests[idx].emote = None;
+                party.guests[idx].time = 0.0;
+                party.guests[idx].path = path.into();
             }
-            if self.town(owner).town_alert {
-                self.release_victory_citizens(owner);
-            } else if invite_due {
-                let mut goals = self.free_party_cells(party);
-                let spread = party.instruments.len();
-                for i in 0..self.citizens.len() {
-                    if goals.is_empty() { break; }
-                    let c = &self.citizens[i];
-                    //城镇晋升可打断闲逛和普通劳作，保留战斗、救援、个人指令和已取货的任务。
-                    let band = crate::ai::active_task_band(&c.task);
-                    let routine = party.town_upgrade()
-                        && (band == crate::ai::TaskUtilityBand::GENERAL_LABOR || band == crate::ai::TaskUtilityBand::JOB_SPECIALTY)
-                        && !matches!(c.task, CitizenTask::HealPatient { .. } | CitizenTask::ClericCare { .. }
-                            | CitizenTask::CollectTool(_) | CitizenTask::CollectGear(_));
-                    if c.owner != owner || c.working_for.is_some() || c.race == crate::CitizenRace::Construct
-                        || !(matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. }) || routine)
-                        || c.is_incapacitated() || c.carrying.is_some() || c.carrying_reserve.is_some()
-                        || !c.backpack.is_empty() || c.conversation.is_some() || self.on_expedition(c)
-                        || self.current_order(c).0 != crate::PartyOrder::None { continue; }
-                    let start = c.cell_pos();
-                    let region = self.topology.region_of(start);
-                    if region == 0 { continue; }
-                    let focus = if spread > 1 { party.instruments[c.id as usize % spread].1.floor().as_ivec3() } else { start };
-                    let Some((index, &spot)) = goals.iter().enumerate()
-                        .filter(|(_, p)| self.topology.region_of(**p) == region)
-                        .min_by_key(|(_, p)| (**p - focus).length_squared()) else { continue };
-                    let Some(path) = find_path(&self.terrain, start, spot) else { continue };
-                    goals.swap_remove(index);
-                    crate::scheduler::interrupt_citizen_task(self, i, false);
-                    let c = &mut self.citizens[i];
-                    c.task = CitizenTask::VictoryParty { next: 0.0 };
-                    c.held_tool = None;
-                    c.path = path.into();
-                }
+        }
+        if self.town(owner).town_alert {
+            self.release_victory_citizens(owner);
+        } else if invite_due {
+            let mut goals = self.free_party_cells(party);
+            let spread = party.instruments.len();
+            for i in 0..self.citizens.len() {
+                if goals.is_empty() { break; }
+                let c = &self.citizens[i];
+                //城镇晋升可打断闲逛和普通劳作，保留战斗、救援、个人指令和已取货的任务。
+                let band = crate::ai::active_task_band(&c.task);
+                let routine = party.town_upgrade()
+                    && (band == crate::ai::TaskUtilityBand::GENERAL_LABOR || band == crate::ai::TaskUtilityBand::JOB_SPECIALTY)
+                    && !matches!(c.task, CitizenTask::HealPatient { .. } | CitizenTask::ClericCare { .. }
+                        | CitizenTask::CollectTool(_) | CitizenTask::CollectGear(_));
+                if c.owner != owner || c.working_for.is_some() || c.race == crate::CitizenRace::Construct
+                    || !(matches!(c.task, CitizenTask::Idle | CitizenTask::AdmireFire { .. }) || routine)
+                    || c.is_incapacitated() || c.carrying.is_some() || c.carrying_reserve.is_some()
+                    || !c.backpack.is_empty() || c.conversation.is_some() || self.on_expedition(c)
+                    || self.current_order(c).0 != crate::PartyOrder::None { continue; }
+                let start = c.cell_pos();
+                let region = self.topology.region_of(start);
+                if region == 0 { continue; }
+                let focus = if spread > 1 { party.instruments[c.id as usize % spread].1.floor().as_ivec3() } else { start };
+                let Some((index, &spot)) = goals.iter().enumerate()
+                    .filter(|(_, p)| self.topology.region_of(**p) == region)
+                    .min_by_key(|(_, p)| (**p - focus).length_squared()) else { continue };
+                let Some(path) = find_path(&self.terrain, start, spot) else { continue };
+                goals.swap_remove(index);
+                crate::scheduler::interrupt_citizen_task(self, i, false);
+                let c = &mut self.citizens[i];
+                c.task = CitizenTask::VictoryParty { next: 0.0 };
+                c.held_tool = None;
+                c.path = path.into();
             }
         }
         true

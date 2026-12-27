@@ -107,16 +107,18 @@ pub(super) fn feed(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool 
     candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| (a.1, a.2).cmp(&(b.1, b.2))));
     //每栏同一时间只派一人送一袋，同类饲料没有可达货源时本轮不再寻路。
     let mut missing = Vec::new();
+    let resources = world.resources.clone();
     for (_, _, _, index) in candidates {
         let p = &world.pasture_zones[index];
         if world.cooldowns.is_cooling(feed_route_key(p.id), world.tick_count)
             || world.citizens.iter().any(|c| c.feed_destination() == Some(p.id)) { continue; }
-        let Some(required) = p.definition(&world.resources).and_then(|d| d.feed_resource) else { continue };
+        let Some(def) = p.definition(&resources) else { continue };
+        let required = p.animal_kind;
         if missing.contains(&required) { continue; }
         let pasture = p.id;
         if *budget == 0 { return false; }
         *budget -= 1;
-        let Some((source, feed, path)) = route_to_source(world, i, |r| r == required) else {
+        let Some((source, feed, path)) = route_to_source(world, i, |r| def.feeds.contains_key(&r)) else {
             missing.push(required);
             continue;
         };

@@ -50,7 +50,7 @@ impl super::RunningState {
                 return;
             }
             Some(SelectedTarget::Hostile(id)) => {
-                if !self.world.hostiles.iter().any(|m| m.id == id && m.hp > 0.0 && self.world.hostile_in_view(m)) {
+                if !self.world.hostiles.by_id(id).is_some_and(|m| m.hp > 0.0 && self.world.hostile_in_view(m)) {
                     self.selected = None;
                 }
                 return;

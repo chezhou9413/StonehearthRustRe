@@ -346,7 +346,7 @@ pub fn draw_world_overlays(
     let taunt_duration = assets.vanilla.constants.melee.taunt_hours * sh_sim::calendar::SIM_SECONDS_PER_HOUR;
     let display_delay = world.sim_time - motion.display_time(world.sim_time);
     let locked = match selected {
-        Some(SelectedTarget::Citizen(id)) => world.citizens.iter().find(|c| c.id == id && c.owner == world.viewer)
+        Some(SelectedTarget::Citizen(id)) => world.citizens.by_id(id).filter(|c| c.owner == world.viewer)
             .and_then(|c| world.ordered_enemy(c)),
         Some(SelectedTarget::Party(i)) => world.town(world.viewer).parties.get(i as usize).and_then(|p| p.attack_target()),
         _ => None,
@@ -450,7 +450,7 @@ pub fn draw_world_overlays(
 
     //在选中的建筑上方显示施工进度。
     if let Some(SelectedTarget::Building(bid)) = selected
-        && let Some(site) = world.buildings.iter().find(|b| b.id == bid)
+        && let Some(site) = world.building(bid)
         && !matches!(site.phase, ConstructionPhase::Completed | ConstructionPhase::Demolishing)
     {
         let center = site.origin.as_vec3() + Vec3::new(site.size.x as f32 * 0.5, site.size.y as f32 + 1.5, site.size.z as f32 * 0.5);
@@ -471,24 +471,39 @@ pub fn draw_world_overlays(
     //本城缺料工位使用燃料提示，防御设施只在选中或需要维护时显示耐久和剩余次数。
     for f in &world.furniture {
         if !f.built { continue; }
-        let empty = f.owner == world.viewer && !f.should_restock && !f.has_fuel(&world.resources);
-        if (!empty && !f.is_repairable()) || !cut.entity_visible(f.cell) {
+        let fuel = f.storage.as_ref().and_then(|s| s.fuel.as_ref())
+            .filter(|_| f.owner == world.viewer && !f.should_restock);
+        let empty = fuel.is_some_and(|bin| !bin.ready(&world.resources.fuels[&bin.station]));
+        if (fuel.is_none() && !f.is_repairable()) || !cut.entity_visible(f.cell) {
             continue;
         }
         let is_sel = selected == Some(SelectedTarget::Furniture(f.id));
         if f.pos.distance_squared(eye) > max_dist2 && !is_sel {
             continue;
         }
-        if empty && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 1.2, screen) {
-            let icon = world.ace_enabled().then(|| textures.get_or_load_icon(ctx, assets,
-                "stonehearth_ace/data/horde/materials/requires_fuel_overlay/fuel.png")).flatten();
-            let rect = Rect::from_center_size(anchor, EguiVec2::splat(30.0));
-            painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(108, 37, 12, 235));
-            painter.rect_stroke(rect, 5.0, (1.5, Color32::GOLD), egui::StrokeKind::Inside);
-            if let Some(icon) = icon {
-                painter.image(icon.id(), rect.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-            } else {
-                painter.text(anchor, egui::Align2::CENTER_CENTER, "!", FontId::proportional(22.0), Color32::GOLD);
+        if let Some(bin) = fuel && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 1.2, screen) {
+            let rule = &world.resources.fuels[&bin.station];
+            let batches = bin.units(rule) / u32::from(rule.per_use);
+            if empty || is_sel || batches == 1 {
+                let (label, color) = if empty { (lang::tr("ui.hud.fuel_shortage").to_owned(), Color32::LIGHT_RED) }
+                    else { (lang::trf("ui.hud.fuel_batches_left", &[format_args!("{batches}")]), Color32::GOLD) };
+                let galley = painter.layout_no_wrap(label, crate::ui_game_skin::control_font(14.0), color);
+                let center = if empty { anchor - egui::vec2(0.0, 28.0) } else { anchor };
+                let r = Rect::from_center_size(center, galley.size());
+                painter.rect_filled(r.expand2(egui::vec2(5.0, 2.0)), 2.0, Color32::from_black_alpha(220));
+                painter.galley(r.min, galley, color);
+            }
+            if empty {
+                let icon = world.ace_enabled().then(|| textures.get_or_load_icon(ctx, assets,
+                    "stonehearth_ace/data/horde/materials/requires_fuel_overlay/fuel.png")).flatten();
+                let rect = Rect::from_center_size(anchor, EguiVec2::splat(30.0));
+                painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(108, 37, 12, 235));
+                painter.rect_stroke(rect, 5.0, (1.5, Color32::GOLD), egui::StrokeKind::Inside);
+                if let Some(icon) = icon {
+                    painter.image(icon.id(), rect.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                } else {
+                    painter.text(anchor, egui::Align2::CENTER_CENTER, "!", FontId::proportional(22.0), Color32::GOLD);
+                }
             }
         }
         if !f.is_repairable() { continue; }

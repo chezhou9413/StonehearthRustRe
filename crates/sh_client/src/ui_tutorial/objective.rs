@@ -16,7 +16,7 @@ fn workshop(world: &GameWorld, state: &mut UiState, tool: &mut ToolMode, actions
     if let Some(order) = world.tutorial_bench_order() {
         state.inspect_cost(WorkshopTarget::order(job, order));
     } else if let Some(rec) = world.workshop_recipes(0, job)
-        .find(|r| r.placeable_uri.as_deref() == Some(world.tutorial_bench())) {
+        .find(|r| world.tutorial_bench_recipe(r)) {
         state.open_workshop(job, Some(rec.id.clone()));
     }
 }
@@ -102,7 +102,7 @@ fn gather(ui: &mut Ui, world: &GameWorld, state: &mut UiState, tool: &mut ToolMo
     let base = ui.id().with(("intro_harvest", world.world_seed));
     let (label, key) = match supply {
         Supply::Wood => (lang::tr("ui.tutorial.chop_nearby_trees"), base),
-        Supply::Ingredient(ing) => (lang::tr("ui.tutorial.gather_nearby"), base.with(&ing.legacy_key)),
+        Supply::Ingredient(ing) => (lang::tr("ui.tutorial.gather_nearby"), base.with(ing.choices())),
         Supply::Site(site, mat) => (lang::tr("ui.tutorial.gather_nearby"), base.with((site.id, mat))),
     };
     let now = ui.input(|i| i.time);
@@ -110,7 +110,7 @@ fn gather(ui: &mut Ui, world: &GameWorld, state: &mut UiState, tool: &mut ToolMo
         let result = match supply {
             Supply::Wood => world.tutorial_wood_source().map(|node| IngredientSource::Harvest(node.id)),
             Supply::Site(site, mat) => world.nearest_building_harvest(site, mat).map(|node| IngredientSource::Harvest(node.id)),
-            Supply::Ingredient(ing) => world.ingredient_source(0, ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice())),
+            Supply::Ingredient(ing) => world.ingredient_source(0, ing.choices()),
         };
         actions.clicked_ui = true;
         match result {

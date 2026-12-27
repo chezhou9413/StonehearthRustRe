@@ -113,7 +113,7 @@ pub fn draw_citizen_character_sheet(
     let Some(cid) = ui_state.character_sheet_citizen_id else {
         return;
     };
-    let Some(c) = world.citizens.iter().find(|c| c.id == cid) else {
+    let Some(c) = world.citizens.by_id(cid) else {
         ui_state.character_sheet_citizen_id = None;
         return;
     };

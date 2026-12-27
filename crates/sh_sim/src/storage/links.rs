@@ -28,14 +28,21 @@ impl PlacedFurniture {
 }
 
 impl GameWorld {
-    //只允许本城普通公共箱柜加入链接，专用仓位保留自身的进出货规则。
+    //普通公共箱柜和成品工作架可以分别链接，补给架和燃料槽仍独立补货。
     pub fn linkable_cabinet(&self, owner: u8, f: &PlacedFurniture) -> bool {
         f.built && f.owner == owner && !f.should_restock && !f.is_bed
-            && f.storage.as_ref().is_some_and(|s| s.filter_list == 0 && !s.is_input_bin && !s.is_output_box && !s.single_filter && s.fuel.is_none())
+            && f.storage.as_ref().is_some_and(|s| (s.filter_list == 0 || s.is_output_box) && !s.is_input_bin && !s.single_filter && s.fuel.is_none())
             && self.resources.find(&f.uri).is_some_and(|id| {
                 let meta = &self.resources.get(id).meta;
                 !meta.player_market_stall && meta.storage.as_ref().is_some_and(|s| s.public && !s.fixed_filter)
             }) && !self.dismantling_fixture(f)
+    }
+
+    //地图、列表和房主都按相同的进出货规则、分类编号和分组校验。
+    pub fn can_link_storage(&self, owner: u8, source: &ContainerStorage, f: &PlacedFurniture) -> bool {
+        self.linkable_cabinet(owner, f) && f.storage.as_ref().is_some_and(|s|
+            s.is_output_box == source.is_output_box && s.filter_list == source.filter_list
+                && s.limit_all == source.limit_all && s.link_group.is_none_or(|g| Some(g) == source.link_group))
     }
 
     //普通箱只访问自身。链接组按实际建成的箱柜统计，搬迁中的蓝图不重复计数。
@@ -69,8 +76,8 @@ impl GameWorld {
         } else {
             if members.len() > self.furniture.len() || !members.contains(&anchor) { return; }
             let chosen: HashSet<_> = members.into_iter().collect();
-            let valid = self.furniture.iter().filter(|f| chosen.contains(&f.id) && self.linkable_cabinet(owner, f)
-                && f.storage.as_ref().unwrap().link_group.is_none_or(|g| Some(g) == old)).count();
+            let valid = self.furniture.iter().filter(|f| chosen.contains(&f.id)
+                && self.can_link_storage(owner, source, f)).count();
             if valid != chosen.len() { return; }
             let categories = source.categories.clone();
             let group = (chosen.len() > 1).then(|| old.unwrap_or_else(|| self.alloc_entity_id()));

@@ -4,7 +4,6 @@ use sh_assets::settlement_events::{Battle, Campaign};
 use sh_assets::vanilla::orc_war::{Role, Tier};
 
 use crate::campaigns_orcs::orc_kind;
-use crate::campaigns_tribute::scouts::prop;
 use crate::embark::GameModeKind;
 use crate::{BulletinKind, CampKind, GameWorld};
 
@@ -91,12 +90,10 @@ impl GameWorld {
         };
         let start = self.hostiles.len();
         let camp = if let Some(tier) = b.camp {
-            let spec = &rules.camps[&tier];
-            let guards = b.guards.iter().map(|&role| (orc_kind(role), None)).collect();
-            let camp = self.place_enemy_camp(owner, CampKind::Khan(tier), &b.title, center, guards);
-            self.enemy_camps.last_mut().unwrap().props = spec.props.iter().map(prop).collect();
-            self.tune_story_squad(owner, start, tier, &b.guards);
-            self.scout_camp(camp);
+            //宝箱可能占据阵地，先放置实物再选择可走的驻守点。
+            let camp = self.begin_enemy_camp(owner, CampKind::Khan(tier), &b.title, center);
+            let members = b.guards.iter().enumerate().map(|(i, &role)| (role, self.guard_position(center, i))).collect();
+            self.finish_khan_camp(owner, tier, camp, members, rules);
             Some(camp)
         } else {
             let roles = if b.guards.is_empty() { &b.attackers } else { &b.guards };
@@ -120,27 +117,23 @@ impl GameWorld {
             deadlines: Vec::new(),
         };
         self.hostiles[start].custom_name = b.leader.clone();
-        self.push_bulletin_for(owner, BulletinKind::Alert, b.title.clone(), b.description.clone(), None, Vec::new());
+        self.push_bulletin_for(owner, BulletinKind::Combat, b.title.clone(), b.description.clone(), None, Vec::new());
         self.bulletins[0].focus_pos = Some(center);
         self.advance_story_raid(owner, &mut fight, b, now);
         self.town_mut(owner).story.gm.fights.insert(id.to_owned(), fight);
         true
     }
 
-    //保留寻路选出的落点和波次，只调整战斗参数及装束。
-    fn tune_story_squad(&mut self, owner: u8, start: usize, tier: Tier, roles: &[Role]) {
-        let data = self.resources.vanilla.clone().unwrap();
-        let members = self.hostiles.iter().skip(start).zip(roles).map(|(h, &role)| (role, h.pos)).collect();
-        self.place_khan_units(owner, tier, self.wave_counter, members, &data.orc_war);
-    }
-
-    //出击队列从本节点的营地前往对应玩家的城镇。
+    //指定兽人营地时沿用该营地的装备和角色登记。
     fn send_story_squad(&mut self, owner: u8, center: [f32; 3], roles: &[Role], tier: Option<Tier>) -> u32 {
-        let start = self.hostiles.len();
-        let squad: Vec<_> = roles.iter().copied().map(orc_kind).collect();
-        let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
-        if let Some(tier) = tier { self.tune_story_squad(owner, start, tier, roles); }
-        wave
+        if let Some(tier) = tier {
+            let data = self.resources.vanilla.clone().unwrap();
+            let members = roles.iter().enumerate().map(|(i, &role)| (role, self.squad_position(center, i, roles.len()))).collect();
+            self.place_khan_units(owner, tier, None, members, &data.orc_war);
+            self.wave_counter
+        } else {
+            self.spawn_formation(Some(owner), center, roles.iter().map(|&role| (orc_kind(role), None)))
+        }
     }
 
     //一次出兵和周期袭击共用游戏时间，停战时仅撤回这一支队伍。
@@ -164,6 +157,7 @@ impl GameWorld {
             f.next_raid = None;
             return;
         };
+        if self.tick_count < self.town(owner).raid_rest_until { return; }
         f.next_raid = Some(now + u64::from(self.loot_count(cycle.interval)));
         if self.immigration_capacity(owner).0 < usize::from(cycle.min_population) { return; }
         let soldiers = self.citizens.iter().filter(|c| c.owner == owner && c.job.is_combat()).count();
@@ -171,13 +165,14 @@ impl GameWorld {
         let start = self.hostiles.len();
         let roles = vec![b.attackers[0]; count];
         let wave = self.send_story_squad(owner, f.center, &roles, None);
+        self.mark_raid(owner);
         f.raids.push(wave);
         for h in self.hostiles.iter_mut().skip(start) {
             let look = super::outpost::actor_stats(&cycle.soldier, h);
             self.towns[owner as usize].story.gm.wave_members.insert(h.id, look);
         }
         f.deadlines.push((wave, now + u64::from(self.loot_count(cycle.timeout))));
-        self.push_bulletin_for(owner, BulletinKind::Alert, lang::message("sim.gm.incoming", &[format_args!("{}", cycle.soldier.name)]),
+        self.push_bulletin_for(owner, BulletinKind::Combat, lang::message("sim.gm.incoming", &[format_args!("{}", cycle.soldier.name)]),
             lang::message("sim.gm.yes_troops_headed_camp_town", &[format_args!("{count}")]), None, Vec::new());
         self.bulletins[0].focus_pos = Some(f.center);
     }
@@ -185,7 +180,10 @@ impl GameWorld {
     //战斗结算后撤销堆场并解锁宝箱，下一节点可以在同一轮接续。
     pub(super) fn step_story_battle(&mut self, owner: u8, id: &str, b: &Battle, now: u64) {
         let f = &self.town(owner).story.gm.fights[id];
-        let alive = self.hostiles.iter().any(|h| h.hp > 0.0 && f.boss.map_or(h.wave_id == f.wave, |boss| h.id == boss));
+        let alive = match f.boss {
+            Some(id) => self.hostiles.by_id(id).is_some_and(|h| h.hp > 0.0),
+            None => self.hostiles.iter().any(|h| h.wave_id == f.wave && h.hp > 0.0),
+        };
         //首支出击队的死亡和超时独立于下一次出兵。
         let expired = f.deadlines.iter().any(|&(_, at)| now >= at);
         let due = expired || f.next_raid.is_some_and(|deadline| now >= deadline);

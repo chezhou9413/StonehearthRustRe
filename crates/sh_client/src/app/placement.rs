@@ -120,9 +120,9 @@ pub(super) fn receive_confirmation(state: &mut RunningState) {
     }
     if remote.furniture_results.is_empty() { return; }
     for (seq, result) in std::mem::take(&mut remote.furniture_results) {
-        if state.pending_placements.front().is_some_and(|p| p.seq == seq) {
-            let request = state.pending_placements.pop_front().unwrap();
-            if request.active(state) { finish(state, result); }
+        if let Some(request) = state.pending_placements.pop_front_if(|p| p.seq == seq)
+            && request.active(state) {
+            finish(state, result);
         }
     }
 }

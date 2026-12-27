@@ -15,6 +15,7 @@ pub(crate) struct CraftDispatch {
     materials: HashMap<u8, WorkshopStock>,
     production: HashMap<u8, Production>,
     benches: Option<super::BenchPlan>,
+    missing: Vec<(u32, Vec3)>,
 }
 
 //同一城镇、同一职业同时有高低级工单时，先让初级工匠挑选能做的工序。其他职业保留轮转位置。
@@ -83,7 +84,19 @@ impl CraftDispatch {
             None
         } else {
             let stock = self.materials.entry(owner).or_insert_with(|| world.workshop_stock(owner));
-            Some(world.local_inputs(stock, start, &recipe.ingredients, order).ok()?)
+            match world.local_inputs(stock, start, &recipe.ingredients, order) {
+                Ok(batch) => Some(batch),
+                Err(_) => {
+                    if !parallel && root.parent_id.is_none() && match root.ingredient_wait {
+                        None => true,
+                        Some(IngredientWait::Missing { deadline }) => world.tick_count >= deadline,
+                        _ => false,
+                    } {
+                        self.missing.push((root.id, bench.pos));
+                    }
+                    return None;
+                }
+            }
         };
         Some(Candidate { order: root.id, parallel, bench, recipe, batch })
     }
@@ -157,7 +170,11 @@ fn pick_craft_order(
     let c = &world.citizens[worker];
     let (owner, job, who) = (c.owner, c.job, c.id);
     let reused = stock.materials.contains_key(&owner);
-    let Some(picked) = allocate(world, worker, stock) else {
+    let picked = allocate(world, worker, stock);
+    for (id, bench) in stock.missing.drain(..) {
+        super::search::note_shortage(world, job, id, &stock.materials[&owner], bench);
+    }
+    let Some(picked) = picked else {
         let queue = &world.workshops[job.index()];
         if !queue.paused(owner) && queue.visible_orders(owner).any(|o| !o.paused && o.ingredient_wait == Some(IngredientWait::Stuck)) {
             super::search::finish_pass(world, owner, job);
@@ -171,7 +188,9 @@ fn pick_craft_order(
         stock.materials.remove(&owner);
         if !reused { return None; }
         stock.production.remove(&owner);
-        let fresh = allocate(world, worker, stock)?;
+        let fresh = allocate(world, worker, stock);
+        stock.missing.clear();
+        let fresh = fresh?;
         if !super::reservations::reserve(world, owner, who, &fresh.3) {
             stock.materials.remove(&owner);
             return None;
@@ -191,7 +210,7 @@ fn pick_craft_order(
     if !resume && let Some(town) = stock.production.get_mut(&owner) {
         let order = world.workshops[job.index()].orders.iter().find(|o| o.id == id).unwrap();
         let recipe = world.workshop_recipe(owner, job, &order.recipe_id).expect_text("sim.work_supplies.we_ve_checked_recipe");
-        town.add(world, recipe, Some(order), 1);
+        town.add(recipe, Some(order), 1);
     }
     Some((id, bench.pos))
 }

@@ -8,7 +8,7 @@ impl CraftOrder {
         Self {
             owner, id, recipe_id, mode, paused: false, parent_id, completed: 0, progress: 0.0,
             batch_seconds: None, sealed: false, assigned_to: None, ingredient_wait: None, bench_id: None,
-            claims: Vec::new(), supplies: Vec::new(), laid: 0, products: Vec::new(), reserve_supplies: Vec::new(), supply_cell: None,
+            claims: Vec::new(), supplies: Vec::new(), laid: 0, products: Vec::new(), supply_cell: None,
         }
     }
 
@@ -19,7 +19,7 @@ impl CraftOrder {
 
     //已放上工作台的原料不再随身携带，尚未领取的预约不算负重。
     pub(crate) fn carrying_inputs(&self) -> bool {
-        self.laid < self.supplies.len() || (self.batch_seconds.is_none() && !self.reserve_supplies.is_empty())
+        self.laid < self.supplies.len()
     }
 
     //每次领料、放料或更换工位后按当前批次重新记录负重。
@@ -63,7 +63,7 @@ impl WorkshopQueue {
     //展示单批用料时优先选已开工的批次，避免把不同工位的材料合成一批。
     pub fn supply_batch(&self, root: u32) -> Option<&CraftOrder> {
         self.family(root).filter(|o| o.products.is_empty())
-            .max_by_key(|o| (o.on_bench(), o.assigned_to.is_some(), o.supplies.len() + o.reserve_supplies.len()))
+            .max_by_key(|o| (o.on_bench(), o.assigned_to.is_some(), o.supplies.len()))
     }
 
     //在工位生成成品时登记产量，领取和交付阶段不再计次。
@@ -116,7 +116,7 @@ impl GameWorld {
             }
             CraftOrderMode::Maintain(target) => {
                 let town = production.entry(order.owner).or_insert_with(|| super::Production::collect(self, order.owner));
-                town.output(self, recipe).additional_batches(recipe, target) > 0
+                town.output(recipe).additional_batches(recipe, target) > 0
             }
         };
         if !pending { return false; }

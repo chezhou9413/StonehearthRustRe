@@ -199,7 +199,7 @@ pub fn draw_original_party_editor(
                                     ui.label(RichText::new(lang::tr("ui.combat.execute_orders")).color(Color32::LIGHT_BLUE));
                                 } else if let CitizenTask::Fight { supporting: Some(id), .. } = c.task {
                                     ui.label(RichText::new(lang::tr("ui.combat.supporting_teammates")).color(Color32::LIGHT_BLUE)).on_hover_ui(|ui| {
-                                        if let Some(ally) = world.citizens.iter().find(|ally| ally.id == id) {
+                                        if let Some(ally) = world.citizens.by_id(id) {
                                             ui.label(lang::trf("ui.combat.go_reception", &[format_args!("{}", ally.name)]));
                                         }
                                     });

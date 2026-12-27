@@ -133,11 +133,11 @@ pub use quests::{
     RequirementProgress,
 };
 pub use embark::{
-    CitizenGender, EmbarkConfig, GameModeKind, KingdomKind, LoadoutItemSpec, LoadoutKind,
+    CitizenGender, EmbarkConfig, GameModeKind, KingdomKind,
     RosterMember, SiteRatings, TraitId, WorldMapPreview,
 };
 pub use entity::{
-    APPEARANCE_PRESETS, AnimState, Citizen, CitizenAppearance, CitizenRace, CitizenTask, HeldTool,
+    APPEARANCE_PRESETS, AnimState, Citizen, CitizenRace, CitizenTask, HeldTool,
     HumanAppearanceSpec, OutfitStyle, PropKind, WorldProp,
 };
 pub use farming::{

@@ -32,6 +32,31 @@ pub(super) fn duration(hours: f32) -> String {
     else { lang::trf("ui.farm.approximately_days", &[format_args!("{:.1}", hours / 24.0)]) }
 }
 
+//水量按当前作物的灌溉范围折算，日照根据种植点露天比例和昼夜亮度估计。
+pub(super) fn environment(ui: &mut Ui, body: Rect, world: &GameWorld, zone: &FarmZone, stats: &FarmZoneStats) {
+    let rule = zone.crop.and_then(|id| world.resources.water.crops.get(&id));
+    let radius = rule.map_or(0, |r| r.radius);
+    let mass = zone.water.volume[radius as usize];
+    let volume = mass as f32 / f32::from(sh_sim::hydrology::MAX_WATER_MASS);
+    let daylight = 1.0 - world.calendar.lighting_sample(world.biome, world.season).night_factor;
+    let light = 100.0 * daylight * stats.exposed_cells as f32 / stats.plantable_total.max(1) as f32;
+    let rate = zone.water.factor(&world.resources.water, zone.crop);
+    let text = lang::trf("ui.farm.water_light", &[format_args!("{volume:.1}"), format_args!("{light:.0}"), format_args!("{rate:.2}")]);
+    let line = Rect::from_min_size(body.min + vec2(0.0, 205.0), vec2(body.width(), 28.0));
+    let color = if zone.water.flooded > 0 || rule.is_some_and(|r| mass < r.minimum) {
+        Color32::from_rgb(255, 193, 100)
+    } else { Color32::from_rgb(170, 220, 248) };
+    skin::fitted_caption(ui, line, Align2::CENTER_CENTER, &text, 15.0, 12.0, color);
+    ui.interact(line, ui.id().with("farm_environment"), Sense::hover()).on_hover_ui(|ui| {
+        ui.label(lang::trf("ui.farm.environment_tip", &[format_args!("{radius}"), format_args!("{}", zone.water.flooded),
+            format_args!("{}", stats.exposed_cells), format_args!("{}", stats.plantable_total)]));
+        if let Some(r) = rule {
+            let minimum = r.minimum as f32 / f32::from(sh_sim::hydrology::MAX_WATER_MASS);
+            ui.label(lang::trf("ui.farm.irrigation_target", &[format_args!("{minimum:.1}")]));
+        }
+    });
+}
+
 //播种和收获独立判断。查看问题只切换面板或镜头，不改变种植命令。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(

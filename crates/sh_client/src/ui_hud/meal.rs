@@ -42,15 +42,9 @@ pub(super) fn destination(
                 });
             }
             if let Some(id) = food_item_id {
-                world
-                    .dropped_items
-                    .iter()
-                    .find(|d| {
-                        d.id == id
-                            && d.cell == food_cell
+                world.dropped_items.by_id(id).filter(|d| d.cell == food_cell
                             && Some(d.kind) == resource
-                            && d.reserved_by == Some(c.id) && d.food.portions > 0 && !d.food.expired(world.tick_count)
-                    })
+                            && d.reserved_by == Some(c.id) && d.food.portions > 0 && !d.food.expired(world.tick_count))
                     .map(|d| (d.pos, Some(SelectedTarget::DroppedItem(d.id)), lang::tr("ui.hud.click_locate_select_food")))
             } else if let Some((id, _)) = container {
                 world

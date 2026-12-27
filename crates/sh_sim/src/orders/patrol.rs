@@ -46,7 +46,7 @@ impl GameWorld {
                 party.patrol_leader = leader;
             }
             town.orders.patrols.retain(|&id, _| !town.town_alert && town.work_enabled.job
-                && self.citizens.iter().any(|c| c.id == id && c.owner == owner && c.work_orders.job
+                && self.citizens.by_id(id).is_some_and(|c| c.owner == owner && c.work_orders.job
                     && c.party.is_none_or(|p| leaders[p as usize] == Some(id))
                     && !c.is_incapacitated() && matches!(c.task, CitizenTask::Idle | CitizenTask::PatrolDuty { .. })));
         }
@@ -103,7 +103,7 @@ impl GameWorld {
         let leader = self.patrol_leader(c)?;
         if leader != id {
             self.town(owner).orders.patrols.get(&leader)?;
-            let lead = self.citizens.iter().find(|l| l.id == leader && l.owner == owner)?;
+            let lead = self.citizens.by_id(leader).filter(|l| l.owner == owner)?;
             return (lead.pos.distance_squared(c.pos) > 16.0).then(|| (leader, lead.cell_pos()));
         }
         let orders = &self.towns[owner as usize].orders;

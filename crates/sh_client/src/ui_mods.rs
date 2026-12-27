@@ -44,7 +44,7 @@ pub fn draw_mod_toasts(
     }
     let mut interact = |response: egui::Response| {
         if response.secondary_clicked() {
-            actions.dismiss_toast = Some(toasts.len() - 1);
+            actions.dismiss_toasts.push(toasts.len() - 1);
         } else if response.clicked() {
             state.toggle_command_menu(StartSubMenu::Bulletins, tool);
             actions.opened_menu = true;
@@ -947,7 +947,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
     });
     let object = std::cell::LazyCell::new(|| match selected? {
         SelectedTarget::DroppedItem(id) => {
-            let d = world.dropped_items.iter().find(|d| d.id == id)?;
+            let d = world.dropped_items.by_id(id)?;
             (world.drop_owner(d) == Some(owner)).then(|| (d.component_id.map_or(id, |n| n.get()), world.resources.get(d.kind).uri.as_str()))
         }
         SelectedTarget::Furniture(_) => {
@@ -963,17 +963,17 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
             "window" if state.mod_windows.contains(&d.id) => (0, ""),
             "workshop" if state.show_workshop_panel => (0, state.workshop_job.alias(&world.resources)),
             "citizen" => {
-                let Some(c) = state.character_sheet_citizen_id.and_then(|id| world.citizens.iter().find(|c| c.id == id)) else { continue };
+                let Some(c) = state.character_sheet_citizen_id.and_then(|id| world.citizens.by_id(id)) else { continue };
                 (c.id, c.job.alias(&world.resources))
             }
             "hostile" => {
                 let Some(SelectedTarget::Hostile(id)) = selected else { continue };
-                if !world.hostiles.iter().any(|m| m.id == id && world.mod_enemy_visible(owner, m)) { continue; }
+                if !world.hostiles.by_id(id).is_some_and(|m| world.mod_enemy_visible(owner, m)) { continue; }
                 (id, "")
             }
             "building" => {
                 let Some(SelectedTarget::Building(id)) = selected else { continue };
-                if !world.buildings.iter().any(|b| b.id == id && b.owner == owner) { continue; }
+                if !world.building(id).is_some_and(|b| b.owner == owner) { continue; }
                 (id, "")
             }
             "furniture" => {

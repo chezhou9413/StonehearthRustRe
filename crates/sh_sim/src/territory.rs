@@ -1,3 +1,5 @@
+use sh_assets::i18n::{self as lang, ExpectText as _};
+use std::collections::BTreeMap;
 use crate::resources::DroppedItem;
 use crate::storage::CarriedItem;
 use glam::Vec3;
@@ -48,27 +50,45 @@ impl GameWorld {
         self.players.iter().find(|p| p.player_id == owner).map_or(1, |p| p.town_tier)
     }
 
-    //账本物品归属各自城镇，实体货物使用仓区或箱柜的所有者。
-    pub(crate) fn reserve_count(&self, owner: u8, key: &str) -> u32 {
-        if owner == 0 {
-            return self.crafted_items.get(key).copied().unwrap_or(0);
-        }
-        self.players
-            .iter()
-            .find(|p| p.player_id == owner)
-            .and_then(|p| p.reserve_items.get(key))
-            .copied()
-            .unwrap_or(0)
+    //账本按城镇分开，已移除的玩家没有可读写的库存。
+    pub fn town_reserves(&self, owner: PlayerId) -> Option<&BTreeMap<String, u32>> {
+        if owner == 0 { return Some(&self.crafted_items); }
+        self.players.iter().find(|p| p.player_id == owner).map(|p| &p.reserve_items)
     }
 
-    //返回权威账目中的同一个条目，供制作、消耗与转职结算；玩家已被移除时安全回退避免 panic。
-    pub(crate) fn reserve_entry(&mut self, owner: u8, key: &str) -> &mut u32 {
-        if owner != 0
-            && let Some(idx) = self.players.iter().position(|p| p.player_id == owner)
-        {
-            return self.players[idx].reserve_items.entry(key.to_owned()).or_default();
+    //领用和退回从同一城镇结算。
+    fn town_reserves_mut(&mut self, owner: PlayerId) -> Option<&mut BTreeMap<String, u32>> {
+        if owner == 0 { return Some(&mut self.crafted_items); }
+        self.players.iter_mut().find(|p| p.player_id == owner).map(|p| &mut p.reserve_items)
+    }
+
+    //按账目原键查询，实体货物另按仓区或箱柜归属清点。
+    pub(crate) fn reserve_count(&self, owner: PlayerId, key: &str) -> u32 {
+        self.town_reserves(owner).and_then(|items| items.get(key)).copied().unwrap_or(0)
+    }
+
+    //解散城镇后到达的退款不能转入房主名下。
+    pub(crate) fn add_reserve(&mut self, owner: PlayerId, key: String, count: u32) {
+        let Some(items) = self.town_reserves_mut(owner) else {
+            log::warn!("{}", lang::trf("sim.world_mp_ops.missing_reserve_owner",
+                &[format_args!("{owner}"), format_args!("{key}"), format_args!("{count}")]));
+            return;
+        };
+        *items.entry(key).or_default() += count;
+    }
+
+    //从本次指令已经核定的余额中划出实物，真正消耗时再通知工坊补货。
+    pub(crate) fn take_reserve(&mut self, owner: PlayerId, key: &str, count: u32) {
+        let units = self.town_reserves_mut(owner).and_then(|items| items.get_mut(key))
+            .filter(|n| **n >= count).expect_text("sim.world_mp_ops.reserve_balance_changed");
+        *units -= count;
+    }
+
+    //放下携带物和取消任务都只归还尚未交付的那一件。
+    pub(crate) fn return_carried_reserve(&mut self, i: usize) {
+        if let Some(key) = self.citizens[i].carrying_reserve.take() {
+            self.add_reserve(self.citizens[i].work_player(), key, 1);
         }
-        self.crafted_items.entry(key.to_owned()).or_default()
     }
 
     //本城在堆场、散货及箱柜中尚可领取的单位数。

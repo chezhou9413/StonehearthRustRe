@@ -85,9 +85,9 @@ impl GmGraphRunner {
         world.step_allies(owner, now);
         world.step_nursery(owner, now);
         let gm = &mut world.towns[owner as usize].story.gm;
-        gm.wave_members.retain(|id, _| world.hostiles.iter().any(|h| h.id == *id));
-        gm.foundlings.retain(|id, _| world.citizens.iter().any(|c| c.id == *id));
-        gm.children.retain(|id, _| world.citizens.iter().any(|c| c.id == *id));
+        gm.wave_members.retain(|id, _| world.hostiles.by_id(*id).is_some());
+        gm.foundlings.retain(|id, _| world.citizens.by_id(*id).is_some());
+        gm.children.retain(|id, _| world.citizens.by_id(*id).is_some());
         let day = today - world.town(owner).story.settled_day;
         let mut population = None;
         for node in &resources.settlement_events {

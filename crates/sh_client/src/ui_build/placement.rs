@@ -53,10 +53,8 @@ fn craft_links(world: &GameWorld, owner: u8) -> Vec<Option<&ResolvedRecipe>> {
         let (members, level) = world.job_staff_stats(owner, job);
         for rec in world.workshop_recipes(owner, job) {
             let rank = (members == 0 || level < rec.min_level, rec.min_level);
-            if let Some(id) = rec.building_product(&world.resources) {
-                let link = &mut links[id.0 as usize];
-                if link.is_none_or(|(old, _)| rank < old) { *link = Some((rank, rec)); }
-            }
+            let link = &mut links[rec.primary_item().0 as usize];
+            if link.is_none_or(|(old, _)| rank < old) { *link = Some((rank, rec)); }
         }
     }
     links.into_iter().map(|link| link.map(|(_, recipe)| recipe)).collect()

@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 use super::skin;
 use crate::{ui::UiActions, ui_assets::UiTextures, ui_game_skin::{SkinButtonStyle, VanillaBarStyle,
-    WindowPosition, checkbox, game_window, skin_button_variant, vanilla_progress_bar}};
+    WindowPosition, checkbox, game_window, skin_button_variant, skin_tab, vanilla_progress_bar}};
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, pos2, vec2};
 use sh_assets::{AssetDatabase, defs::planters::{Planters, Pot, PottedCrop}, i18n::resolve_text};
 use sh_sim::{GameWorld, PlacedFurniture, PlayerCommand, planters::PlanterOrder};
@@ -21,8 +21,8 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     let planted = state.and_then(|s| s.plant.as_ref());
     let title = assets.catalog.get(&f.uri).map_or_else(|| lang::tr("ui.hud.battery_plant").to_owned(), |v| v.display_name.clone());
     let mut open = true;
-    let height = if pot.choices.is_empty() { 315.0 } else { (ctx.available_rect().height() - 150.0).clamp(440.0, 760.0) };
-    game_window(ctx, tex, assets, "planter", title, vec2(500.0, height),
+    let height = if pot.choices.is_empty() { 315.0 } else { (ctx.available_rect().height() - 100.0).clamp(460.0, 860.0) };
+    game_window(ctx, tex, assets, "planter", title, vec2(552.0, height),
         WindowPosition::TitleDrag(pos2(20.0, 36.0)), &mut open, |ui, tex| {
             ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
             let mut send = |order| actions.player_commands.push(PlayerCommand::Planter { furniture_id: f.id, order });
@@ -68,20 +68,36 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     }
                 });
                 if pot.choices.is_empty() { return; }
+                //种子解锁状态和草药师等级分开显示，隐藏品种仍遵循探索规则。
+                let mut choices = pot.choices.iter().filter_map(|&n| {
+                    let crop = &defs.crops[n];
+                    let enabled = world.can_select_planter_crop(f.owner, crop);
+                    (enabled || !crop.hidden).then_some((n, enabled))
+                }).collect::<Vec<_>>();
+                let known = choices.iter().filter(|(_, enabled)| *enabled).count();
+                let key = ui.id().with(("planter_filter", f.id));
+                let mut filter = ui.data(|d| d.get_temp::<u8>(key)).unwrap_or(0);
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 20.0) / 3.0;
+                    for (i, label, total) in [(0, "ui.hud.planter_all", choices.len()),
+                        (1, "ui.hud.planter_known", known), (2, "ui.hud.planter_unknown", choices.len() - known)] {
+                        let title = format!("{} ({total})", lang::tr(label));
+                        if skin_tab(ui, tex, assets, &title, vec2(width, 32.0), i == filter).clicked() {
+                            filter = i;
+                            ui.data_mut(|d| d.insert_temp(key, filter));
+                        }
+                    }
+                });
+                choices.retain(|&(_, enabled)| filter == 0 || (filter == 1) == enabled);
+                choices.sort_by_key(|&(n, enabled)| (!enabled, defs.crops[n].level));
                 let list = ui.available_rect_before_wrap();
                 skin::well(ui, tex, assets, list);
                 skin::region(ui, list.shrink(10.0), |ui| {
                     let level = sh_sim::JobId::by_alias(&world.resources, &defs.job)
                         .and_then(|job| world.available_crafter_level(f.owner, job));
-                    let mut choices = pot.choices.iter().filter_map(|&n| {
-                        let crop = &defs.crops[n];
-                        let enabled = world.can_select_planter_crop(f.owner, crop);
-                        (enabled || !crop.hidden).then_some((n, enabled))
-                    }).collect::<Vec<_>>();
-                    choices.sort_by_key(|&(n, enabled)| (!enabled, defs.crops[n].level));
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    egui::ScrollArea::vertical().id_salt(f.id).auto_shrink([false; 2])
-                        .show_rows(ui, 36.0, choices.len(), |ui, rows| {
+                    egui::ScrollArea::vertical().id_salt((f.id, filter)).auto_shrink([false; 2])
+                        .show_rows(ui, 44.0, choices.len(), |ui, rows| {
                             for &(n, enabled) in &choices[rows] {
                                 let d = &defs.crops[n];
                                 if crop_row(ui, tex, assets, world, d, enabled, selected == Some(n), level) && selected != Some(n) {
@@ -99,20 +115,20 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
 fn crop_row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
             crop: &PottedCrop, enabled: bool, selected: bool, level: Option<u8>) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), sense);
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), sense);
     if selected || (enabled && response.hovered()) {
         let fill = if selected { Color32::from_rgb(118, 87, 34) } else { Color32::from_rgb(66, 55, 47) };
         ui.painter().rect_filled(row, 2.0, fill);
     }
-    let icon = Rect::from_min_size(row.min + vec2(3.0, 1.0), vec2(34.0, 34.0));
+    let icon = Rect::from_min_size(row.min + vec2(3.0, 2.0), vec2(40.0, 40.0));
     if let Some(image) = world.resources.get(crop.item).icon_path.as_deref()
         .and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
-        skin::icon(ui, &image, icon, Color32::WHITE);
+        skin::icon(ui, &image, icon, Color32::from_white_alpha(if enabled { 255 } else { 130 }));
     }
     let text = label(world, crop);
     let name = row.with_min_x(icon.right() + 7.0).with_max_x(row.right() - 166.0);
     let color = if selected { Color32::GOLD } else if enabled { Color32::WHITE } else { Color32::GRAY };
-    skin::caption(ui, name, Align2::LEFT_CENTER, &text, 17.0, color);
+    skin::fitted_caption(ui, name, Align2::LEFT_CENTER, &text, 17.0, 12.0, color);
     let rank = row.with_min_x(name.right()).with_max_x(row.right() - 102.0);
     let color = if level.is_some_and(|n| n >= crop.level) { Color32::WHITE } else { Color32::LIGHT_RED };
     let requirement = lang::trf("ui.hud.planter_level", &[format_args!("{}", crop.level)]);

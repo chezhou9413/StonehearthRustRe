@@ -164,7 +164,7 @@ impl GameWorld {
 
     //DLL 只能调整当前城镇的居民，操作在回调成功后按提交顺序执行。
     pub fn change_mod_need(&mut self, owner: u8, id: u32, slot: usize, amount: i64) {
-        if let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner && c.race != CitizenRace::Construct) {
+        if let Some(i) = self.citizen_index_if(id, |c| c.owner == owner && c.race != CitizenRace::Construct) {
             self.update_need(i, slot, amount, None);
         }
     }

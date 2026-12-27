@@ -28,7 +28,7 @@ pub(super) fn run(db: &sh_assets::AssetDatabase) {
     assert_eq!(parties["stonehearth_ace:firstbloom_celebration"].guests.len(), 4);
     assert_eq!(parties["stonehearth_ace:frostfeast_celebration"].guests.len(), 3);
     let fresh = |key: &str, job| {
-        let mut w = GameWorld::menu_world(&EmbarkConfig::new(89, 2), db.resources.clone(), db.crops.clone());
+        let mut w = GameWorld::menu_world(&EmbarkConfig::new(89, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
         w.is_camp_placed = true;
         let y = w.terrain.surface_y(12, 12).unwrap() + 1;
         w.spawn_single_citizen(0, "行家".into(), "工人".into()).unwrap();

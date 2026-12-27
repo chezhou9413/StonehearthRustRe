@@ -10,6 +10,7 @@ pub(crate) enum Command {
     Menu(StartSubMenu),
     Tool(ToolMode),
     Alert,
+    HaulTownItems,
 }
 
 //图片保留安装包中的原始尺寸，快捷键文本只在悬停时显示。
@@ -97,7 +98,7 @@ macro_rules! workshop {
     };
 }
 
-use Command::{Alert, Menu, Panel, Tool};
+use Command::{Alert, HaulTownItems, Menu, Panel, Tool};
 
 pub(super) const ROOT: &[Item] = &[
     item!("town", "ui.menu.town_overview", "I", Panel(ManagementPanel::Town)),
@@ -113,6 +114,10 @@ pub(super) const ROOT: &[Item] = &[
     item!("zone", "ui.menu.zones", "Z", Menu(StartSubMenu::Zone)),
     item!("dock_crafters", "ui.menu.workshops", "", Menu(StartSubMenu::Crafter)),
     item!("fight", "ui.menu.fight_defend", "", Menu(StartSubMenu::Fight)),
+    Item {
+        image: "stonehearth/ui/game/bulletin/bulletin_notification/images/quest_icon.png",
+        title: "ui.bulletins.assignments", key: "", command: Menu(StartSubMenu::Assignments), job: None,
+    },
     item!(
         "manage_bulletins",
         "ui.menu.bulletins",
@@ -140,6 +145,7 @@ pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'stat
                     Panel(ManagementPanel::Furniture)
                 ),
                 item!("build_ladder", "ui.menu.build_ladder", "L", Tool(ToolMode::BuildLadder)),
+                item!("loot", "ui.menu.haul_town_items", "", HaulTownItems),
             ],
         ),
         StartSubMenu::Harvest => (
@@ -194,5 +200,6 @@ pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'stat
             ],
         ),
         StartSubMenu::Bulletins => (lang::tr("ui.menu.bulletins"), &[]),
+        StartSubMenu::Assignments => (lang::tr("ui.bulletins.assignments"), &[]),
     }
 }

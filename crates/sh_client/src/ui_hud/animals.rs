@@ -56,13 +56,11 @@ pub(super) fn destination(world: &GameWorld, c: &Citizen, shift: bool)
         CitizenTask::AnimalWork(work) if shift => {
             if let Some((feed, from)) = work.feed_pickup() {
                 return match from {
-                    PickupTarget::Ground(id) => world.dropped_items.iter()
-                        .find(|d| d.id == id && d.kind == feed && d.reserved_by == Some(c.id))
+                    PickupTarget::Ground(id) => world.dropped_items.by_id(id).filter(|d| d.kind == feed && d.reserved_by == Some(c.id))
                         .map(|d| (d.pos, Some(SelectedTarget::DroppedItem(id)), lang::tr("ui.hud.click_see_feed_appointment"))),
                     PickupTarget::Container(id) => world.furniture.iter()
                         .find(|f| f.id == id && f.owner == c.owner && f.built && !f.should_restock && f.storage.is_some())
                         .map(|f| (f.pos, Some(SelectedTarget::Furniture(id)), lang::tr("ui.hud.click_see_pick_up_cabinet"))),
-                    PickupTarget::Camp => None,
                 };
             }
             if let Some(id) = work.animal() {

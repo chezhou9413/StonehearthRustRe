@@ -9,7 +9,7 @@ use sh_sim::{EmbarkConfig, FarmPlotState, GameWorld, JobId, PlayerCommand};
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_pollination() {
     let db = common::ace_assets().unwrap();
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.set_season(Season::Spring);
     let beet = w.crops.get(w.crops.find("beetroot").unwrap());
@@ -47,7 +47,7 @@ fn ace_pollination() {
     worker.pos = Vec3::new(9.5, y as f32, 12.5);
     worker.job = job;
     worker.job_level = 6;
-    w.apply_player_command(0, PlayerCommand::EnqueueCraft { job_idx: slot, recipe_id, maintain: false, count: 1 });
+    w.apply_player_command(0, PlayerCommand::EnqueueCraft { job_idx: slot, recipe_id, maintain: false, count: 1, front: false });
     for _ in 0..1200 {
         w.step_one_tick();
         if w.workshops[slot].orders[0].unattended_period().is_some() && w.furniture[index].pollination.is_some() { break; }
@@ -85,7 +85,7 @@ fn ace_pollination() {
 //单株野生花草接受授粉后四天内不能重复得分，读取快照也不重置冷却和品质。
 fn wild_flowers(db: &sh_assets::AssetDatabase, hive: &str) {
     use sh_sim::storage::ItemQuality;
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(19, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(19, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.set_season(Season::Spring);
     let rule = std::sync::Arc::make_mut(&mut w.crops).pollinators.get_mut(hive).unwrap();

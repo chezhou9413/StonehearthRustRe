@@ -1,6 +1,14 @@
 use sh_assets::i18n as lang;
 use crate::{ActiveQuest, BulletinItem, BulletinKind, GameWorld};
 
+//按城镇和交战地点合并同一场战斗，平民首次受伤时仍单独预警。
+pub(crate) struct EncounterNotice {
+    owner: u8,
+    pos: glam::Vec3,
+    civilian: bool,
+    until: f32,
+}
+
 impl BulletinItem {
     //列表包含已经展示过、尚未确认的通知，处理共享通知只影响自己的列表。
     pub fn visible_for(&self, owner: u8) -> bool {
@@ -14,8 +22,19 @@ impl BulletinItem {
 
     //带选项或任务的战役来信必须保留对话入口，不能按一次性警报处理。
     pub fn is_alert(&self) -> bool {
-        self.kind == BulletinKind::Alert && self.choices.is_empty() && self.quest_id.is_none()
+        matches!(self.kind, BulletinKind::Alert | BulletinKind::Combat) && self.choices.is_empty() && self.quest_id.is_none()
             && (self.raid_wave.is_some() || self.portrait_path.is_none())
+    }
+
+    //交易和交付任务使用独立列表，普通来信仍在通知内答复。
+    pub fn is_assignment(&self) -> bool {
+        self.quest_id.is_some() || matches!(self.kind, BulletinKind::Shop | BulletinKind::TradeOffer)
+            || self.is_town_donation() || self.forest_gifts().is_some()
+    }
+
+    //只批量清理不含待办或剧情选择的普通消息。
+    pub fn clearable(&self) -> bool {
+        self.close_on_handle() && !self.sticky() && !self.is_assignment()
     }
 
     //日报、任务、来访商店和剧情对话会一直等到玩家查看或右键收起。
@@ -30,7 +49,7 @@ impl BulletinItem {
     //需要交货、答复或选择路线的公告由对应流程撤下。
     pub fn close_on_handle(&self) -> bool {
         self.choices.is_empty() && self.quest_id.is_none() && matches!(self.kind,
-            BulletinKind::Alert | BulletinKind::Info | BulletinKind::LevelUp | BulletinKind::Profession { .. }
+            BulletinKind::Alert | BulletinKind::Combat | BulletinKind::Info | BulletinKind::LevelUp | BulletinKind::Profession { .. }
             | BulletinKind::Quest | BulletinKind::CityTierAchieved { .. })
     }
 }
@@ -41,6 +60,36 @@ impl GameWorld {
         if self.players.len() > 1 && let Some(p) = self.players.iter().find(|p| p.player_id == owner) {
             format!("{} · {title}", p.town_name)
         } else { title }
+    }
+
+    //只记录敌对单位与本城居民之间的实际交战，蜂群等环境伤害没有敌对单位来源。
+    pub(crate) fn report_fight(&mut self, i: usize, j: usize, defending: bool) {
+        let c = &self.citizens[i];
+        let enemy = &self.hostiles[j];
+        let civilian = defending && c.golem.is_none() && !self.job_work(c).is_combat;
+        let owner = c.owner;
+        let pos = if defending { c.pos } else { glam::Vec3::from_array(enemy.pos) };
+        let radius_sq = self.resources.vanilla.as_ref().unwrap().constants.battle.sight_sq;
+        let until = self.sim_time + crate::calendar::SIM_SECONDS_PER_HOUR;
+        let notices = &mut self.spatial.encounters;
+        notices.retain(|n| n.until > self.sim_time);
+        if let Some(n) = notices.iter_mut().find(|n| n.owner == owner && n.pos.distance_squared(pos) <= radius_sq) {
+            n.until = until;
+            if n.civilian || !civilian { return; }
+            n.civilian = true;
+        } else {
+            notices.push(EncounterNotice { owner, pos, civilian, until });
+        }
+        let target = civilian.then_some(c.id);
+        let kind = if civilian { BulletinKind::Alert } else { BulletinKind::Combat };
+        let key = if civilian { "sim.world_gameplay.civilian_attacked" } else { "sim.world_gameplay.battle_started" };
+        let title = lang::message(key, &[format_args!("{}", c.name)]);
+        let enemy_name = enemy.custom_name.clone().unwrap_or_else(|| enemy.kind.localized_label());
+        self.push_bulletin_for(owner, kind, title, enemy_name, None, Vec::new());
+        let b = &mut self.bulletins[0];
+        b.focus_pos = Some(pos.to_array());
+        b.zoom_to_citizen = target;
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
     //战斗消息可由各玩家分别查看和关闭，私人任务的答复仍只属于收件城镇。
@@ -98,6 +147,16 @@ impl GameWorld {
         }
     }
 
+    //客户端只提交已看到的编号，服务端复核归属和状态，防止误删同期到达的新消息。
+    pub(crate) fn clear_bulletins(&mut self, owner: u8, mut ids: Vec<u32>) {
+        ids.sort_unstable();
+        self.bulletins.retain_mut(|b| {
+            if !b.visible_for(owner) || !b.clearable() || ids.binary_search(&b.id).is_err() { return true; }
+            b.handled_by.insert(owner);
+            b.recipient.is_none() && self.players.iter().any(|p| b.visible_for(p.player_id))
+        });
+    }
+
     //每项活跃任务都有一个可以重新打开的公告。战役的首次来信可能还带有剧情选项。
     pub(crate) fn link_quest_bulletin(&mut self, quest: &mut ActiveQuest) {
         let id = *quest.bulletin_id.get_or_insert_with(|| self.push_bulletin(
@@ -131,7 +190,7 @@ impl GameWorld {
             if let Some(id) = b.quest_id && !quests.iter().any(|q| q.id == id) { return false; }
             if let Some(wave) = b.raid_wave && !self.hostiles.iter().any(|h| h.wave_id == wave && h.hp > 0.0) { return false; }
             if let Some(id) = b.zoom_to_citizen {
-                return self.citizens.iter().any(|c| c.id == id)
+                return self.citizens.by_id(id).is_some()
                     || self.campaigns.expeditions.iter().any(|(_, crew)| crew.iter().any(|c| c.id == id));
             }
             if b.kind == BulletinKind::TradeOffer && let Some(id) = b.ref_id {

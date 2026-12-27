@@ -31,7 +31,7 @@ impl GameWorld {
 
     //王国通用名字与物种专用名字合并抽取，每个条目的权重相同。
     pub(crate) fn name_pet(&mut self, kind: CritterKind, who: u32) -> Box<PetIdentity> {
-        let owner = self.citizens.iter().find(|c| c.id == who).expect_text("sim.pets.hearthlings_must_city_when_they").owner;
+        let owner = self.citizens.by_id(who).expect_text("sim.pets.hearthlings_must_city_when_they").owner;
         let roll = self.next_rand_u32() as usize;
         let species = &pet_profile(kind, &self.resources).species;
         let data = self.resources.vanilla.as_ref().expect_text("sim.pets.name_pet_requires_definition_kingdom");

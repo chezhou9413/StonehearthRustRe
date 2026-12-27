@@ -206,7 +206,10 @@ impl GameWorld {
             }
         }
         let actual = self.resident_hit(ci, attacker, kind, net_dmg);
-        if enemy.is_some() && actual > 0.0 { self.spatial.battle_hits.push((ci, attacker, actual)); }
+        if let Some(j) = enemy && actual > 0.0 {
+            self.spatial.battle_hits.push((ci, attacker, actual));
+            self.report_fight(ci, j, true);
+        }
         let c = &mut self.citizens[ci];
         if c.trait_effects.hothead && c.hp > 0.0 && !c.is_incapacitated() {
             let rules = self.resources.vanilla.as_ref().expect_text("sim.melee.temper_needs_defined_state_attack").constants.battle.hothead;

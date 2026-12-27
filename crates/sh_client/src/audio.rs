@@ -738,7 +738,6 @@ impl AudioEngine {
     //将单次模拟事件分发到界面或场景声道。
     pub fn handle_sim_event(&mut self, event: SimEvent) {
         let (kind, pos, base_vol, cooldown) = match event {
-            SimEvent::ModWorkFinished { .. } | SimEvent::HarvestHit { .. } => return,
             SimEvent::HarvestComplete { pos, kind, berry_sound, .. } => {
                 let cue = match kind {
                     HarvestKind::OakTree(_) | HarvestKind::Flora { tree: true, .. } => Cue::TreeFall,
@@ -749,9 +748,7 @@ impl AudioEngine {
                 return self.scene.trigger(cue, pos, 0.0, self.tx.as_ref());
             }
             SimEvent::ItemPickedUp { pos } => (SfxKind::Pickup, pos, 0.48, 0.14),
-            SimEvent::ItemDelivered { animated: true, .. } => return,
-            SimEvent::ItemDelivered { pos, .. } => (SfxKind::DropWood, pos, 0.56, 0.14),
-            SimEvent::TerrainDug { .. } => return,
+            SimEvent::ItemDelivered { pos, animated: false, .. } => (SfxKind::DropWood, pos, 0.56, 0.14),
             SimEvent::DrakeImpact { pos, radius, .. } => {
                 if radius > 0.0 {
                     self.scene.trigger(Cue::FireHit, pos, 0.0, self.tx.as_ref());
@@ -770,7 +767,6 @@ impl AudioEngine {
             SimEvent::ScaffoldChanged { pos } => (SfxKind::ScaffoldWood, pos, 0.60, 0.11),
             SimEvent::FurnitureBuilt { pos, .. } | SimEvent::SummonStonePlaced { pos } =>
                 return self.scene.trigger(Cue::PlaceItem, pos, 0.0, self.tx.as_ref()),
-            SimEvent::BuildingCompleted { .. } | SimEvent::BuildingDebris { .. } | SimEvent::CitizenEmote { .. } | SimEvent::Teleported { .. } => return,
             SimEvent::BuildingCelebration { pos } => {
                 self.scene.trigger(Cue::BuildingCelebration, pos, 0.0, self.tx.as_ref());
                 return;
@@ -783,7 +779,6 @@ impl AudioEngine {
                 self.scene.trigger(Cue::ShelfSale, pos, 0.0, self.tx.as_ref());
                 return;
             }
-            SimEvent::TravelerDeparted { .. } | SimEvent::GoblinDeparted { .. } => return,
             SimEvent::SupportRemoved { pos } | SimEvent::ObjectDestroyed { pos } => {
                 self.scene.trigger(Cue::SupportRemoved, pos, 0.0, self.tx.as_ref());
                 return;
@@ -805,8 +800,6 @@ impl AudioEngine {
                 return self.scene.trigger(Cue::TrapperWork(armed), pos, 0.0, self.tx.as_ref());
             }
             SimEvent::TrapHarvest { pos } => return self.scene.trigger(Cue::TrapHarvest, pos, 0.0, self.tx.as_ref()),
-            SimEvent::TerrainPatchSpawn { .. } | SimEvent::AnimalRenewed { .. }
-            | SimEvent::GolemUndeployed { .. } => return,
             SimEvent::ConditionEffect { pos, effect } =>
                 return self.scene.trigger(Cue::Symptom(effect), pos, 0.0, self.tx.as_ref()),
             SimEvent::TonicUsed { pos, kind } if kind == sh_assets::vanilla::tonics::TonicKind::Purify as u8 =>
@@ -821,12 +814,8 @@ impl AudioEngine {
                 });
                 return;
             }
-            SimEvent::DayPhaseChanged { .. } => return,
             SimEvent::CryptGuards { pos } => return self.scene.trigger(Cue::CryptGuards, pos, 0.0, self.tx.as_ref()),
-            SimEvent::UndeadDissolve { .. } => return,
             SimEvent::DragonDeparture { pos } => return self.scene.trigger(Cue::DragonDeparture, pos, 0.0, self.tx.as_ref()),
-            SimEvent::JackoTransformed { .. } | SimEvent::Waterfall { .. }
-            | SimEvent::FlightStart { .. } | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } => return,
             SimEvent::JackoSwipe { pos, sound } => return self.scene.trigger(Cue::MonsterMelee(sound), pos, 0.0, self.tx.as_ref()),
             SimEvent::StoryArrival { pos } => return self.scene.trigger(Cue::StoryArrival, pos, 0.0, self.tx.as_ref()),
             SimEvent::CitizenDispatch { pos } => {
@@ -843,16 +832,12 @@ impl AudioEngine {
                 return self.scene.trigger(cue, pos, 0.0, self.tx.as_ref());
             }
             SimEvent::TitanRelic { pos, slayer } => return self.scene.trigger(Cue::TitanRelic(slayer), pos, 0.0, self.tx.as_ref()),
-            SimEvent::VictoryFireworks { .. } | SimEvent::TitanDissolved { .. } => return,
             SimEvent::LightningStrike { pos, corrupted, alternate, .. } => {
                 //雷声与同一束闪电共享触发事件。
                 let cue = if corrupted { Cue::CorruptLightning(alternate) } else { Cue::Lightning };
                 self.scene.trigger(cue, pos, 0.0, self.tx.as_ref());
                 return;
             }
-            SimEvent::MedicineUsed { .. } => return,
-            //亡灵感染只有粒子轨道，受击声由本次命中的事件播放。
-            SimEvent::UndeadInfection { .. } => return,
             SimEvent::ClericHealed { pos, aura, .. } => {
                 let cue = if aura { Cue::ClericPulseTarget } else { Cue::ClericHealed };
                 return self.scene.trigger(cue, pos, 0.0, self.tx.as_ref());
@@ -864,8 +849,6 @@ impl AudioEngine {
                 use sh_sim::CombatEffect;
                 let (sfx, gain) = match effect {
                     CombatEffect::Attack { ranged: false, .. } => (SfxKind::Combat(Swing), 0.80),
-                    //居民出手声随单发、速射与双发动作各自的音轨播放。
-                    CombatEffect::Attack { ranged: true, .. } => return,
                     CombatEffect::MonsterAttack { kind, .. } => match kind {
                         MonsterKind::GoblinRaider
                         | MonsterKind::OgoSkullbonker
@@ -913,11 +896,9 @@ impl AudioEngine {
                     CombatEffect::Cast { .. } => (SfxKind::Combat(Cast), 0.74),
                     CombatEffect::Impact { pos } | CombatEffect::SurfaceImpact { pos } | CombatEffect::SlowHit { pos } =>
                         return self.scene.trigger(Cue::HitSpark, pos, 0.0, self.tx.as_ref()),
-                    //防御和战吼使用动作自带的音轨，接触帧不重复播放。
-                    CombatEffect::Block { .. }
-                    | CombatEffect::Parry { .. }
-                    | CombatEffect::TauntShout { .. }
-                    | CombatEffect::Dodge { .. } => return,
+                    //远程出手、防御和战吼沿用人物动作的音轨。
+                    CombatEffect::Attack { ranged: true, .. } | CombatEffect::Block { .. }
+                    | CombatEffect::Parry { .. } | CombatEffect::TauntShout { .. } | CombatEffect::Dodge { .. } => return,
                     CombatEffect::Cleave { .. } => (SfxKind::CleaveSpin, 0.94),
                     CombatEffect::FireHit { pos } => {
                         //点燃是附着在目标上的额外效果，命中火花本身仍有声音。
@@ -937,8 +918,6 @@ impl AudioEngine {
                 (sfx, effect.origin(), gain, 0.04)
             }
             SimEvent::SignalPing { pos, .. } => (SfxKind::BannerGrab, pos, 0.85, 0.25),
-            //升阶弹窗按成就展示顺序播放每一条提示及最后的号角。
-            SimEvent::TownTierUp { .. } => return,
             SimEvent::TownUpgradeEffect { pos, effect } =>
                 return self.scene.trigger(Cue::TownUpgrade(effect), pos, 0.0, self.tx.as_ref()),
             SimEvent::MarketStall { pos, effect } =>
@@ -975,19 +954,23 @@ impl AudioEngine {
                 self.play_ui(SfxKind::UiSmallClick);
                 return;
             }
-            SimEvent::StockpileCreated { .. }
-            | SimEvent::FarmCreated { .. }
-            | SimEvent::FarmChangeRejected { .. }
-            | SimEvent::CropSeedUsed { .. }
-            | SimEvent::TownTonicResult { .. }
-            | SimEvent::AnimalZoneCreated { .. }
-            | SimEvent::FarmSoilTilled { .. }
-            | SimEvent::FarmCropPlanted { .. }
-            | SimEvent::FarmWaterChanged { .. }
-            | SimEvent::FarmCropGrown { .. }
-            | SimEvent::BuildingPlaced { .. }
-            | SimEvent::SeasonChanged { .. }
-            | SimEvent::WeatherChanged { .. } => return,
+            //升阶提示和受击声由对应弹窗或命中事件播放，其他无音轨事件不重复播放。
+            SimEvent::ModWorkFinished { .. } | SimEvent::HarvestHit { .. }
+            | SimEvent::ItemDelivered { animated: true, .. } | SimEvent::TerrainDug { .. }
+            | SimEvent::BuildingCompleted { .. } | SimEvent::BuildingDebris { .. }
+            | SimEvent::CitizenEmote { .. } | SimEvent::Teleported { .. } | SimEvent::TravelerDeparted { .. }
+            | SimEvent::GoblinDeparted { .. } | SimEvent::TerrainPatchSpawn { .. }
+            | SimEvent::AnimalRenewed { .. } | SimEvent::GolemUndeployed { .. }
+            | SimEvent::DayPhaseChanged { .. } | SimEvent::UndeadDissolve { .. }
+            | SimEvent::JackoTransformed { .. } | SimEvent::Waterfall { .. } | SimEvent::FlightStart { .. }
+            | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } | SimEvent::VictoryFireworks { .. }
+            | SimEvent::TitanDissolved { .. } | SimEvent::MedicineUsed { .. } | SimEvent::UndeadInfection { .. }
+            | SimEvent::TownTierUp { .. } | SimEvent::StockpileCreated { .. } | SimEvent::FarmCreated { .. }
+            | SimEvent::FarmChangeRejected { .. } | SimEvent::CropSeedUsed { .. }
+            | SimEvent::TownTonicResult { .. } | SimEvent::AnimalZoneCreated { .. }
+            | SimEvent::FarmSoilTilled { .. } | SimEvent::FarmCropPlanted { .. }
+            | SimEvent::FarmWaterChanged { .. } | SimEvent::FarmCropGrown { .. }
+            | SimEvent::BuildingPlaced { .. } | SimEvent::SeasonChanged { .. } | SimEvent::WeatherChanged { .. } => return,
         };
 
         self.play_internal(kind, base_vol, cooldown, Some(pos), Scope::World);

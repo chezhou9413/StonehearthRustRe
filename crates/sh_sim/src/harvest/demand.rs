@@ -93,11 +93,11 @@ impl GameWorld {
         let mut needs = vec![0u32; self.resources.len()];
         let mut groups = BTreeMap::<&str, (&[ResourceId], u32)>::new();
         self.visit_input_demand(owner, None, |ingredient, count| {
-            if let Some(id) = ingredient.exact_res {
+            if let Some(id) = ingredient.exact_item() {
                 let want = &mut needs[id.0 as usize];
                 *want = want.saturating_add(count);
-            } else if let (Some(key), Some(ids)) = (ingredient.material.as_deref(), ingredient.candidates.as_deref()) {
-                let (_, want) = groups.entry(key).or_insert((ids, 0));
+            } else if let Some(key) = ingredient.material.as_deref() {
+                let (_, want) = groups.entry(key).or_insert((ingredient.choices(), 0));
                 *want = want.saturating_add(count);
             }
         });

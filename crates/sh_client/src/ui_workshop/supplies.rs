@@ -32,13 +32,8 @@ impl Supplier<'_> {
     }
 }
 
-//精确原料和材质原料共用同一候选切片。
-fn ing_choices(ing: &ResolvedIngredient) -> &[ResourceId] {
-    ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice())
-}
-
 //维持目标先扣除全城成品及在制产量，查看工单还要保留本单已开工批次的原料需求。
-fn batches(view: &RecipeView<'_>, recipe: &ResolvedRecipe, page: &WorkshopPage, source: Option<&CraftOrder>) -> u32 {
+pub(super) fn batches(view: &RecipeView<'_>, recipe: &ResolvedRecipe, page: &WorkshopPage, source: Option<&CraftOrder>) -> u32 {
     let mode = source.map_or_else(|| {
         if page.maintain { CraftOrderMode::Maintain(page.maintain_quantity) }
         else { CraftOrderMode::Make(page.make_quantity) }
@@ -100,7 +95,8 @@ impl RecipeView<'_> {
     //数量角标只查询这些物品对应的配方，不在每个原料格遍历整份目录。
     pub(super) fn supplier_count(&self, parent: &ResolvedRecipe, choices: &[ResourceId]) -> usize {
         choices.iter().map(|&id| self.world.workshop_producers(self.owner, id)
-            .filter(|r| (r.job != parent.job || r.id != parent.id) && r.net_output(id) > 0).count()).sum()
+            .filter(|r| (choices.len() == 1 || !r.ignore_recycling)
+                && (r.job != parent.job || r.id != parent.id) && r.net_output(id) > 0).count()).sum()
     }
 
     //优先选能独立开工且工匠和工作台就绪的来源，候选的实际产量按净增量计算。
@@ -109,7 +105,8 @@ impl RecipeView<'_> {
         let mut crews = vec![None; self.world.workshops.len()];
         for &id in choices {
             for r in self.world.workshop_producers(self.owner, id) {
-                if r.job == parent.job && r.id == parent.id { continue; }
+                //多种材料都能替代时，来源推荐和自动备料共同排除只适合手工指定的转化。
+                if (r.job == parent.job && r.id == parent.id) || (choices.len() > 1 && r.ignore_recycling) { continue; }
                 let gross = r.produced_units(id);
                 let consumed = r.direct_input(id);
                 let net = gross.saturating_sub(consumed);
@@ -118,7 +115,7 @@ impl RecipeView<'_> {
                     self.world.job_staff_stats(self.owner, r.job), self.world.available_crafter_level(self.owner, r.job),
                 ));
                 let parent_cycle = parent.produces.iter().any(|&(pid, qty)| {
-                    qty > 0 && r.ingredients.iter().any(|ing| ing_choices(ing).contains(&pid))
+                    qty > 0 && r.ingredients.iter().any(|ing| ing.choices().contains(&pid))
                 });
                 let info = self.sources.bench_plan(self.world).overview(self.world, self.owner, r);
                 let (bench_text, bench_ready) = bench_status(self.world, r, &info);
@@ -294,7 +291,7 @@ impl RecipeView<'_> {
         supplier_count: usize,
     ) -> Option<WorkshopTarget> {
         let ing = &rec.ingredients[index];
-        let choices = ing_choices(ing);
+        let choices = ing.choices();
         let mut picked = None;
         let menu_open = if supplier_count > 0 {
             resp.context_menu(|ui| {

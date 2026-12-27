@@ -3,21 +3,7 @@ use std::collections::BTreeMap;
 
 use sh_assets::vanilla::{VanillaData, VanillaTraitDef, crops_ecology::AttrDistribution};
 
-use super::{CitizenGender, EmbarkConfig, KingdomKind, TraitId};
-
-//开局名册和世界内的居民生成都以同一份王国配置为准。
-pub(crate) fn distribution(kingdom: KingdomKind, vanilla: Option<&VanillaData>) -> AttrDistribution {
-    if let Some(data) = vanilla {
-        return data.ecology.kingdoms[kingdom as usize].attr_dist;
-    }
-    let mut d = AttrDistribution::default();
-    match kingdom {
-        KingdomKind::Ascendancy => d.spirit_min = 2,
-        KingdomKind::RayyasChildren => d.mind_min = 2,
-        KingdomKind::NorthernAlliance => d.body_min = 2,
-    }
-    d
-}
+use super::{CitizenGender, EmbarkConfig, TraitId};
 
 //先给各属性保底，再完整分配额外点数，达到上限的属性立刻退出候选。
 pub(crate) fn roll_attributes(d: AttrDistribution, mut random: impl FnMut() -> u32) -> (u8, u8, u8) {
@@ -97,19 +83,10 @@ fn pick_trait<'a>(
 
 //区间 1 到 2 的整数高斯分布关于 1.5 对称，两个结果等概率。
 pub(crate) fn roll_traits(
-    gender: CitizenGender, vanilla: Option<&VanillaData>, primes: Option<&mut std::collections::HashSet<String>>,
+    gender: CitizenGender, data: &VanillaData, primes: Option<&mut std::collections::HashSet<String>>,
     mut random: impl FnMut() -> u32,
 ) -> (Vec<TraitId>, Vec<String>) {
     let two = (random() >> 16) & 1 != 0;
-    let Some(data) = vanilla else {
-        let first = (random() >> 8) as usize % TraitId::ALL.len();
-        let mut traits = vec![TraitId::ALL[first]];
-        if two {
-            let offset = 1 + (random() >> 8) as usize % (TraitId::ALL.len() - 1);
-            traits.push(TraitId::ALL[(first + offset) % TraitId::ALL.len()]);
-        }
-        return (traits, Vec::new());
-    };
     let gender = if gender == CitizenGender::Female { "female" } else { "male" };
     let all = &data.traits_thoughts.traits;
     let embarking = primes.is_some();
@@ -159,12 +136,12 @@ pub(crate) fn adapt_traits(data: &VanillaData, origin: u8, traits: &mut Vec<Trai
 impl EmbarkConfig {
     //开拓者的第一项特质在当前名册中尽量不重复。
     pub(super) fn starting_traits(
-        &mut self, gender: CitizenGender, vanilla: Option<&VanillaData>,
+        &mut self, gender: CitizenGender, vanilla: &VanillaData,
     ) -> (Vec<TraitId>, Vec<String>) {
         let mut primes = std::mem::take(&mut self.prime_traits);
         let mut result = roll_traits(gender, vanilla, Some(&mut primes), || self.next_u32());
-        if let (Some(data), Some(origin)) = (vanilla, self.kingdom_profile) {
-            adapt_traits(data, origin, &mut result.0, &mut result.1);
+        if let Some(origin) = self.kingdom_profile {
+            adapt_traits(vanilla, origin, &mut result.0, &mut result.1);
         }
         self.prime_traits = primes;
         result

@@ -102,7 +102,7 @@ fn host(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut U
         ui.horizontal(|ui| {
             for count in EmbarkConfig::SIZES {
                 if skin_button(ui, tex, assets, &count.to_string(), vec2(width, 38.0), embark.roster.len() == count).clicked() {
-                    embark.set_colony_scale(count, Some(&assets.vanilla));
+                    embark.set_colony_scale(count, &assets.vanilla);
                     actions.small_click = true;
                 }
             }
@@ -164,16 +164,8 @@ fn host(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut U
             let ui = &mut cols[1];
             ui.label(lang::tr("ui.multiplayer.starting_supplies"));
             let packs = assets.vanilla.loadouts(embark.kingdom as u8, embark.kingdom_profile);
-            let current = packs.iter().find(|p| p.key == embark.loadout_key).map_or_else(|| embark.loadout.label(), |p| p.display_name.as_str());
+            let current = &embark.selected_loadout(&assets.vanilla).display_name;
             ComboBox::from_id_salt("mp_supplies").width(ui.available_width()).truncate().selected_text(current).show_ui(ui, |ui| {
-                if packs.is_empty() {
-                    for pack in LoadoutKind::ALL {
-                        if ui.selectable_label(embark.loadout == pack, pack.label()).clicked() {
-                            embark.set_loadout(pack.key());
-                            actions.small_click = true;
-                        }
-                    }
-                }
                 for pack in packs {
                     if ui.selectable_label(embark.loadout_key == pack.key, &pack.display_name).on_hover_text(&pack.description).clicked() {
                         embark.set_loadout(&pack.key);

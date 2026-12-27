@@ -169,7 +169,7 @@ impl UnitTools {
                     });
                 });
         } else if let DevUnit::Citizen(id) = target {
-            let Some(c) = world.citizens.iter().find(|c| c.id == id) else { return };
+            let Some(c) = world.citizens.by_id(id) else { return };
             let (title, size) = if panel == Panel::Resident {
                 (lang::tr("ui.dev_tools.stats_traits"), Vec2::new(630.0, 560.0))
             } else {
@@ -229,8 +229,8 @@ fn matches_search(query: &str, name: &str, key: &str) -> bool {
 //确认前按当前世界解析名称，编号相同的不同类型也不会串用。
 fn unit_label(world: &GameWorld, target: DevUnit) -> Option<String> {
     let (id, name) = match target {
-        DevUnit::Citizen(id) => (id, world.citizens.iter().find(|c| c.id == id)?.name.as_str()),
-        DevUnit::Hostile(id) => (id, world.hostiles.iter().find(|m| m.id == id && m.hp > 0.0)?.kind.label()),
+        DevUnit::Citizen(id) => (id, world.citizens.by_id(id)?.name.as_str()),
+        DevUnit::Hostile(id) => (id, world.hostiles.by_id(id).filter(|m| m.hp > 0.0)?.kind.label()),
         DevUnit::WildCritter(id) => {
             let w = world.wild_critters.iter().find(|w| w.id == id)?;
             (id, w.pet_name().unwrap_or_else(|| w.species_name(&world.resources)))

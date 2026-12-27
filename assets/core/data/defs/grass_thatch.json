@@ -1,0 +1,13 @@
+{
+  "mineable_blocks": {
+    "grass": {
+      "entries": {
+        "default": {
+          "items": {
+            "thatch_bale": { "weight": 15 }
+          }
+        }
+      }
+    }
+  }
+}

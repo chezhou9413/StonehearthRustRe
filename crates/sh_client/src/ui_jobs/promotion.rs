@@ -22,6 +22,24 @@ const FOCUS_DATA_KEY: &str = "stonehearth_promotion_tree_focus";
 const NODE_SIZE: f32 = 68.0;
 const LABEL_H: f32 = 20.0;
 
+impl UiState {
+    //从居民栏、档案或职业页进入时，优先显示尚未完成的委任。
+    pub(crate) fn open_promotion(&mut self, c: &Citizen, actions: &mut UiActions) {
+        self.promotion_citizen_id = Some(c.id);
+        self.promotion_selected_job = c.pending_promotion().unwrap_or(c.job);
+        self.promotion_error = None;
+        self.promotion_stamp_anim = None;
+        actions.play_prom_scroll_open = true;
+    }
+
+    //单机和联机拒绝委任时均保留窗口并中止盖章。
+    pub(crate) fn reject_promotion(&mut self, id: u32, reason: String) {
+        self.promotion_citizen_id = Some(id);
+        self.promotion_error = Some(reason);
+        self.promotion_stamp_anim = None;
+    }
+}
+
 //自目标职业回溯至工人，标记已满足和未满足的前置路线颜色。
 fn build_route(world: &GameWorld, c: &Citizen, target: JobId, met_color: Color32) -> Vec<Option<Color32>> {
     let mut route = vec![None; world.workshops.len()];
@@ -381,7 +399,7 @@ fn draw_tree(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, plot: Re
 pub fn draw_promotion_tree_modal(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     state: &mut UiState, actions: &mut UiActions) {
     let Some(id) = state.promotion_citizen_id else { return };
-    let Some(c) = world.citizens.iter().find(|c| c.id == id) else {
+    let Some(c) = world.citizens.by_id(id) else {
         state.promotion_citizen_id = None;
         state.promotion_stamp_anim = None;
         ctx.data_mut(|d| d.insert_temp(Id::new(FOCUS_DATA_KEY), None::<u32>));

@@ -130,6 +130,9 @@ impl GameWorld {
         let (tillers, harvesters) = self.farm_crew(zone.owner);
         let ready = zone.sowing_crop(self).is_some();
         let mut stats = collect_stats(&self.farm_plots, zone.id, |plot, stats| {
+            let cell = plot.cell;
+            stats.exposed_cells += usize::from(!plot.is_furrow && !self.terrain.is_sheltered(cell.x, cell.y, cell.z));
+            stats.fertilized_cells += usize::from(plot.fertilizer.is_some());
             let block = plot.soil_block(self);
             if !zone.keeps_crop(plot.state) && let Some(kind) = plot.pending_work(ready, block.is_some()) {
                 let crew = if kind == FarmWorkKind::Harvest { &harvesters } else { &tillers };

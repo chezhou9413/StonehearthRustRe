@@ -1,5 +1,5 @@
 use super::MiningCut;
-use crate::camera::{Frustum, OrbitCamera};
+use crate::camera::OrbitCamera;
 use crate::ui::SelectedTarget;
 use crate::world_overlays::project_to_screen;
 use egui::{Color32, Context, LayerId, Mesh, Pos2, Shape};
@@ -11,7 +11,7 @@ pub(crate) fn draw_citizen_paths(ctx: &Context, world: &GameWorld, camera: &Orbi
     cut: &MiningCut, selected: Option<SelectedTarget>) {
     let screen = ctx.screen_rect();
     let vp = camera.view_proj();
-    let frustum = Frustum::from_view_proj(vp);
+    let _timing = sh_assets::profile::function(concat!(module_path!(), "::draw_citizen_paths"));
     let mut normal = Mesh::default();
     let mut highlighted = Mesh::default();
     for c in &world.citizens {
@@ -29,17 +29,22 @@ pub(crate) fn draw_citizen_paths(ctx: &Context, world: &GameWorld, camera: &Orbi
             (&mut normal, Color32::from_rgba_unmultiplied(90, 225, 255, 175))
         };
         let mut from = c.pos;
+        let mut prev = project_to_screen(vp, from, screen);
         for &cell in &c.path {
             let to = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             let start = std::mem::replace(&mut from, to);
             let delta = to - start;
-            if delta.length_squared() < 0.01 || !frustum.intersects_aabb(start.min(to) - 0.3, start.max(to) + 0.3) {
+            //本机逐格路径直接复用前一个投影，客机收到的长直线再按格拆分。
+            let count = delta.abs().max_element().round() as u32;
+            if count <= 1 {
+                let next = project_to_screen(vp, to, screen);
+                if let (Some(a), Some(b)) = (prev, next) && delta.length_squared() >= 0.01 && cut.entity_visible(cell) {
+                    path_arrow(mesh, a, b, color);
+                }
+                prev = next;
                 continue;
             }
-            //客机按同步的折点拆分长直线，逐格保留玩家选择的切层范围。
-            let count = delta.abs().max_element().round().max(1.0) as u32;
             let step = delta / count as f32;
-            let mut prev = project_to_screen(vp, start, screen);
             for i in 1..=count {
                 let target = start + step * i as f32;
                 let next = project_to_screen(vp, target, screen);

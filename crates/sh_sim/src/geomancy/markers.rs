@@ -55,7 +55,7 @@ impl GameWorld {
             let leave = now + camp.raid_interval;
             camp.raid_timer = leave;
             let center = camp.center;
-            let mut beast = self.make_hostile(crate::gm::waves::battle_kind(unit), center, 0);
+            let mut beast = self.make_hostile(crate::gm::waves::battle_kind(unit), center, 0, None);
             beast.guard = Some(crate::combat::Guard { leash: 24.0, leave: Some(leave) });
             self.hostiles.push(beast);
         }
@@ -103,7 +103,7 @@ impl GameWorld {
                 }
                 LandmarkSpawn::Wolf { sight, health } => {
                     let pos = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
-                    let mut wolf = self.make_hostile(crate::MonsterKind::Wolf, pos, 0);
+                    let mut wolf = self.make_hostile(crate::MonsterKind::Wolf, pos, 0, None);
                     wolf.yaw = yaw;
                     wolf.hp = health;
                     wolf.max_hp = health;
@@ -121,9 +121,9 @@ impl GameWorld {
                 }
                 LandmarkSpawn::Item(id) => {
                     if caster.is_some() {
-                        place_owned_resource(self, id, cell, None, caster);
+                        place_owned_resource(self, id, cell, Default::default(), caster);
                     } else {
-                        self.place_unclaimed_loot(id, cell);
+                        self.place_unclaimed_loot(id, cell, Default::default());
                     }
                     changed = true;
                 }

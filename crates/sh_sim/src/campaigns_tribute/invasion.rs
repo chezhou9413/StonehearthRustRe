@@ -99,7 +99,7 @@ impl GameWorld {
             h.moving = false;
             h.attack_anim_timer = 0.0;
         }
-        self.projectiles.retain(|p| !matches!(p.target, crate::combat::CombatTarget::Citizen(_) | crate::combat::CombatTarget::Siege(_)) || !self.hostiles.iter().any(|h| h.id == p.shooter_id && h.target_town == Some(owner) && tribute.goblin_neutral(h)));
+        self.projectiles.retain(|p| !matches!(p.target, crate::combat::CombatTarget::Citizen(_) | crate::combat::CombatTarget::Siege(_)) || !self.hostiles.by_id(p.shooter_id).is_some_and(|h| h.target_town == Some(owner) && tribute.goblin_neutral(h)));
         self.post_scout_letter(owner, beat, pos.to_array(), None);
     }
 
@@ -162,7 +162,7 @@ impl GameWorld {
         if !state.departing.is_empty() {
             state.departing.retain(|&(id, at)| {
                 if at > now { return true; }
-                if let Some(i) = self.hostiles.iter().position(|h| h.id == id) {
+                if let Some(i) = self.hostiles.index_of(id) {
                     self.hostiles.swap_remove(i);
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
                 }

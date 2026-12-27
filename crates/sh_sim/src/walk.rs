@@ -11,6 +11,18 @@ pub const FACE: f32 = 1.95;
 pub const CLIMB_SPEED: f32 = 3.2;
 pub const RESPONSE_SECS: f32 = 3.0;
 
+//沿最短方向转身，跨过正负半圈时保持角度连续。
+pub fn yaw_delta(from: f32, to: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let delta = (to - from) % TAU;
+    if delta > PI { delta - TAU } else if delta < -PI { delta + TAU } else { delta }
+}
+
+//模拟与画面按同一个方向插值，避免在半圈处反向。
+pub fn lerp_yaw(from: f32, to: f32, t: f32) -> f32 {
+    from + yaw_delta(from, to) * t
+}
+
 //站直时视线略高于居民，穿过矮门或上方有楼板时给近裁剪面留出净空。
 pub fn eye_ceiling(feet: Vec3, blocked: impl Fn(IVec3) -> bool) -> f32 {
     let cell = feet.floor().as_ivec3();
@@ -55,7 +67,7 @@ impl WalkPose {
                 || !(0.0..RESPONSE_SECS).contains(&r.age) { return false; }
             let ceiling = eye_ceiling(feet, |p| world.terrain.is_blocked(p.x, p.y, p.z));
             let eye = feet.with_y((feet.y + EYE).min(ceiling));
-            world.citizens.iter().find(|c| c.id == r.citizen).is_some_and(|c| {
+            world.citizens.by_id(r.citizen).is_some_and(|c| {
                 let head = c.pos + Vec3::Y * FACE;
                 c.can_respond_to_walk() && !world.campaigns.titan.snared(c.id)
                     && eye.distance_squared(head) <= r.reach().powi(2) && world.terrain.has_line_of_sight(eye, head)

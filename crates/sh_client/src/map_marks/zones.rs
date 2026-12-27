@@ -48,9 +48,31 @@ pub fn zone_marks(
             cells.insert(s.cell, (zone, paint));
         }
     }
-    for p in &world.farm_plots {
-        let zone = SelectedTarget::FarmZone(p.zone_id);
-        if let Some(paint) = paint_for(zone, FARM) && visible(p.cell) { cells.insert(p.cell, (zone, paint)); }
+    //果园、灌木园的留空格也占地，按田界画外框并单独标出实际种植点。
+    for field in &world.farm_zones {
+        let zone = SelectedTarget::FarmZone(field.id);
+        let Some(paint) = paint_for(zone, FARM) else { continue };
+        let min = field.origin_xz;
+        let end = min + field.size_xz;
+        let lo = IVec3::new(min.x, field.y, min.y).as_vec3();
+        let hi = IVec3::new(end.x, field.y + 1, end.y).as_vec3();
+        if !frustum.intersects_aabb(lo, hi) { continue; }
+        for z in min.y..end.y {
+            for x in min.x..end.x {
+                let cell = IVec3::new(x, field.y, z);
+                if visible(cell) { cells.insert(cell, (zone, paint)); }
+            }
+        }
+        if !field.underground && world.crops.layouts.get(field.layout as usize)
+            .is_some_and(|shape| shape.border > 0 || shape.pattern.iter().any(|line| line.contains(&0))) {
+            let start = world.farm_plots.partition_point(|p| p.zone_id < field.id);
+            for p in world.farm_plots[start..].iter().take_while(|p| p.zone_id == field.id) {
+                if !p.is_furrow && visible(p.cell) {
+                    let at = IVec2::new(p.cell.x, p.cell.z);
+                    marks.ground(at, at, p.cell.y as f32, 15, Paint::new([196, 255, 116], 95, 218, 0.1));
+                }
+            }
+        }
     }
     let pastures = world.pasture_zones.iter().map(|s| (SelectedTarget::PastureZone(s.id),
         IVec2::from_array(s.min_xz), IVec2::from_array(s.max_xz), s.center.y, PASTURE));

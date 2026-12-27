@@ -36,7 +36,7 @@ impl Citizen {
 impl GameWorld {
     //只接受仍与画面一致的操作，防止重发指令或换装后连续跳过两项。
     pub(crate) fn cycle_arrows(&mut self, owner: u8, id: u32, accessory: ResourceId, from: ArrowMode) {
-        let Some(c) = self.citizens.iter_mut().find(|c| c.id == id && c.owner == owner) else { return };
+        let Some(c) = self.citizens.by_id_mut(id).filter(|c| c.owner == owner) else { return };
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery.arrows;
         let Some((item, command, next)) = c.arrow_command(rules) else { return };
         if item != accessory || command.mode != from { return; }

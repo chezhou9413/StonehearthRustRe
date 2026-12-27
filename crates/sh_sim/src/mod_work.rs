@@ -30,7 +30,7 @@ pub enum WorkIssue {
 impl GameWorld {
     //预览只做连通区和库存检查。实际寻路由调度器按每步预算执行。
     pub fn plan_mod_work(&self, owner: u8, id: u32, slot: usize, pending: &[u32], target: Option<u32>) -> Result<Option<u32>, WorkIssue> {
-        let i = self.citizens.iter().position(|c| c.owner == owner && c.id == id).ok_or(WorkIssue::Unavailable)?;
+        let i = self.owned_citizen_index(owner, id).ok_or(WorkIssue::Unavailable)?;
         self.plan_work_for(i, slot, pending, target)
     }
 
@@ -72,13 +72,12 @@ impl GameWorld {
 
     //仅允许操作本人、同一工作且尚未进入完工结算的任务。
     pub fn can_cancel_mod_work(&self, owner: u8, id: u32, slot: usize) -> bool {
-        self.citizens.iter().any(|c| c.owner == owner && c.id == id
-            && matches!(c.task, CitizenTask::ModWork { slot: s, remaining, .. } if s == slot && remaining > 0))
+        self.citizens.by_id(id).is_some_and(|c| c.owner == owner && matches!(c.task, CitizenTask::ModWork { slot: s, remaining, .. } if s == slot && remaining > 0))
     }
 
     //命令提交时锁定预览选中的同一台设备。起身后记录徒手工作的返回点。
     pub fn set_mod_work(&mut self, owner: u8, id: u32, slot: usize, cancel: bool, station: Option<u32>) {
-        let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) else { return };
+        let Some(i) = self.owned_citizen_index(owner, id) else { return };
         if cancel { interrupt_citizen_task(self, i, false); }
         else { self.start_mod_work(i, slot, station, false); }
     }
@@ -105,7 +104,7 @@ impl GameWorld {
 
     //延迟派发的完工消息只能结算仍在等待的原任务。
     pub fn pending_mod_work(&self, owner: u8, id: u32, slot: usize) -> Option<ModActivity> {
-        let c = self.citizens.iter().find(|c| c.id == id && c.owner == owner)?;
+        let c = self.citizens.by_id(id).filter(|c| c.owner == owner)?;
         match c.task {
             CitizenTask::ModWork { slot: s, remaining: 0, activity } if s == slot => Some(activity),
             _ => None,
@@ -116,7 +115,7 @@ impl GameWorld {
     pub fn continue_mod_work(&mut self, owner: u8, id: u32, slot: usize, next: usize, point: Option<glam::IVec3>) {
         let Some(mut activity) = self.pending_mod_work(owner, id, slot) else { return };
         let work = self.resources.native.hooks(Point::Work)[slot].def.work.as_ref().unwrap();
-        let c = self.citizens.iter_mut().find(|c| c.id == id && c.owner == owner).unwrap();
+        let c = self.citizens.by_id_mut(id).filter(|c| c.owner == owner).unwrap();
         activity.switch(c, work, next, point);
         c.task = CitizenTask::ModWork { slot, remaining: activity.ticks(work), activity };
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -125,12 +124,12 @@ impl GameWorld {
     //行走目标来自模组输入，先检查地图边界和连通性，寻路仍由正式调度器执行。
     pub fn mod_work_destination(&self, id: u32, cell: glam::IVec3) -> bool {
         self.terrain.in_bounds(cell.x, cell.y, cell.z) && self.terrain.is_walkable(cell.x, cell.y, cell.z)
-            && self.citizens.iter().find(|c| c.id == id).is_some_and(|c| self.topology.are_connected(c.cell_pos(), cell))
+            && self.citizens.by_id(id).is_some_and(|c| self.topology.are_connected(c.cell_pos(), cell))
     }
 
     //原料仍留在工作台时统一生成本批成品。空产出的纯行为工作不触发制作事件。
     pub fn make_mod_products(&mut self, owner: u8, actor: u32, extra: &[(crate::ResourceId, u32)]) {
-        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == actor) else { return };
+        let Some(i) = self.owned_citizen_index(owner, actor) else { return };
         let c = &self.citizens[i];
         let CitizenTask::ModWork { slot, activity, remaining: 0 } = c.task else { return };
         let resources = self.resources.clone();
@@ -147,12 +146,8 @@ impl GameWorld {
         for (index, item) in items.into_iter().enumerate() {
             let cell = cells.get(index).copied().unwrap_or(feet);
             let kind = item.resource_id();
-            let j = crate::scheduler::place_owned_resource(self, kind, cell, None, Some(owner));
-            let drop = &mut self.dropped_items[j];
-            drop.quality = item.quality;
-            drop.maker = item.maker;
-            drop.component_id = item.component_id.or(drop.component_id);
-            drop.food = item.food;
+            let j = crate::scheduler::place_owned_item(self, item, cell, None, Some(owner));
+            let drop = &self.dropped_items[j];
             if resources.get(kind).meta.equipment.is_some() { self.equipment_dirty = true; }
             let product = Some((drop.component_id.map_or(drop.id, |id| id.get()), kind));
             self.events.push(crate::SimEvent::ItemCrafted { pos: at, job, owner, citizen_id: actor, level, product });
@@ -162,7 +157,7 @@ impl GameWorld {
     //成功才消耗工作点暂存的材料。失败时沿用中断流程原样退料。
     pub fn finish_mod_work(&mut self, owner: u8, id: u32, slot: usize, success: bool) {
         let Some(activity) = self.pending_mod_work(owner, id, slot) else { return };
-        let i = self.citizens.iter().position(|c| c.id == id && c.owner == owner).unwrap();
+        let i = self.owned_citizen_index(owner, id).unwrap();
         let plan = &self.resources.mod_work[slot];
         if success && let Some(kind) = plan.load_gizmo {
             let station = activity.station.expect_text("sim.mod_work.loading_must_made_reservation");

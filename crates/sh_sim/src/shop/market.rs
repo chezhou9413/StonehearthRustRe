@@ -18,32 +18,28 @@ pub(super) struct MarketDay {
 }
 
 impl GameWorld {
-    //优先招呼视线范围内的炉民，没人经过时面向摊位外侧。
-    pub(crate) fn merchant_facing(&mut self, owner: u8, id: u32, pos: Vec3, stall: Vec3) -> Option<f32> {
+    //只招呼前方驻足的闲人，避开贴身穿行、隔墙和楼上楼下的居民。
+    pub(crate) fn merchant_facing(&mut self, owner: u8, id: u32, pos: Vec3, front: Vec3) -> Option<f32> {
         let focus = self.resources.encounters.market.as_ref()?.focus_percent;
         let at_stall = self.traders.iter().find(|t| t.id == id)?.stall.is_some();
-        let mut look = pos - stall;
+        let mut look = (front - pos).with_y(0.0).try_normalize()?;
         if !at_stall || self.next_rand_u32() % 100 < u32::from(focus) {
-            let mut nearby = [Vec3::ZERO; 3];
-            let mut count = 0;
-            let mut closest = None;
-            let mut best = f32::INFINITY;
-            for c in self.citizens.iter().filter(|c| c.owner == owner) {
-                let distance = pos.distance_squared(c.pos);
-                if distance < best {
+            let forward = look;
+            let mut best = crate::walk::REACH.powi(2);
+            for c in &self.citizens {
+                if c.owner != owner || !c.path.is_empty() { continue; }
+                let delta = c.pos - pos;
+                let distance = delta.length_squared();
+                if distance >= best || delta.y.abs() > 1.0 || !crate::world_gameplay::social::available(self, c) { continue; }
+                //正前方左右各四十五度，同距时保留先选中的人。
+                let flat = delta.with_y(0.0).length_squared();
+                let ahead = forward.dot(delta);
+                if flat < 1.0 || ahead <= 0.0 || ahead * ahead < flat * 0.5 { continue; }
+                if self.terrain.has_line_of_sight(pos + Vec3::Y, c.pos + Vec3::Y) {
                     best = distance;
-                    closest = Some(c.pos);
-                }
-                if distance <= 500.0 {
-                    nearby[count] = c.pos;
-                    count += 1;
-                    if count == 3 { break; }
+                    look = delta;
                 }
             }
-            let target = if count == 3 { Some(nearby[self.next_rand_u32() as usize % 3]) } else { closest };
-            if let Some(point) = target && self.terrain.has_line_of_sight(pos + Vec3::Y, point + Vec3::Y) {
-                look = point - pos;
-            } else if !at_stall { return None; }
         }
         Some(look.x.atan2(look.z))
     }

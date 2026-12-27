@@ -1,5 +1,5 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
-use super::{ingredients::choices, source::Offer, visit_sources, Source};
+use super::{source::Offer, visit_sources, Source};
 use super::reservations::{ClaimSource, IngredientClaim};
 use super::priority::SpecificInputs;
 use crate::nav::FailureCooldowns;
@@ -63,23 +63,19 @@ impl WorkshopStock {
     pub fn ingredient_pickup(&self, choices: &[ResourceId]) -> Option<(glam::IVec3, super::PickupTarget)> {
         let offer = choices.iter().filter_map(|id| self.offers.get(id)).flatten()
             .max_by_key(|offer| offer.units)?;
-        let target = match offer.source {
-            Source::Ground(id) => super::PickupTarget::Ground(id),
-            Source::Container(id, _) => super::PickupTarget::Container(id),
-        };
-        Some((offer.cell, target))
+        Some((offer.cell, offer.source.target()))
     }
 
     //同一帧的队列、原料格和取货提示复用完整产物清点，单纯查原料时不做额外遍历。
     pub fn output(&self, world: &GameWorld, recipe: &crate::ResolvedRecipe) -> crate::crafting::OutputStock {
-        self.production.get_or_init(|| crate::crafting::Production::collect(world, self.owner)).output(world, recipe)
+        self.production.get_or_init(|| crate::crafting::Production::collect(world, self.owner)).output(recipe)
     }
 
     //只收集当前配方候选品种的整件来源，供取货现场使用。
     pub(super) fn for_batch(world: &GameWorld, owner: u8, ings: &[ResolvedIngredient]) -> Self {
         let mut wanted = HashSet::new();
         for ing in ings {
-            wanted.extend(choices(ing).iter().copied());
+            wanted.extend(ing.choices().iter().copied());
         }
         Self::collect(world, owner, |kind| wanted.contains(&kind), None)
     }
@@ -133,7 +129,7 @@ impl WorkshopStock {
                 containers: HashMap::new(),
             });
             for ing in ings {
-                for &kind in choices(ing) {
+                for &kind in ing.choices() {
                     if area.computed.insert(kind) {
                         self.count_kind(world, region, kind, area);
                     }
@@ -148,7 +144,7 @@ impl WorkshopStock {
         mut batch: super::ingredients::Batch) -> Vec<IngredientClaim> {
         self.with_transit.take();
         let region = world.topology.region_of(start);
-        if self.specific.is_none() && ings.iter().any(|ing| choices(ing).len() > 1) {
+        if self.specific.is_none() && ings.iter().any(|ing| ing.choices().len() > 1) {
             self.specific = Some(SpecificInputs::for_town(world, self.owner, None));
         }
         if let Some(needs) = &mut self.specific {
@@ -160,7 +156,7 @@ impl WorkshopStock {
         }
         let areas = self.areas.get_mut();
         let area = areas.get_mut(&region).expect_text("sim.work_supplies.tests_completed_trades_crafts_area");
-        let mut claims = batch.accounts;
+        let mut claims = Vec::new();
         let mut candidates = Vec::new();
         let unrestricted = SpecificInputs::default();
         //每行从上一行最后选中的货源附近再找，减少从仓库折返出发点的次数。
@@ -173,7 +169,7 @@ impl WorkshopStock {
             }
             if left == 0 { continue; }
             candidates.clear();
-            let options = choices(&ings[row]);
+            let options = ings[row].choices();
             let specific = self.specific.as_ref().filter(|_| options.len() > 1).unwrap_or(&unrestricted);
             let mut spare = 0u32;
             for &kind in options {
@@ -204,7 +200,7 @@ impl WorkshopStock {
                 let free = area.units[idx] - keep;
                 let units = specific.pick(kind, free, left.min(offer.units), &mut needed);
                 if units == 0 { continue; }
-                claims.push(IngredientClaim { row, source: ClaimSource::Item(offer.source, kind), units });
+                claims.push(IngredientClaim { row, source: ClaimSource { item: (offer.source, kind) }, units });
                 self.totals[idx] -= units;
                 area.units[idx] -= units;
                 offer.units -= units;
@@ -218,7 +214,8 @@ impl WorkshopStock {
         for (&id, other) in areas.iter_mut() {
             if id == region { continue; }
             for claim in &claims {
-                if let Some((_, kind)) = claim.physical() && other.computed.remove(&kind) {
+                let (_, kind) = claim.source.item;
+                if other.computed.remove(&kind) {
                     other.units[kind.0 as usize] = 0;
                     other.blocked.remove(&kind);
                 }

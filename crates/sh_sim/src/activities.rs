@@ -3,7 +3,7 @@ use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use sh_assets::activities::Research;
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, PartyOrder, PlacedFurniture, calendar::TICKS_PER_HOUR,
-    nav::FailureCooldowns, pathfinder::find_path_to_any, scheduler::interrupt_citizen_task, work_supplies};
+    nav::FailureCooldowns, scheduler::interrupt_citizen_task, work_supplies};
 
 mod fishing;
 mod piles;
@@ -37,7 +37,7 @@ enum Action { Practice, Repair, Study(usize, usize), Fish, Refit(usize), Unpack 
 pub struct Work {
     pub(crate) id: u32,
     action: Action,
-    pickup: Option<(work_supplies::Source, crate::ResourceId)>,
+    pub(crate) pickup: Option<(work_supplies::Source, crate::ResourceId)>,
     remaining: f32,
 }
 
@@ -191,8 +191,7 @@ impl GameWorld {
             *budget -= 1;
             let c = &self.citizens[i];
             let f = &self.furniture[idx];
-            let mut goals = self.activity_stands(c, f, action);
-            goals.retain(|&g| self.topology.are_connected(start, g));
+            let goals = self.activity_stands(c, f, action);
             let remaining = match action {
                 Action::Refit(n) => c.fiddle_seconds(&res) * f32::from(d.refits[&f.uri][n].actions),
                 Action::Practice => f32::from(d.training[&f.uri].seconds),
@@ -200,13 +199,15 @@ impl GameWorld {
                 Action::Study(m, s) => c.fiddle_seconds(&self.resources) * f32::from(d.research[&f.uri].modes[m].stages[s].actions),
                 Action::Fish => f32::from(d.fishing[&f.uri].seconds) * crate::calendar::SIM_SECONDS_PER_HOUR / 3600.0,
             };
-            let plan = if goals.is_empty() { None }
-                else if let Action::Refit(n) = action && !d.refits[&f.uri][n].materials.is_empty() {
-                    let allowed = &d.refits[&f.uri][n].materials;
+            let plan = if let Action::Refit(n) = action && !d.refits[&f.uri][n].materials.is_empty() {
+                let allowed = &d.refits[&f.uri][n].materials;
+                if self.topology.any_connected(start, &goals) {
                     work_supplies::route_to_source(self, i, |v| allowed.contains(&v))
                         .map(|(source, kind, path)| (Some((source, kind)), path))
-                } else if goals.contains(&start) { Some((None, Vec::new())) }
-                else { find_path_to_any(&self.terrain, start, &goals).map(|path| (None, path)) };
+                } else { None }
+            } else {
+                work_supplies::site_route(self, start, goals).map(|path| (None, path))
+            };
             let Some((pickup, path)) = plan else {
                 self.cooldowns.mark_failed(FailureCooldowns::pack_id(23, id), self.tick_count);
                 continue;
@@ -233,12 +234,6 @@ impl Work {
         }
     }
 
-    //中断、删除和正常完成都只释放自己的预约。
-    pub(crate) fn release(self, w: &mut GameWorld, who: u32) {
-        work_supplies::release_source(w, self.pickup, who);
-        w.release_furniture(self.id, who);
-    }
-
     //每次抵达后核对归属、职业和任务，取消后不产生经验或掉落。
     pub(crate) fn step(mut self, w: &mut GameWorld, i: usize, dt: f32, budget: &mut usize) {
         let c = &w.citizens[i];
@@ -247,12 +242,14 @@ impl Work {
             && !w.fixture_relocating(f.id) && !w.dismantling_fixture(f)
             && f.available(w, c, c.job.alias(&w.resources)) == Some(self.action))
             else { return interrupt_citizen_task(w, i, false) };
-        if self.pickup.is_some() { return self.pickup(w, i, idx, budget); }
+        if let Some(pickup) = self.pickup.take() {
+            return work_supplies::collect_for_site(w, i, budget, pickup, CitizenTask::Activity(self),
+                |w| w.installation_stands(&w.furniture[idx]));
+        }
         let anim = match self.action {
-            Action::Refit(_) => AnimState::Work,
+            Action::Refit(_) | Action::Repair => AnimState::Work,
             Action::Practice if w.attack_reach(c).launch.is_some() => AnimState::BowShot,
             Action::Practice => AnimState::MeleeSwing,
-            Action::Repair => AnimState::Work,
             Action::Study(..) => AnimState::Hoe,
             Action::Fish | Action::Unpack => AnimState::Fiddle,
         };

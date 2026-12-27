@@ -2,16 +2,7 @@ use sh_assets::i18n as lang;
 use super::*;
 use crate::ui_game_skin::skin_tab;
 
-//普通通知、委托消息和脚本通知归为一类，警报可单独查看。
-#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum BulletinFilter {
-    #[default]
-    All,
-    Normal,
-    Alert,
-}
-
-//公告中心按全部、普通消息、警报分类并支持搜索，打开与滚动不标记已展示或已处理。
+//通知和贸易任务各自保存位置、搜索词与页签，查看列表不会自动答复。
 pub(crate) fn draw_list(
     ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, owner: u8,
     toasts: &[ModToast], state: &mut UiState, actions: &mut UiActions,
@@ -29,80 +20,70 @@ pub(crate) fn draw_list(
         (screen.right() - size.x - 10.0).max(screen.left() + 10.0),
         (screen.top() + 330.0).clamp(min_y, max_y),
     );
-    let title = t("stonehearth.ui.game.bulletin.bulletin_list_title");
-    let mut normal_all = Vec::new();
-    let mut alert_all = Vec::new();
-    for b in world.bulletins.iter().rev().filter(|b| b.visible_for(owner)) {
-        if b.is_alert() {
-            alert_all.push(b);
-        } else {
-            normal_all.push(b);
-        }
-    }
-    //优先保留本城索贡的入口，包括收起后仍在计时的清单。
+    let assignments = state.open_submenu == Some(crate::ui::StartSubMenu::Assignments);
+    let page = usize::from(assignments);
+    let (name, title, tabs): (_, _, &[Group]) = if assignments {
+        ("game_assignments", t("ui.bulletins.assignments"), &Group::ASSIGNMENTS)
+    } else {
+        ("game_bulletins", t("stonehearth.ui.game.bulletin.bulletin_list_title"), &Group::NEWS)
+    };
+    let mut rows: Vec<_> = world.bulletins.iter()
+        .filter(|b| b.visible_for(owner) && b.is_assignment() == assignments)
+        .map(|b| (b, Group::of(b))).collect();
     if let Some(b) = world.tribute_bulletin(owner)
-        && let Some(i) = normal_all.iter().position(|item| item.id == b.id) {
-        normal_all[..=i].rotate_right(1);
+        && let Some(i) = rows.iter().position(|(item, _)| item.id == b.id) {
+        rows[..=i].rotate_right(1);
     }
-    let normal_count = normal_all.len() + toasts.len();
-    let alert_count = alert_all.len();
-    let total_count = normal_count + alert_count;
+    let toasts = if assignments { &[][..] } else { toasts };
+    let total_count = rows.len() + toasts.len();
 
-    let close = fitted_area(ctx, "game_bulletins", size, WindowPosition::TitleDrag(start), |ui, _| {
+    let close = fitted_area(ctx, name, size, WindowPosition::TitleDrag(start), |ui, _| {
         window_content(ui, tex, assets, &title, size, true, |ui, tex| {
             let body_w = ui.available_width();
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
 
-            //顶部分类页签，直接显示各分类真实条目计数。
-            let tab_gap = 4.0;
-            let tab_w = ((body_w - tab_gap * 2.0) / 3.0).floor().max(60.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = tab_gap;
-                let tabs = [
-                    (BulletinFilter::All, lang::trf("ui.bulletins.all", &[format_args!("{total_count}")])),
-                    (BulletinFilter::Normal, lang::trf("ui.bulletins.normal_message", &[format_args!("{normal_count}")])),
-                    (BulletinFilter::Alert, lang::trf("ui.bulletins.alerts", &[format_args!("{alert_count}")])),
-                ];
-                for (tab, label) in tabs {
-                    let resp = skin_tab(ui, tex, assets, &label, vec2(tab_w, 34.0), state.notifications.filter == tab);
-                    hover_sound(&resp, actions);
-                    if resp.clicked() && state.notifications.filter != tab {
-                        state.notifications.filter = tab;
-                        actions.clicked_ui = true;
-                        actions.small_click = true;
+            let tab_w = ((body_w - 8.0) / 3.0).floor();
+            for row in tabs.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for &tab in row {
+                        let count = if tab == Group::All { total_count } else {
+                            rows.iter().filter(|(_, group)| *group == tab).count()
+                                + if tab == Group::Town { toasts.len() } else { 0 }
+                        };
+                        let active = state.notifications.filter[page] == tab;
+                        let resp = skin_tab(ui, tex, assets, &tab.label(count), vec2(tab_w, 34.0), active);
+                        hover_sound(&resp, actions);
+                        if resp.clicked() && !active {
+                            state.notifications.filter[page] = tab;
+                            actions.clicked_ui = true;
+                            actions.small_click = true;
+                        }
                     }
-                }
-            });
+                });
+            }
 
-            //标题和正文搜索栏与一键清空按钮。
-            let clear_w = 74.0;
-            let search_w = (body_w - clear_w - 16.0).max(80.0);
+            let filter = state.notifications.filter[page];
+            let mut clear = false;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.add_sized(
-                    vec2(search_w, 28.0),
-                    egui::TextEdit::singleline(&mut state.notifications.search)
-                        .hint_text(lang::tr("ui.bulletins.search_titles_messages"))
-                        .desired_width(search_w),
-                );
-                let has_query = !state.notifications.search.is_empty();
-                let clear = ui
-                    .add_enabled_ui(has_query, |ui| {
-                        skin_button(ui, tex, assets, lang::tr("ui.bulletins.clear"), vec2(clear_w, 28.0), false)
-                    })
-                    .inner;
-                if has_query {
-                    hover_sound(&clear, actions);
-                }
-                if clear.clicked() {
-                    state.notifications.search.clear();
+                let search = &mut state.notifications.search[page];
+                let width = body_w - if assignments { 56.0 } else { 178.0 };
+                ui.add_sized(vec2(width, 30.0), egui::TextEdit::singleline(search)
+                    .hint_text(lang::tr("ui.bulletins.search_titles_messages")).desired_width(width));
+                if skin_button(ui, tex, assets, "×", vec2(36.0, 30.0), false)
+                    .on_hover_text(lang::tr("ui.bulletins.clear_search")).clicked() {
+                    search.clear();
                     actions.clicked_ui = true;
                     actions.small_click = true;
                 }
+                if !assignments {
+                    clear = skin_button(ui, tex, assets, lang::tr("ui.bulletins.clear_visible"), vec2(116.0, 30.0), false)
+                        .on_hover_text(lang::tr("ui.bulletins.clear_visible_tip")).clicked();
+                }
             });
 
-            let filter = state.notifications.filter;
-            let query = state.notifications.search.trim().to_lowercase();
+            let query = state.notifications.search[page].trim().to_lowercase();
+            let mut ids = Vec::new();
             let id = ui.id().with("bulletin_filter");
             let key = Id::new((owner, filter, &query));
             let changed = ui.data_mut(|d| {
@@ -115,55 +96,62 @@ pub(crate) fn draw_list(
             ui.spacing_mut().item_spacing.y = 0.0;
             area.show(ui, |ui| {
                 let mut any = false;
-                for (kind, group) in [(BulletinFilter::Normal, normal_all), (BulletinFilter::Alert, alert_all)] {
-                    if filter != BulletinFilter::All && filter != kind { continue; }
-                    for b in group {
-                        let title = world.bulletin_text(b, &b.title);
-                        if !query.is_empty() && !matches_query(&title, &clean_message(&world.bulletin_text(b, &b.message)), &query) { continue; }
-                        any = true;
-                        let active = is_bulletin_active(state, world, b);
-                        let can_focus = bulletin_focus_pos(world, b).is_some();
-                        let meta = row_meta(b, world, owner, active);
-                        let (response, locate) = ui.push_id(b.id, |ui| {
-                            bulletin_row(ui, tex, assets, b, title, &meta, kind, active, can_focus)
-                        }).inner;
-                        hover_sound(&response, actions);
-                        if response.secondary_clicked() {
-                            state.dismiss_bulletin(b, owner, actions);
-                        } else if response.clicked() {
+                for (b, kind) in rows {
+                    if filter != Group::All && filter != kind { continue; }
+                    let title = world.bulletin_text(b, &b.title);
+                    if !query.is_empty() && !matches_query(&title, &clean_message(&world.bulletin_text(b, &b.message)), &query) { continue; }
+                    if clear && b.clearable() {
+                        state.notifications.hide(b.id);
+                        ids.push(b.id);
+                        continue;
+                    }
+                    any = true;
+                    let active = is_bulletin_active(state, world, b);
+                    let can_focus = bulletin_focus_pos(world, b).is_some();
+                    let meta = row_meta(b, world, owner, active);
+                    let (response, locate) = ui.push_id(b.id, |ui| {
+                        bulletin_row(ui, tex, assets, b, title, &meta, kind, active, can_focus)
+                    }).inner;
+                    hover_sound(&response, actions);
+                    if response.secondary_clicked() {
+                        state.dismiss_bulletin(b, owner, actions);
+                    } else if response.clicked() {
+                        actions.clicked_ui = true;
+                        state.open_bulletin(b, world, owner, actions);
+                    }
+                    response.on_hover_ui(|ui| {
+                        if !b.message.is_empty() {
+                            ui.label(preview_text(&world.bulletin_text(b, &b.message), 160));
+                        } else if active { ui.label(lang::tr("ui.bulletins.currently_viewing")); }
+                        ui.weak(lang::tr(if b.close_on_handle() {
+                            "ui.bulletins.right_delete"
+                        } else { "ui.bulletins.right_hide" }));
+                    });
+                    if let Some(loc) = locate {
+                        hover_sound(&loc, actions);
+                        let loc = loc.on_hover_text(lang::tr("ui.bulletins.positioning_bulletin_associated_mission_target"));
+                        if loc.clicked() {
                             actions.clicked_ui = true;
-                            state.open_bulletin(b, world, owner, actions);
-                        }
-                        response.on_hover_ui(|ui| {
-                            if !b.message.is_empty() {
-                                ui.label(preview_text(&world.bulletin_text(b, &b.message), 160));
-                            } else if active { ui.label(lang::tr("ui.bulletins.currently_viewing")); }
-                            ui.weak(lang::tr(if b.close_on_handle() {
-                                "ui.bulletins.right_delete"
-                            } else { "ui.bulletins.right_hide" }));
-                        });
-                        if let Some(loc) = locate {
-                            hover_sound(&loc, actions);
-                            let loc = loc.on_hover_text(lang::tr("ui.bulletins.positioning_bulletin_associated_mission_target"));
-                            if loc.clicked() {
-                                actions.clicked_ui = true;
-                                focus_bulletin(world, b, actions);
-                            }
+                            focus_bulletin(world, b, actions);
                         }
                     }
                 }
-                if filter != BulletinFilter::Alert {
+                if matches!(filter, Group::All | Group::Town) {
                     for (index, toast) in toasts.iter().enumerate().filter(|(_, t)| matches_query(&lang::resolve_text(&t.title), &lang::resolve_text(&t.body), &query)) {
+                        if clear {
+                            actions.dismiss_toasts.push(index);
+                            continue;
+                        }
                         any = true;
                         let response = info_row(ui, tex, assets, "info", &lang::resolve_text(&toast.title));
-                        if response.secondary_clicked() { actions.dismiss_toast = Some(index); }
+                        if response.secondary_clicked() { actions.dismiss_toasts.push(index); }
                         response.on_hover_ui(|ui| {
                             if !toast.body.is_empty() { ui.label(preview_text(&lang::resolve_text(&toast.body), 160)); }
                             ui.weak(lang::tr("ui.bulletins.right_delete"));
                         });
                     }
                 }
-                if !any {
+                if !any && !clear {
                     ui.add_space(12.0);
                     if total_count == 0 {
                         ui.label(t("ui.bulletin.empty"));
@@ -173,14 +161,25 @@ pub(crate) fn draw_list(
                         let reset = skin_button(ui, tex, assets, lang::tr("ui.bulletins.clear_filters"), vec2(110.0, 32.0), false);
                         hover_sound(&reset, actions);
                         if reset.clicked() {
-                            state.notifications.filter = BulletinFilter::All;
-                            state.notifications.search.clear();
+                            state.notifications.filter[page] = Group::All;
+                            state.notifications.search[page].clear();
                             actions.clicked_ui = true;
                             actions.small_click = true;
                         }
                     }
                 }
             });
+            if clear {
+                if !ids.is_empty() {
+                    if state.active_bulletin_id.is_some_and(|id| ids.contains(&id)) {
+                        state.active_bulletin_id = None;
+                        state.story_reveal = None;
+                    }
+                    actions.player_commands.push(PlayerCommand::ClearBulletins { ids });
+                }
+                actions.clicked_ui = true;
+                actions.small_click = true;
+            }
         })
     });
     if close == Some(true) {
@@ -219,12 +218,12 @@ fn row_meta(b: &BulletinItem, world: &GameWorld, owner: u8, active: bool) -> Str
 #[allow(clippy::too_many_arguments)]
 fn bulletin_row(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, b: &BulletinItem,
-    title: String, meta: &str, category: BulletinFilter, active: bool, can_focus: bool,
+    title: String, meta: &str, category: Group, active: bool, can_focus: bool,
 ) -> (egui::Response, Option<egui::Response>) {
     let w = ui.available_width();
     let locate_space = if can_focus { 66.0 } else { 0.0 };
     let text_w = (w - 50.0 - locate_space).max(40.0);
-    let color = if category == BulletinFilter::Alert { Color32::LIGHT_RED } else { Color32::WHITE };
+    let color = if matches!(category, Group::Warning | Group::Battle) { Color32::LIGHT_RED } else { Color32::WHITE };
     let text = ui.painter().layout(title, control_font(16.0), color, text_w);
     let meta_galley = (!meta.is_empty()).then(|| {
         let meta_color = if active { Color32::from_rgb(255, 212, 111) } else { Color32::from_rgb(198, 184, 152) };

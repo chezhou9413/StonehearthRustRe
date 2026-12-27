@@ -154,5 +154,5 @@ pub(super) fn update_pain(c: &mut Citizen, vanilla: &VanillaData) {
     };
     let key = &behavior.pain_thoughts[band];
     if current.is_some_and(|t| t.key == *key) { return; }
-    add_vanilla_thought(c, Some(&vanilla.traits_thoughts), key, key, 0, f32::MAX);
+    add_vanilla_thought(c, &vanilla.traits_thoughts, key, f32::MAX);
 }

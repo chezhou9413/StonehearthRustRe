@@ -1,4 +1,4 @@
-use crate::i18n as lang;
+use crate::i18n::{self as lang, ExpectText as _};
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -48,20 +48,31 @@ pub struct VanillaThoughtDef {
     pub happiness_delta: f32,
     pub duration_hours: Option<f32>,
     pub mutually_exclusive: bool,
-    pub stackable: bool,
     pub max_stacks: u8,
-    pub time_average: bool,
-    pub averaging_period_hours: Option<f32>,
     pub max_threshold: Option<f32>,
     pub next_thought: Option<String>,
 }
 
+//同一份目录供角色创建、心情事件和人物面板查询。
 #[derive(Debug, Clone, Default)]
 pub struct TraitsAndThoughtsCatalog {
     pub traits: Vec<VanillaTraitDef>,
     trait_by_uri: HashMap<String, usize>,
     pub thoughts: Vec<VanillaThoughtDef>,
     thought_by_key: HashMap<String, ThoughtId>,
+    pub space_limits: [f32; 3],
+}
+
+impl crate::defs::ResourceCatalog {
+    //居民模拟使用加载阶段校验过的特质和想法。
+    pub fn thoughts(&self) -> &TraitsAndThoughtsCatalog {
+        &self.vanilla.as_ref().expect_text("assets.vanilla.rules_mood_hearthlings_have_yet").traits_thoughts
+    }
+}
+
+//在加载时指出有问题的想法或分类。
+fn invalid_thought(key: &str) -> AssetError {
+    AssetError::Definition(lang::trf("assets.vanilla.invalid_thought", &[format_args!("{key}")]))
 }
 
 impl TraitsAndThoughtsCatalog {
@@ -69,7 +80,7 @@ impl TraitsAndThoughtsCatalog {
     pub fn load(vfs: &ModVfs, registry: &ModRegistry, jobs: &super::jobs::JobCatalog, resources: &crate::defs::ResourceCatalog) -> Result<Self> {
         let mut out = Self::default();
         out.load_traits(vfs, registry, jobs, resources)?;
-        out.load_thoughts(vfs, registry);
+        out.load_thoughts(vfs, registry)?;
         Ok(out)
     }
 
@@ -171,6 +182,7 @@ impl TraitsAndThoughtsCatalog {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
 
+            let jokester = entry_val["jokester"].as_bool().unwrap_or(uri == "stonehearth:traits:jokester");
             let idx = self.traits.len();
             self.trait_by_uri.insert(uri.clone(), idx);
             self.traits.push(VanillaTraitDef {
@@ -189,7 +201,7 @@ impl TraitsAndThoughtsCatalog {
                 immigration_only,
                 assignment_only: entry_val["assignment_only"] == true,
                 companion: entry_val["companion"].as_str().map(str::to_owned),
-                jokester: entry_val["jokester"] == true,
+                jokester,
                 social_loss: entry_val["social_loss"].as_f64().unwrap_or(0.0) as f32,
                 watch_lights: entry_val["watch_lights"] == true,
                 gender,
@@ -206,76 +218,60 @@ impl TraitsAndThoughtsCatalog {
             (t.assignment_only, &t.companion, t.jokester, t.social_loss, t.watch_lights),
         )).collect::<Vec<_>>();
         let thoughts = self.thoughts.iter().map(|t| (
-            &t.key, t.happiness_delta, t.duration_hours, t.mutually_exclusive, t.stackable,
-            t.max_stacks, t.time_average, t.averaging_period_hours, t.max_threshold, &t.next_thought,
+            &t.key, t.happiness_delta, t.duration_hours, t.mutually_exclusive, t.max_stacks, t.max_threshold, &t.next_thought,
         )).collect::<Vec<_>>();
         (traits, thoughts)
     }
 
     //想法与衰变链按稳定标识建立索引。
-    fn load_thoughts(&mut self, vfs: &ModVfs, registry: &ModRegistry) {
-        let Ok(doc) = registry.load_merged_json(vfs, "stonehearth/data/happiness/thoughts.json") else {
-            return;
-        };
-        let Some(cats) = doc.get("thoughts").and_then(|v| v.as_object()) else {
-            return;
-        };
+    fn load_thoughts(&mut self, vfs: &ModVfs, registry: &ModRegistry) -> Result<()> {
+        let doc = registry.load_merged_json(vfs, "stonehearth/data/happiness/thoughts.json")?;
+        let cats = doc["thoughts"].as_object().ok_or_else(|| invalid_thought("thoughts"))?;
         let mut cat_names: Vec<&String> = cats.keys().collect();
         cat_names.sort();
         for cat_name in cat_names {
             //事件和后续想法都使用带命名空间的完整键。
-            self.parse_thought_category(&format!("stonehearth:thoughts:{cat_name}"), &cats[cat_name]);
+            self.parse_thought_category(&format!("stonehearth:thoughts:{cat_name}"), &cats[cat_name])?;
         }
+        for key in self.thoughts.iter().filter_map(|def| def.next_thought.as_deref()) {
+            if self.find_thought(key).is_none() { return Err(invalid_thought(key)); }
+        }
+        //空间采样只比较三个分界值，不再为每名居民反复解析阈值键。
+        let limit = |name: &str| {
+            let key = format!("stonehearth:thoughts:space:{name}");
+            self.thought(&key).and_then(|def| def.max_threshold).ok_or_else(|| invalid_thought(&key))
+        };
+        self.space_limits = [limit("very_cramped")?, limit("cramped")?, limit("neutral")?];
+        if self.space_limits.windows(2).any(|w| w[0] >= w[1]) { return Err(invalid_thought("stonehearth:thoughts:space")); }
+        Ok(())
     }
 
     //递归读取嵌套分类下的想法。
-    fn parse_thought_category(&mut self, cat_prefix: &str, cat_val: &Value) {
-        let Some(obj) = cat_val.as_object() else {
-            return;
-        };
-        let mutually_exclusive = obj
-            .get("mutually_exclusive")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let time_average = obj
-            .get("time_average")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let averaging_period_hours = obj
-            .get("averaging_period")
-            .and_then(|v| v.as_str())
-            .and_then(parse_duration_hours);
-
+    fn parse_thought_category(&mut self, cat_prefix: &str, cat_val: &Value) -> Result<()> {
+        let obj = cat_val.as_object().ok_or_else(|| invalid_thought(cat_prefix))?;
+        let mutually_exclusive = cat_val["mutually_exclusive"] == true;
         for sub_key in ["values", "thresholds"] {
-            let Some(map) = obj.get(sub_key).and_then(|v| v.as_object()) else {
-                continue;
-            };
+            let Some(items) = obj.get(sub_key) else { continue };
+            let map = items.as_object().ok_or_else(|| invalid_thought(cat_prefix))?;
             let mut item_keys: Vec<&String> = map.keys().collect();
             item_keys.sort();
             for ik in item_keys {
                 let iv = &map[ik];
                 let full_key = format!("{cat_prefix}:{ik}");
-                let delta = iv.get("happiness_delta").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                let duration_hours = iv
-                    .get("duration")
-                    .and_then(|v| v.as_str())
-                    .and_then(parse_duration_hours);
-                let display_name = iv
-                    .get("display_name")
-                    .and_then(|v| v.as_str())
-                    .map(resolve_text)
-                    .unwrap_or_else(|| full_key.clone());
-                let tooltip = iv
-                    .get("tooltip")
-                    .and_then(|v| v.as_str())
-                    .map(resolve_text)
-                    .unwrap_or_default();
-                let stackable = iv.get("stackable").and_then(|v| v.as_bool()).unwrap_or(false);
-                let max_stacks = iv.get("max_stacks").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
-                let max_threshold = iv.get("max_threshold").and_then(|v| v.as_f64()).map(|v| v as f32);
-                let next_thought = iv.get("next_thought").and_then(|v| v.as_str()).map(|s| s.to_string());
-
-                let id = ThoughtId(self.thoughts.len() as u16);
+                let invalid = || invalid_thought(&full_key);
+                let happiness_delta = iv["happiness_delta"].as_f64().ok_or_else(invalid)? as f32;
+                let display_name = resolve_text(iv["display_name"].as_str().ok_or_else(invalid)?);
+                let tooltip = iv["tooltip"].as_str().map(resolve_text).unwrap_or_default();
+                //无时长的状态由事件维护，填写的时长必须能解析。
+                let duration_hours = iv.get("duration").map(|raw| {
+                    raw.as_str().and_then(parse_duration_hours).filter(|h| h.is_finite() && *h > 0.0).ok_or_else(invalid)
+                }).transpose()?;
+                let max_stacks = if iv["stackable"] == true {
+                    iv["max_stacks"].as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(invalid)?
+                } else { 1 };
+                let max_threshold = iv.get("max_threshold").map(|v| v.as_f64().map(|n| n as f32).filter(|v| v.is_finite()).ok_or_else(invalid)).transpose()?;
+                let next_thought = iv.get("next_thought").map(|v| v.as_str().map(str::to_owned).ok_or_else(invalid)).transpose()?;
+                let id = ThoughtId(u16::try_from(self.thoughts.len()).map_err(|_| invalid())?);
                 self.thought_by_key.insert(full_key.clone(), id);
                 self.thoughts.push(VanillaThoughtDef {
                     id,
@@ -283,13 +279,10 @@ impl TraitsAndThoughtsCatalog {
                     category: cat_prefix.to_string(),
                     display_name,
                     tooltip,
-                    happiness_delta: delta,
+                    happiness_delta,
                     duration_hours,
                     mutually_exclusive,
-                    stackable,
                     max_stacks,
-                    time_average,
-                    averaging_period_hours,
                     max_threshold,
                     next_thought,
                 });
@@ -299,32 +292,29 @@ impl TraitsAndThoughtsCatalog {
         let mut nested_keys: Vec<&String> = obj.keys().collect();
         nested_keys.sort();
         for nk in nested_keys {
-            if matches!(
-                nk.as_str(),
-                "values"
-                    | "thresholds"
-                    | "mutually_exclusive"
-                    | "time_average"
-                    | "averaging_period"
-                    | "__comment"
-            ) {
-                continue;
-            }
-            if obj[nk].is_object() {
-                let next_prefix = format!("{cat_prefix}:{nk}");
-                self.parse_thought_category(&next_prefix, &obj[nk]);
+            if nk != "values" && nk != "thresholds" && nk != "__comment" && obj[nk].is_object() {
+                self.parse_thought_category(&format!("{cat_prefix}:{nk}"), &obj[nk])?;
             }
         }
+        Ok(())
     }
 
+    //用完整标识查询特质。
     pub fn get_trait(&self, uri: &str) -> Option<&VanillaTraitDef> {
         self.trait_by_uri.get(uri).map(|&i| &self.traits[i])
     }
 
+    //按定义键读取想法，已保存编号的调用方直接用编号访问。
+    pub fn thought(&self, key: &str) -> Option<&VanillaThoughtDef> {
+        self.find_thought(key).map(|id| self.get_thought(id))
+    }
+
+    //加载其他定义时将想法标识编译成编号。
     pub fn find_thought(&self, key: &str) -> Option<ThoughtId> {
         self.thought_by_key.get(key).copied()
     }
 
+    //从当前目录按编号读取已校验的想法。
     pub fn get_thought(&self, id: ThoughtId) -> &VanillaThoughtDef {
         &self.thoughts[id.0 as usize]
     }

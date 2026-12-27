@@ -122,8 +122,9 @@ impl GameWorld {
         let cells = crate::scheduler::drop_cells(self, center, count, Some(owner));
         for n in 0..count {
             let cell = cells.get(n).copied().unwrap_or(center);
-            let idx = crate::scheduler::place_owned_resource(self, kind, cell, None, Some(owner));
-            if n == count - 1 { self.dropped_items[idx].build_voxels = (voxels % size) as u16; }
+            let mut item = crate::storage::CarriedItem::new(kind, Default::default(), 1);
+            if n + 1 == count { item.build_voxels = (voxels % size) as u16; }
+            crate::scheduler::place_owned_item(self, item, cell, None, Some(owner));
         }
     }
 }

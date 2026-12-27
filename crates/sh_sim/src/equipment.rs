@@ -127,7 +127,7 @@ impl GameWorld {
 
     //更换偏好时只撤销本人的在途领取，保留当前实物直到找到替代品。
     pub fn set_equipment_role(&mut self, owner: u8, citizen_id: u32, role: u8) {
-        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == citizen_id) else { return };
+        let Some(i) = self.owned_citizen_index(owner, citizen_id) else { return };
         let c = &self.citizens[i];
         if c.gear.preference == role || c.race == CitizenRace::Construct ||
             self.job_definition(owner, c.job).is_none_or(|job| role as usize >= job.equipment_roles.len()) { return; }
@@ -176,7 +176,7 @@ impl GameWorld {
 
     //删除零权重记录。居民正在领取旧目标时先解除对应预约，再按新偏好派工。
     pub fn set_gear_priority(&mut self, owner: u8, id: u32, item: ResourceId, priority: i16) {
-        let Some(i) = self.citizens.iter().position(|c| c.owner == owner && c.id == id) else { return };
+        let Some(i) = self.owned_citizen_index(owner, id) else { return };
         if self.gear_priority(&self.citizens[i], item) == priority { return; }
         let entries = &mut self.town_mut(owner).orders.gear_priorities;
         if priority == 0 {
@@ -252,7 +252,7 @@ impl GameWorld {
         c.race != CitizenRace::Construct && self.upgrade_for(c, kind, grade).is_some()
     }
 
-    //安置伤员或居民去世时卸下可掉落的装备，职业信物仍由转职和离城流程处理。
+    //居民去世时卸下可掉落的装备，职业信物仍由转职和离城流程处理。
     pub(crate) fn return_personal_gear(&mut self, i: usize) {
         for slot in GearSlot::ALL {
             let Some(item) = self.citizens[i].gear.slot(slot) else { continue };

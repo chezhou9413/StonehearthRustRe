@@ -65,8 +65,7 @@ fn find_talisman_recipe(world: &GameWorld, c: &Citizen, job: JobId) -> Option<(J
     let tool = world.job_definition(c.owner, job)?.talisman_resource?;
     JobId::crafters(&world.resources).find_map(|crafter| {
         world.workshop_recipes(c.owner, crafter).find(|rec| {
-            rec.produces.iter().any(|&(kind, qty)| kind == tool && qty > 0)
-                || (rec.produces.is_empty() && rec.talisman_job == Some(job))
+            rec.produces.iter().any(|&(kind, _)| kind == tool)
         }).map(|rec| (rec.job, rec.id.clone(), rec.name.clone()))
     })
 }

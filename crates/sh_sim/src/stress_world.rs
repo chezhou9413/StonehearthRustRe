@@ -1,30 +1,33 @@
 use sh_assets::i18n::{self as lang, ExpectText as _};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::building_template::CompiledBlueprint;
 use sh_assets::defs::{CropCatalog, CropId, ResourceCatalog};
-use sh_assets::palette::{BiomeKind, Season};
+use sh_assets::palette::Season;
 
 mod construction;
 
-use crate::calendar::GameCalendar;
-use crate::campaigns::CampaignState;
-use crate::combat::{EquippedGear, citizen_max_hp};
-use crate::crafting::WorkshopQueue;
-use crate::ecology::{TownProgression, WeatherKind};
-use crate::embark::{CitizenGender, GameModeKind, KingdomKind, TraitId};
-use crate::entity::{AnimState, Citizen, CitizenRace, CitizenTask, OutfitStyle};
-use crate::jobs::{JobId, WorkOrderFlags};
-use crate::multiplayer::{ConnectedPlayer, MultiplayerSettings};
-use crate::nav::{FailureCooldowns, SpatialGrid, TopologyRegions};
+use crate::embark::{CitizenGender, EmbarkConfig, GameModeKind, TraitId};
+use crate::entity::{AnimState, CitizenRace, OutfitStyle};
+use crate::jobs::JobId;
 use crate::resources::HarvestKind;
-use crate::storage::TownInventoryLedger;
 use crate::voxel_world::VoxelWorld;
 use crate::world::GameWorld;
 
-// 压力测试场景类型
+//居民和战斗压测共用名字，序号用于区分重名角色。
+pub(crate) fn stress_name(i: usize) -> String {
+    const NAMES: [&str; 16] = [
+        "sim.stress_world.aaron", "sim.stress_world.bran", "sim.stress_world.cedric", "sim.stress_world.doreen",
+        "sim.stress_world.eric", "sim.stress_world.finn", "sim.stress_world.gareth", "sim.stress_world.harold",
+        "sim.stress_world.ivan", "sim.stress_world.jonah", "sim.stress_world.kyle", "sim.stress_world.leon",
+        "sim.stress_world.marcus", "sim.stress_world.noah", "sim.stress_world.oliver", "sim.stress_world.roland",
+    ];
+    format!("{} {:03}", lang::tr(NAMES[i % NAMES.len()]), i + 1)
+}
+
+//压力测试场景类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StressScenario {
     #[default]
@@ -52,7 +55,7 @@ pub struct StressColonyInit {
 }
 
 impl GameWorld {
-    // 构造超平坦压测共用基础世界，统一初始化地形、营地中心与零干扰和平规则
+    //压力测试固定为春季和平模式，直接从落营后的状态开始。
     pub(crate) fn new_superflat_stress_base(
         chunks_xz: usize,
         chunks_y: usize,
@@ -62,134 +65,14 @@ impl GameWorld {
         crops: Arc<CropCatalog>,
     ) -> (Self, i32, i32, i32) {
         let terrain = VoxelWorld::generate_superflat(chunks_xz, chunks_y, chunks_xz);
-        let cx = terrain.size_x() / 2;
-        let cz = terrain.size_z() / 2;
-        let camp_y = terrain.surface_y(cx, cz).unwrap_or(6) + 1;
-        let camp_center = Vec3::new(cx as f32 + 0.5, camp_y as f32, cz as f32 + 0.5);
-
-        let host_player = ConnectedPlayer::host_default(
-            town_name.to_string(),
-            KingdomKind::Ascendancy,
-            camp_center.to_array(),
-            9999,
-        );
-        let world = Self {
-            recipe_book: crate::crafting::RecipeBook::compile(&resources),
-            job_levels: crate::job_benefits::JobLevels::compile(&resources, &crops),
-            resources: resources.clone(),
-            crops,
-            kingdom: KingdomKind::Ascendancy,
-            biome: BiomeKind::TEMPERATE,
-            game_mode: GameModeKind::Peaceful,
-            town_name: town_name.to_string(),
-            world_seed: seed,
-            gold: 9999,
-            terrain,
-            props: Vec::new(),
-            harvest_nodes: Vec::new(),
-            harvest_index: Default::default(),
-            dropped_items: Default::default(),
-            stockpile_zones: Vec::new(),
-            stockpile_slots: Vec::new(),
-            farm_zones: Vec::new(),
-            farm_plots: Vec::new(),
-            crop_growth: Default::default(),
-            farm_requests: vec![false],
-            growing_saplings: Vec::new(),
-            buildings: Default::default(),
-            furniture: Vec::new(),
-            mechanical: Default::default(),
-            citizens: Default::default(),
-            events: Vec::new(),
-            mod_counters: HashMap::new(),
-            mod_state: Default::default(),
-            pending_mod_events: Vec::new(),
-            calendar: GameCalendar::new(Season::Spring),
-            viewer: 0,
-            crafted_items: HashMap::new(),
-            maker_names: Vec::new(),
-            workshops: vec![WorkshopQueue::default(); JobId::count(&resources)],
-            mining_zones: Vec::new(),
-            standalone_ladders: Vec::new(),
-            trapping_zones: Vec::new(),
-            towns: vec![crate::town::TownState::new(0)],
-            remote_crews: Default::default(),
-            journal_deck: Default::default(),
-            mp_settings: MultiplayerSettings::default(),
-            players: vec![host_player],
-            walkers: Default::default(),
-            fireballs: Vec::new(),
-            drake_ready: Default::default(),
-            chat_log: Vec::new(),
-            signal_pings: Vec::new(),
-            pending_trades: Vec::new(),
-            voxel_diffs: Default::default(),
-            pending_net_voxel_diffs: Default::default(),
-            net_broadcast_active: false,
-            hostiles: Default::default(),
-            enemy_camps: Vec::new(),
-            campaigns: CampaignState::default(),
-            projectiles: Vec::new(),
-            flight_removals: Default::default(),
-            melee_strikes: Vec::new(),
-            enemy_memory: Default::default(),
-            weather: WeatherKind::Sunny,
-            terrain_visibility: Vec::new(),
-            weather_forecast: [WeatherKind::Sunny; 3],
-            weather_events: Default::default(),
-            tutorial: crate::tutorial::IntroTutorial::Inactive,
-            wild_critters: Vec::new(),
-            wildlife: Default::default(),
-            travelers: Vec::new(),
-            pasture_zones: Vec::new(),
-            livestock: Vec::new(),
-            herd_rows: Default::default(),
-            traders: Vec::new(),
-            town_progression: TownProgression::default(),
-            bulletins: Vec::new(),
-            survival_sample_timer: 0.0,
-            raid_timer: 0.0,
-            wave_counter: 0,
-            water_queue: VecDeque::new(),
-            water_queued: HashSet::new(),
-            water_mass: HashMap::new(),
-            water_work: Default::default(),
-            water_tick_accum: 0.0,
-            water_ticks: 0,
-            wetting: Default::default(),
-            terrain_patches: Vec::new(),
-            installation_site_revision: None,
-            season: Season::Spring,
-            tower_test: false,
-            paused: false,
-            time_scale: 1.0,
-            sim_time: 0.0,
-            tick_count: 0,
-            tick_accum: 0.0,
-            dispatch_deadline: None,
-            landing_norm: [0.5, 0.5],
-            map_options: Default::default(),
-            is_camp_placed: true,
-            pending_embark: None,
-            camp_center,
-            ledger: TownInventoryLedger::default(),
-            equipment_dirty: true,
-            gear_requests: Default::default(),
-            topology: TopologyRegions::default(),
-            spatial: SpatialGrid::default(),
-            cooldowns: FailureCooldowns::default(),
-            failed_scratch: Vec::new(),
-            rev_world_state: 1,
-            stockpile_lookup: Default::default(),
-            farm_lookup: Default::default(),
-            dispatch_cursor: 0,
-            job_requests: vec![Default::default()],
-            labor_requests: vec![Default::default()],
-            next_entity_id: 1,
-            next_order_id: 1,
-            rng_state: seed,
-        };
-        (world, cx, camp_y, cz)
+        let mut cfg = EmbarkConfig::settings(seed);
+        cfg.town_name = town_name.into();
+        cfg.game_mode = GameModeKind::Peaceful;
+        cfg.starting_season = Season::Spring;
+        let mut world = Self::empty_town(&cfg, resources, crops, terrain, 9999);
+        world.is_camp_placed = true;
+        let camp = world.camp_center.as_ivec3();
+        (world, camp.x, camp.y, camp.z)
     }
 
     //构建 704×704 巨大超平坦殖民地，自动规划 500 小人、12 座建筑、16 块大农田与外环丰茂采摘林矿
@@ -267,7 +150,7 @@ impl GameWorld {
             for (i, origin_xz) in slots.into_iter().enumerate() {
                 let bp = &templates[i % templates.len()];
                 if let Some(sid) = world.place_building_blueprint(bp, origin_xz) {
-                    if let Some(site) = world.buildings.iter_mut().find(|b| b.id == sid) {
+                    if let Some(site) = world.building_mut(sid) {
                         site.free_build = true;
                     }
                     if let Err(err) = world.start_building_construction(0, sid, false) {
@@ -378,11 +261,6 @@ impl GameWorld {
 
     // 按采集/农耕/建造三大工种分区集结 500 名居民，确保测试首秒即实现三线满载并行
     fn spawn_stress_citizens(&mut self, cx: i32, cz: i32, total: usize) {
-        const NAMES: [&str; 16] = [
-            "sim.stress_world.aaron", "sim.stress_world.bran", "sim.stress_world.cedric", "sim.stress_world.doreen", "sim.stress_world.eric", "sim.stress_world.finn", "sim.stress_world.gareth", "sim.stress_world.harold",
-            "sim.stress_world.ivan", "sim.stress_world.jonah", "sim.stress_world.kyle", "sim.stress_world.leon", "sim.stress_world.marcus", "sim.stress_world.noah", "sim.stress_world.oliver", "sim.stress_world.roland",
-        ];
-
         for i in 0..total {
             let group = i % 3;
             let (role, x, z) = match group {
@@ -437,8 +315,6 @@ impl GameWorld {
             let body = 3 + (self.next_rand_u32() % 4) as u8;
             let spirit = 2 + (self.next_rand_u32() % 5) as u8;
             let tr = TraitId::ALL[(self.next_rand_u32() as usize) % TraitId::ALL.len()];
-            let move_speed = self.resources.careers.hearthling_move_speed;
-            let work_speed = 1.0;
             let anim_time = self.next_rand_f32() * 4.0;
             // 错峰极短启动等待，0.6 秒内 500 人平滑展开三线任务而不造成首帧峰值
             let idle_timer = self.next_rand_f32() * 0.6;
@@ -470,104 +346,25 @@ impl GameWorld {
             } else {
                 OutfitStyle::JobDefault
             };
-            let mut hist = vec![0u8; self.workshops.len()];
-            hist[JobId::Worker.index()] = 1;
-            hist[job.index()] = 1;
 
             let attributes = self.roll_attributes();
-            let max_hp = citizen_max_hp(body, &hist, attributes, self.benefits_at(0, job, hist[job.index()]).battle.stamina);
-            let mut citizen = Citizen {
-                id,
-                owner: 0,
-                name: format!("{} {:03}", lang::tr(NAMES[i % NAMES.len()]), i + 1),
-                role: lang::tr(role).to_string(),
-                race,
-                outfit_style,
-                job,
-                job_level: 1,
-                job_xp: 0.0,
-                attributes,
-                protection_ticks: vec![0; hist.len()],
-                job_levels_history: hist,
-                job_xp_history: Default::default(),
-                allowed_jobs: None,
-                work_orders: WorkOrderFlags::default(),
-                working_for: None,
-                saved_work_orders: Default::default(),
-                avoid_taming: false,
-                avoid_training: false,
-                promotion_order: None,
-                gender,
-                mind,
-                body,
-                spirit,
-                trait_effects: crate::entity::TraitEffects::collect(&self.resources, &[tr], &[]),
-                traits: vec![tr],
-                work_speed,
-                appearance_id,
-                golem: None,
-                home_cell: IVec3::new(x, y + 1, z),
-                pos: Vec3::new(x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5),
-                yaw,
-                anim_state: AnimState::Idle,
-                anim_time,
-                prev_anim_state: AnimState::Idle,
-                prev_anim_time: anim_time,
-                anim_blend: 1.0,
-                path: Default::default(),
-                move_speed,
-                idle_timer,
-                path_fail_streak: 0,
-                idle_rounds: 0,
-                carrying: None,
-                carrying_quality: Default::default(),
-                carrying_maker: None,
-                carrying_component: None,
-                carrying_food: Default::default(),
-                carrying_voxels: 0,
-                fertilizer_bags: Vec::new(),
-                carrying_reserve: None,
-                backpack: Vec::new(),
-                craft_pack: Vec::new(),
-                haul_stops: Vec::new(),
-                held_tool: None,
-                task: CitizenTask::Idle,
-                party: None,
-                hp: max_hp,
-                max_hp,
-                guts_ticks: 0,
-                guts: self.resources.max_guts(),
-                rescue_reserved_by: None,
-                rescue_requested: false,
-                recuperating_on_ground: false,
-                gear: EquippedGear::default(),
-                attack_cd: 0.0,
-                cleric: Default::default(),
-                food_energy: self.resources.meal_rules().maximum,
-                sleepiness: 0.0,
-                happiness: 70.0,
-                morale_target: 70.0,
-                journal: Default::default(),
-                environment: Default::default(),
-                teleport_day: None,
-                thoughts: Vec::new(),
-                bubble: None,
-                extra_traits: Vec::new(),
-                social_satisfaction: f32::from(self.resources.social_rules().human.maximum) * 0.65,
-                prayer_need: 0,
-                social_timer: 0.0,
-                prayer_timer: 1.0,
+            let mut citizen = self.new_citizen(crate::entity::CitizenStart {
+                id, owner: 0, name: stress_name(i),
+                role: lang::tr(role).to_string(), race, outfit_style,
+                gender, appearance_id,
+                job, job_level: 1, history: self.initial_job_levels(job, 1),
+                attributes, stats: [mind, body, spirit],
+                traits: vec![tr], extra_traits: Vec::new(),
+                gear: Default::default(), golem: None,
+                home_cell: IVec3::new(x, y + 1, z), pos: Vec3::new(x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5),
+                yaw, animation: (AnimState::Idle, anim_time),
+                idle_timer, happiness: 70.0,
                 preferences: crate::survival::ItemPreferences::default(),
-                last_appeal_pos: [0.0; 3],
-                last_appeal_score: 0.0,
-                conversation: None,
-                buffs: Default::default(),
-                melee: Default::default(),
-                attack_recovery: 0.0,
-                courage_pulse: None,
-                tonic_cd_hours: 0.0,
-            };
-            crate::world_gameplay::traits::refresh_vocation(&mut citizen, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts));
+            });
+            citizen.food_energy = self.resources.meal_rules().maximum;
+            citizen.sleepiness = 0.0;
+            citizen.social_satisfaction = f32::from(self.resources.social_rules().human.maximum) * 0.65;
+            crate::world_gameplay::traits::refresh_vocation(&mut citizen, self.resources.thoughts());
             self.citizens.push(citizen);
         }
     }

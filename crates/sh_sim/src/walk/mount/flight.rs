@@ -17,11 +17,6 @@ pub struct Flight {
     plunge: f32,
 }
 
-//最短的航向转角。
-pub fn angle(delta: f32) -> f32 {
-    delta.sin().atan2(delta.cos())
-}
-
 //低速下按当前位置垂直降落，不能落在海面或仅能容纳一个人的柱顶。
 fn landing(world: &GameWorld, p: Vec3) -> Option<Vec3> {
     let t = &world.terrain;
@@ -104,7 +99,7 @@ impl Flight {
         m.tuck += (movement.y.max(0.0)*(1.0-m.flap) - m.tuck)*ease;
         let turn_rate = (spec.cruise / self.speed.max(10.0)).clamp(0.65,1.65);
         self.aim.x -= movement.x * turn_rate * dt;
-        let delta = angle(self.aim.x-m.yaw);
+        let delta = crate::walk::yaw_delta(m.yaw, self.aim.x);
         let lean = (delta*1.65 - movement.x*0.42).clamp(-0.94,0.94);
         m.bank += (lean-m.bank)*ease;
         m.yaw += (delta*3.6).clamp(-turn_rate,turn_rate)*dt;

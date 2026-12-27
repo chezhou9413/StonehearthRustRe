@@ -45,17 +45,38 @@ impl GameWorld {
         self.build_site_at(cell) || self.furniture.iter().any(|f| !f.built && f.covers_cell(&self.resources, cell))
     }
 
-    //独立待装家具按实际朝向展开一次，直接在本轮货位表上排除重叠格。
+    //按工地批量排除预留格，独立家具、梯子与脚手架每轮只展开一次。
     pub(crate) fn receiving_slots(&self) -> Vec<bool> {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::receiving_slots"));
         let mut slots: Vec<_> = self.stockpile_slots.iter().map(|s| {
-            s.is_available() && self.terrain.is_walkable(s.cell.x, s.cell.y, s.cell.z) && !self.build_site_at(s.cell)
+            s.is_available() && self.terrain.is_walkable(s.cell.x, s.cell.y, s.cell.z)
         }).collect();
         if !slots.contains(&true) { return slots; }
+        let exclude = |slots: &mut [bool], cell: IVec3| {
+            if let Some(&i) = self.stockpile_lookup.get(&cell) { slots[i] = false; }
+        };
+        for site in self.unfinished_buildings() {
+            if !matches!(site.work_phase(), ConstructionPhase::Clearing | ConstructionPhase::Building
+                | ConstructionPhase::PlacingFixtures) { continue; }
+            let cells = site.plan.protected_cells();
+            if cells.len() > 0 && cells.len() <= slots.len() {
+                for cell in cells { exclude(&mut slots, cell); }
+            } else {
+                for (free, slot) in slots.iter_mut().zip(&self.stockpile_slots) {
+                    if *free && self.site_occupies(site, slot.cell) { *free = false; }
+                }
+            }
+            for s in &site.scaffolds {
+                if !s.removed && s.reserved_by.is_some() { exclude(&mut slots, s.cell); }
+            }
+            for l in &site.ladders {
+                if !l.removed && (l.built || l.reserved_by.is_some()) { exclude(&mut slots, l.cell); }
+            }
+        }
         for f in self.furniture.iter().filter(|f| !f.built) {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
             for cell in self.fixture_cells(&f.uri, f.cell, angle) {
-                if let Some(&i) = self.stockpile_lookup.get(&cell) { slots[i] = false; }
+                exclude(&mut slots, cell);
             }
         }
         slots

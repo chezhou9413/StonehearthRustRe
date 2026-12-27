@@ -139,7 +139,6 @@ impl GameWorld {
                 self.end_truce(owner, cid);
                 self.tribute_letter(owner, Stage::Refused, rules);
             }
-            (Stage::Preparing, 0) => return,
             (Stage::Due, 0) => self.pay_tribute(owner, id, rules),
             (Stage::Preparing | Stage::Due, 1) => {
                 if blue { self.end_truce(owner, cid); }

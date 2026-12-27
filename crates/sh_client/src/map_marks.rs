@@ -217,6 +217,10 @@ impl MapMarks {
                 self.door_facing(min, end, degrees, invalid);
                 continue;
             }
+            if spec.workshop.as_ref().is_some_and(|w| w.work_from_back) {
+                self.fixture_footprint(min, end, degrees + 180, invalid);
+                continue;
+            }
             if let Some((a, b)) = row {
                 let along_x = a.z == min.z && b.z == end.z && (b.x == min.x || end.x == a.x);
                 let along_z = a.x == min.x && b.x == end.x && (b.z == min.z || end.z == a.z);

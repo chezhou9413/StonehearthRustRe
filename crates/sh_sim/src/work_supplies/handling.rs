@@ -2,7 +2,7 @@ use sh_assets::i18n as lang;
 use super::{CraftDelivery, orders};
 use crate::scheduler::{drop_carried_for, interrupt_citizen_task};
 use crate::{AnimState, Citizen, CitizenTask, GameWorld, JobId, ResourceCatalog, ResourceId};
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 //取放动作首尾间隔为 36 帧，人物动画每秒 30 帧。
 pub(crate) const TRANSFER_TIME: f32 = 36.0 / 30.0;
@@ -36,10 +36,18 @@ pub(crate) fn carry_animation(height: i32, pickup: bool) -> AnimState {
     }
 }
 
-//改装与施工共用领料动作。确认预约和返程路线后才从货源扣除实物。
+//只向与工人连通的作业站位寻路，已经站到位时无需再搜索。
+pub(crate) fn site_route(w: &GameWorld, start: IVec3, mut goals: Vec<IVec3>) -> Option<Vec<IVec3>> {
+    if goals.contains(&start) { return Some(Vec::new()); }
+    goals.retain(|&g| w.topology.are_connected(start, g));
+    if goals.is_empty() { return None; }
+    crate::pathfinder::find_path_to_any(&w.terrain, start, &goals)
+}
+
+//栽培、改装和施工在确认预约和返程路线后才从货源扣除实物。
 pub(crate) fn collect_for_site(
     w: &mut GameWorld, i: usize, budget: &mut usize, (source, kind): (super::Source, ResourceId),
-    next: CitizenTask, route: impl FnOnce(&GameWorld, glam::IVec3) -> Option<Vec<glam::IVec3>>,
+    next: CitizenTask, goals: impl FnOnce(&GameWorld) -> Vec<IVec3>,
 ) {
     let c = &w.citizens[i];
     let (who, feet) = (c.id, c.cell_pos());
@@ -54,7 +62,7 @@ pub(crate) fn collect_for_site(
     if let super::Source::Container(id, q) = source && !w.reserved_unit_in_box(c, id, kind, q) {
         return interrupt_citizen_task(w, i, false);
     }
-    let Some(path) = route(w, feet) else { return interrupt_citizen_task(w, i, false) };
+    let Some(path) = site_route(w, feet, goals(w)) else { return interrupt_citizen_task(w, i, false) };
     let Some(item) = super::take_unit(w, source, kind, who) else { return interrupt_citizen_task(w, i, false) };
     let c = &mut w.citizens[i];
     crate::hauling::hold(c, item);
@@ -244,9 +252,9 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
         let job_key = format!("job_crafts/{}", job.alias(&world.resources));
         world.record_stat(i, "totals/crafts", products.len() as u32);
         world.record_stat(i, &job_key, products.len() as u32);
-        if !recipe.unattended_times.is_empty() && let Some((kind, _)) = recipe.produces.first() {
+        if !recipe.unattended_times.is_empty() {
             let resources = world.resources.clone();
-            if let Some(stat) = resources.titles.batches.get(&resources.get(*kind).uri) {
+            if let Some(stat) = resources.titles.batches.get(&resources.get(recipe.primary_item()).uri) {
                 world.record_stat(i, stat, 1);
             }
         }
@@ -267,7 +275,6 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
     order.products = products;
     world.mod_state.components.pack_pile(&world.resources, order);
     order.supplies.clear();
-    order.reserve_supplies.clear();
     order.laid = 0;
     order.batch_seconds = None;
     order.sealed = false;

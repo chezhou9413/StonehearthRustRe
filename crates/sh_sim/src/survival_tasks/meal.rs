@@ -154,12 +154,13 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     }
     let Some((food_cell, food_item_id, container, resource, path)) = chosen else {
         //地面与容器都取不到食物，持续到下次寻路冷却结束才提醒一次。
-        let notify = world.town(owner).preferences.show_food_unfindable_notification;
+        let notify = !world.ace_enabled() || world.town(owner).preferences.show_food_unfindable_notification;
         let started = world.spatial.meal_search_started.entry(cid).or_insert(world.tick_count);
         if notify && world.tick_count.saturating_sub(*started) >= crate::nav::FAILED_TARGET_COOLDOWN_TICKS {
             *started = u64::MAX;
-            world.push_bulletin_for(owner, crate::BulletinKind::Info, sh_assets::i18n::tr("ace_no_food").into(),
+            world.push_bulletin_for(owner, crate::BulletinKind::Alert, "i18n(ace_no_food)".into(),
                 world.citizens[i].name.clone(), None, Vec::new());
+            world.bulletins[0].zoom_to_citizen = Some(cid);
         }
         if has_food {
             world.spatial.blocked_meals.insert(cid, (start, world.terrain.nav_revision,
@@ -172,9 +173,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
     crate::survival_tasks::drop_held_item_now(world, i);
     let now = world.tick_count;
     if let Some(id) = food_item_id {
-        let Some(it) = world.dropped_items.iter_mut().find(|it| {
-            it.id == id && it.reserved_by.is_none() && it.food.portions > 0 && !it.food.expired(now)
-        }) else {
+        let Some(it) = world.dropped_items.by_id_mut(id).filter(|it| it.reserved_by.is_none() && it.food.portions > 0 && !it.food.expired(now)) else {
             return false;
         };
         it.reserved_by = Some(cid);
@@ -198,9 +197,8 @@ pub(super) fn camp_item(world: &mut GameWorld, i: usize) -> Option<crate::storag
             let meta = &world.resources.get(*id).meta;
             food_rating(c, meta.material_mask, meta.food.as_ref().unwrap().quality_tier)
         })?.clone();
-    *world.reserve_entry(owner, &key) -= 1;
-    let food = crate::scheduler::fresh_food(world, kind);
-    Some(crate::storage::CarriedItem { food, ..crate::storage::CarriedItem::new(kind, ItemQuality::Normal, 1) })
+    world.consume_reserve(owner, &key, 1);
+    Some(crate::storage::CarriedItem::fresh(world, kind, ItemQuality::Normal))
 }
 
 //宠物和居民都按份取食，宠物不得取用已有居民预约的食物。
@@ -212,7 +210,7 @@ pub(crate) fn take_physical_portion(
     let mut empty_ground = None;
     let mut freed_slot = None;
     let food = if let Source::Ground(id) = source {
-        let at = world.dropped_items.iter().position(|it| it.id == id && it.reserved_by == reservation
+        let at = world.ground_index_if(id, |it| it.reserved_by == reservation
             && it.cell == food_cell && it.kind == kind && world.drop_owner(it) == Some(owner)
             && it.food.portions > 0 && !it.food.expired(now))?;
         let it = &mut world.dropped_items[at];

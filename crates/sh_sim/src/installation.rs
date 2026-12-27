@@ -17,7 +17,7 @@ pub use orders::{PlacementError, PlacementReceipt, PlacementResult};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
-use crate::scheduler::place_owned_resource;
+use crate::scheduler::place_owned_item;
 use crate::storage::{CarriedItem, ItemQuality};
 use crate::{GameWorld, ResourceId};
 
@@ -104,13 +104,7 @@ impl GameWorld {
 
     //按工人真实领货的顺序分摊预约，避免不同遍历顺序把预约扣在不同账上。
     pub(crate) fn visit_free_accounts<'a>(&'a self, owner: u8, mut add: impl FnMut(&'a str, Option<ResourceId>, u32)) {
-        let remote = if owner == 0 {
-            if self.crafted_items.is_empty() { return; }
-            None
-        } else {
-            let Some(player) = self.players.iter().find(|p| p.player_id == owner && !p.reserve_items.is_empty()) else { return };
-            Some(&player.reserve_items)
-        };
+        let Some(items) = self.town_reserves(owner).filter(|items| !items.is_empty()) else { return };
         let mut held = std::collections::HashMap::new();
         for id in self.pending_fixture_accounts(owner) { *held.entry(id).or_insert(0u32) += 1; }
         let mut claims = std::collections::HashMap::new();
@@ -123,13 +117,9 @@ impl GameWorld {
                 }
             });
         }
-        let count = |(key, n): (&'a String, &u32)| {
+        for (key, n) in items {
             let free = *n - claims.get(key).copied().unwrap_or(0);
             if free > 0 { add(key, self.resources.find(key), free); }
-        };
-        match remote {
-            Some(items) => items.iter().for_each(count),
-            None => self.crafted_items.iter().for_each(count),
         }
     }
 
@@ -222,7 +212,7 @@ impl GameWorld {
     //工人先走向被预约的货源，到货后再走向安装点。
     pub(crate) fn delivery_cell(&self, source: ItemSource) -> Option<IVec3> {
         match source {
-            ItemSource::Ground(id) => self.dropped_items.iter().find(|d| d.id == id).map(|d| d.cell),
+            ItemSource::Ground(id) => self.dropped_items.by_id(id).map(|d| d.cell),
             ItemSource::Container(id, ..) => self.furniture.iter().find(|f| f.id == id && f.built).map(|f| f.cell),
         }
     }
@@ -254,13 +244,8 @@ impl GameWorld {
         let target = self.furniture.iter().position(|f| f.id == id && !f.built && f.delivery == expected
             && f.owner == owner && self.resources.find(&f.uri) == Some(item.resource_id()));
         let cell = self.fixture_drop_cell(cell);
-        let at = place_owned_resource(self, item.resource_id(), cell, None, Some(owner));
+        let at = place_owned_item(self, item, cell, None, Some(owner));
         let d = &mut self.dropped_items[at];
-        d.quality = item.quality;
-        d.maker = item.maker;
-        d.component_id = item.component_id.or(d.component_id);
-        d.food = item.food;
-        d.build_voxels = item.build_voxels;
         if let Some(idx) = target {
             d.reserved_by = Some(id);
             self.furniture[idx].delivery = Delivery::Waiting(ItemSource::Ground(d.id));
@@ -272,7 +257,7 @@ impl GameWorld {
     pub(crate) fn return_installation(&mut self, id: u32, who: u32) {
         let expected = Delivery::Carrying(who);
         if let Some(f) = self.furniture.iter().find(|f| f.id == id && !f.built && f.delivery == expected)
-            && let Some(c) = self.citizens.iter_mut().find(|c| c.id == who)
+            && let Some(c) = self.citizens.by_id_mut(who)
             && c.carrying == self.resources.find(&f.uri) && c.carrying_quality == f.quality && c.carrying_maker == f.maker
             && let Some(item) = c.take_hand_cargo() {
             let (cell, owner) = (c.cell_pos(), f.owner);
@@ -284,7 +269,7 @@ impl GameWorld {
     pub(crate) fn cancel_installation(&mut self, id: u32, source: ItemSource) {
         let (owner, kind) = match source {
             ItemSource::Ground(drop) => {
-                let Some(i) = self.dropped_items.iter().position(|d| d.id == drop && d.reserved_by == Some(id)) else { return; };
+                let Some(i) = self.ground_index_if(drop, |d| d.reserved_by == Some(id)) else { return; };
                 let d = &mut self.dropped_items[i];
                 d.reserved_by = None;
                 d.haul_retry_at = 0.0;

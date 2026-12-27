@@ -73,7 +73,7 @@ impl GameWorld {
             if slot.as_ref().is_none_or(|(until, _)| *until > now) { continue; }
             let (_, ids) = slot.take().unwrap();
             for id in ids {
-                let Some(i) = self.citizens.iter().position(|c| c.id == id && c.owner == owner) else { continue };
+                let Some(i) = self.owned_citizen_index(owner, id) else { continue };
                 self.release_cargo(i);
                 self.finish_personal_order(i);
                 self.return_personal_gear(i);

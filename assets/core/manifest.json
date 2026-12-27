@@ -15,7 +15,16 @@
     "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breathe.json": "stonehearth/data/rigs/entities/monster/mammoth/mammoth/animations/idle_breath.json"
   },
   "mixintos": {
+    "stonehearth/data/gm/campaigns/ambient_threats/arcs/trigger/ambient_threats/encounters/generate_random_raiding_party.json": "file(data/defs/raid_progression.json)",
+    "stonehearth/data/monster_tuning/forest/easy_stone_golem.json": "file(data/defs/wandering_golem.json)",
+    "stonehearth/data/monster_tuning/forest/giant_stoneling.json": "file(data/defs/giant_stoneling.json)",
     "/swamp_goblins/entities/containers/pet_food_bowl/pet_food_bowl.json": "file(data/defs/pet_food_bowl.json)",
+    "stonehearth:armor:bronze_helm": "file(data/defs/archer_helm.json)",
+    "stonehearth:armor:iron_helm": "file(data/defs/archer_helm.json)",
+    "stonehearth:mixins:tree": "file(data/defs/tree_bough.json)",
+    "stonehearth_ace:mixins:tree:evergreen": "file(data/defs/evergreen_bough.json)",
+    "stonehearth_ace/services/server/mining/mining_loot_tables.json": "file(data/defs/grass_thatch.json)",
+    "stonehearth:ui:input_box:filters": "file(data/defs/ingredient_filters.json)",
     "stonehearth:blacksmith:forge": "file(data/defs/workbench_facing.json)",
     "stonehearth:geomancer:workbench": "file(data/defs/workbench_facing.json)",
     "stonehearth:geomancer:golem_workbench": "file(data/defs/workbench_facing.json)",

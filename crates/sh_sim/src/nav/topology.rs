@@ -80,8 +80,8 @@ impl TopologyRegions {
         let changed: Vec<_> = faces.par_iter().map(|&i| (i, self.boundary_links(world, i))).collect();
         for (i, links) in changed {
             if self.links[i] != links {
+                graph_changed |= self.links[i].iter().map(Boundary::endpoints).ne(links.iter().map(Boundary::endpoints));
                 self.links[i] = links;
-                graph_changed = true;
             }
         }
         if graph_changed { self.rebuild_global_union(); }

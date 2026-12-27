@@ -79,7 +79,7 @@ impl BuildingDraft {
             for dir in [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z] { add(Stretch, side(dir), dir); }
         } else if let Some((cfg, tile, _)) = self.selected_roof() {
             add(Move, top, IVec3::ZERO);
-            if !assets.brushes.is_flat_roof(&tile)
+            if !assets.brushes.is_flat_roof(tile)
                 && (cfg.slope_front || cfg.slope_back || cfg.slope_left || cfg.slope_right)
             {
                 add(Height, high, IVec3::Y);

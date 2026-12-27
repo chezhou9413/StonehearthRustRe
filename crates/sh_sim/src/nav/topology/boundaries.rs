@@ -8,6 +8,12 @@ pub(super) struct Boundary {
     pub from: u16,
     pub chunk: usize,
     pub to: u16,
+    pub wet: bool,
+}
+
+impl Boundary {
+    //水位变化只影响路线代价，不影响同一对区域的连通性。
+    pub(super) fn endpoints(&self) -> (u16, usize, u16) { (self.from, self.chunk, self.to) }
 }
 
 impl TopologyRegions {
@@ -58,7 +64,8 @@ impl TopologyRegions {
                 can_step_between(world, a, b)
             };
             if pass {
-                let edge = Boundary { from, chunk, to };
+                let wet = world.get(a.x, a.y, a.z).is_water() || world.get(b.x, b.y, b.z).is_water();
+                let edge = Boundary { from, chunk, to, wet };
                 if links.last() != Some(&edge) { links.push(edge); }
             }
         };
@@ -88,7 +95,8 @@ impl TopologyRegions {
             }
         }
         links.sort_unstable();
-        links.dedup();
+        //同一对区域只要有干燥的跨界格，就优先走该入口。
+        links.dedup_by_key(|edge| edge.endpoints());
         links
     }
 }

@@ -123,8 +123,8 @@ impl RecipeView<'_> {
         let mut lacks: Vec<(&sh_sim::ResolvedIngredient, u32)> = Vec::new();
         for (ing, &lack) in recipe.ingredients.iter().zip(missing) {
             if lack == 0 { continue; }
-            if let Some((_, total)) = lacks.iter_mut().find(|(row, _)| row.exact_res == ing.exact_res
-                && row.material == ing.material && row.candidates == ing.candidates && row.label == ing.label) {
+            if let Some((_, total)) = lacks.iter_mut().find(|(row, _)| row.matcher == ing.matcher
+                && row.material == ing.material && row.label == ing.label) {
                 *total = total.saturating_add(lack);
             } else {
                 lacks.push((ing, lack));
@@ -180,7 +180,7 @@ impl RecipeView<'_> {
             let clicked = response.clicked();
             response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
                 ui.strong(text);
-                if let Some(worker) = info.worker.and_then(|who| self.world.citizens.iter().find(|c| c.id == who)) {
+                if let Some(worker) = info.worker.and_then(|who| self.world.citizens.by_id(who)) {
                     ui.label(lang::trf("ui.workshop.trades_crafts", &[format_args!("{}", worker.name)]));
                 }
                 if let Some(order) = self.world.bench_order(id) {

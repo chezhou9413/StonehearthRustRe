@@ -1,8 +1,8 @@
 use sh_assets::i18n::ExpectText as _;
 use glam::{IVec3, Vec3};
 
-use crate::hauling::within_haul_reach;
-use crate::scheduler::{drop_cells, interrupt_citizen_task, place_owned_resource};
+use crate::scheduler::within_reach;
+use crate::scheduler::{drop_cells, interrupt_citizen_task, place_owned_item};
 use crate::storage::{CarriedItem, ItemQuality};
 use crate::survival::BubbleKind;
 use crate::work_supplies::{Source, TRANSFER_TIME, face};
@@ -41,11 +41,9 @@ fn take_from_box(world: &mut GameWorld, i: usize, id: u32, grade: ItemQuality, k
 fn take_ground_food(world: &mut GameWorld, id: u32, kind: ResourceId, cid: u32, owner: u8,
                     cell: IVec3) -> Option<(CarriedItem, Vec3)> {
     let now = world.tick_count;
-    let at = world.dropped_items.iter().position(|d| {
-        d.id == id && d.kind == kind && d.reserved_by == Some(cid) && d.cell == cell
+    let at = world.ground_index_if(id, |d| d.kind == kind && d.reserved_by == Some(cid) && d.cell == cell
             && world.drop_owner(d) == Some(owner) && d.build_voxels == 0
-            && d.food.portions > 0 && !d.food.expired(now)
-    })?;
+            && d.food.portions > 0 && !d.food.expired(now))?;
     let d = world.remove_ground_item(at);
     let item = d.as_carried();
     Some((item, d.pos))
@@ -54,7 +52,7 @@ fn take_ground_food(world: &mut GameWorld, id: u32, kind: ResourceId, cid: u32, 
 //分餐时留出货位和施工空间，避免把新餐篮叠在其他居民或物品上。
 fn can_drop_at(world: &GameWorld, i: usize, cell: IVec3) -> bool {
     let feet = world.citizens[i].cell_pos();
-    within_haul_reach(feet, cell)
+    within_reach(feet, cell)
         && world.terrain.is_walkable(cell.x, cell.y, cell.z)
         && world.terrain.get(cell.x, cell.y, cell.z).is_air()
         && !world.terrain.is_ladder(cell.x, cell.y, cell.z)
@@ -83,13 +81,8 @@ fn put_down(world: &mut GameWorld, i: usize, cell: IVec3) -> Option<u32> {
     let item = world.citizens[i].take_hand_cargo()?;
     let c = &world.citizens[i];
     let (owner, cid) = (c.owner, c.id);
-    let idx = place_owned_resource(world, item.resource_id(), cell, None, Some(owner));
+    let idx = place_owned_item(world, item, cell, None, Some(owner));
     let drop = &mut world.dropped_items[idx];
-    drop.food = item.food;
-    drop.quality = item.quality;
-    drop.maker = item.maker;
-    drop.component_id = item.component_id.or(drop.component_id);
-    drop.build_voxels = item.build_voxels;
     drop.reserved_by = Some(cid);
     Some(drop.id)
 }
@@ -124,7 +117,7 @@ pub(crate) fn interrupt_meal(world: &mut GameWorld, i: usize) {
         (c.id, c.task, c.carrying.is_some())
     };
     if let CitizenTask::SeekFood { food_item_id: Some(id), .. } = task
-        && let Some(d) = world.dropped_items.iter_mut().find(|d| d.id == id && d.reserved_by == Some(cid)) {
+        && let Some(d) = world.dropped_items.by_id_mut(id).filter(|d| d.reserved_by == Some(cid)) {
         d.reserved_by = None;
     }
     if has_cargo {
@@ -151,8 +144,8 @@ fn serving_ready(world: &mut GameWorld, i: usize, kind: ResourceId, pos: Vec3) -
 fn serve(world: &mut GameWorld, i: usize, id: u32, cell: IVec3, kind: ResourceId) -> Option<()> {
     let c = &world.citizens[i];
     let (owner, cid) = (c.owner, c.id);
-    if !within_haul_reach(c.cell_pos(), cell) { return None; }
-    let d_pos = world.dropped_items.iter().find(|d| d.id == id && d.kind == kind && d.cell == cell
+    if !within_reach(c.cell_pos(), cell) { return None; }
+    let d_pos = world.dropped_items.by_id(id).filter(|d| d.kind == kind && d.cell == cell
         && d.reserved_by == Some(cid) && d.food.portions > 0 && !d.food.expired(world.tick_count)
         && world.drop_owner(d) == Some(owner))?.pos;
     if !serving_ready(world, i, kind, d_pos) { return Some(()); }
@@ -201,7 +194,7 @@ fn collect(world: &mut GameWorld, i: usize) -> Option<()> {
     if let Some(kind) = c.carrying { return handle_pickup(world, i, kind, food_cell); }
     let (item, pos) = match (food_item_id, container, resource) {
         (Some(id), None, Some(kind)) => {
-            if !within_haul_reach(feet, food_cell) { return None; }
+            if !within_reach(feet, food_cell) { return None; }
             let spec = world.resources.get(kind).meta.food.as_ref().filter(|s| s.satisfaction > 0.0)?;
             if spec.serving_effect.is_some() {
                 return serve(world, i, id, food_cell, kind);
@@ -218,7 +211,7 @@ fn collect(world: &mut GameWorld, i: usize) -> Option<()> {
             }
             (take_from_box(world, i, id, grade, kind, food_cell)?, pos)
         }
-        (None, None, None) if within_haul_reach(feet, food_cell) => {
+        (None, None, None) if within_reach(feet, food_cell) => {
             (camp_item(world, i)?, food_cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
         }
         _ => return None,

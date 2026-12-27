@@ -59,8 +59,7 @@ impl GameWorld {
 
     //动物离开期间居民可能已经转去做别的事，仅解除原有配对。
     pub(crate) fn release_animal_listener(&mut self, pet_id: u32, friend: u32) {
-        if let Some(i) = self.citizens.iter().position(|c| c.id == friend
-            && matches!(c.task, CitizenTask::PetChat { pet_id: id } if id == pet_id))
+        if let Some(i) = self.citizen_index_if(friend, |c| matches!(c.task, CitizenTask::PetChat { pet_id: id } if id == pet_id))
         {
             interrupt_citizen_task(self, i, false);
         }
@@ -87,7 +86,7 @@ impl GameWorld {
             self.wild_critters[wi].path.clear();
             return;
         };
-        let Some(i) = self.citizens.iter().position(|c| c.id == friend && c.owner == owner) else {
+        let Some(i) = self.owned_citizen_index(owner, friend) else {
             self.wild_critters[wi].path.clear();
             return;
         };
@@ -133,8 +132,7 @@ impl GameWorld {
         }
         let expected_owner = self.pet_chat_owner(wi);
         let w = &self.wild_critters[wi];
-        let Some(i) = self.citizens.iter().position(|c| c.id == friend
-            && matches!(c.task, CitizenTask::PetChat { pet_id } if pet_id == w.id)) else {
+        let Some(i) = self.citizen_index_if(friend, |c| matches!(c.task, CitizenTask::PetChat { pet_id } if pet_id == w.id)) else {
             self.wild_critters[wi].path.clear();
             return;
         };
@@ -197,8 +195,8 @@ impl GameWorld {
         if self.wild_critters[wi].summon.is_some() {
             interrupt_citizen_task(self, i, false);
             let name = self.wild_critters[wi].species_name(&self.resources);
-            let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
-            social_thought(&mut self.citizens[i], catalog, name, "stonehearth:thoughts:traits:enjoys_company", lang::tr("sim.pets.talk_people"), 5);
+            let catalog = self.resources.thoughts();
+            social_thought(&mut self.citizens[i], catalog, name, "stonehearth:thoughts:traits:enjoys_company");
         } else {
             self.finish_animal_visit(i, kind, own);
         }
@@ -217,17 +215,17 @@ impl GameWorld {
     pub(crate) fn finish_animal_visit(&mut self, i: usize, kind: crate::CritterKind, own: bool) {
         interrupt_citizen_task(self, i, false);
         let c = &mut self.citizens[i];
-        let catalog = self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts);
+        let catalog = self.resources.thoughts();
         let animal = crate::survival::TalkSubject::Animal(kind);
         let name = animal.label(&self.resources);
         if kind == crate::CritterKind::Koda {
             let visits = &mut self.towns[c.owner as usize].story.visits;
             visits.koda_chats = visits.koda_chats.saturating_sub(1);
-            add_vanilla_thought(c, catalog, "stonehearth:thoughts:kitties:koda", lang::tr("sim.pets.i_talked_koda_long_time"), 25, 48.0);
+            add_vanilla_thought(c, catalog, "stonehearth:thoughts:kitties:koda", 48.0);
         } else if own {
-            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:nuzzled", lang::tr("sim.pets.pet_rubbed_me_his_own"), 6);
+            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:nuzzled");
         } else {
-            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:booped", lang::tr("sim.pets.touches_nose_little_animals"), 3);
+            social_thought(c, catalog, name, "stonehearth:thoughts:social:animal:booped");
         }
     }
 

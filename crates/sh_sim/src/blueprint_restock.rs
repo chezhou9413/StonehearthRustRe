@@ -147,7 +147,7 @@ impl GameWorld {
                 None if grade == 0 => self.blueprint_recipe(owner, item, None),
                 None => None,
             };
-            let Some(recipe) = recipe.filter(|r| r.produces.is_empty() || r.net_output(item) != 0) else {
+            let Some(recipe) = recipe.filter(|r| r.net_output(item) != 0) else {
                 gaps.push((item, grade, material, left, None, None));
                 return;
             };
@@ -224,7 +224,7 @@ impl GameWorld {
         let mut left = batches;
         while left > 0 {
             let count = left.min(MAX_BATCHES);
-            if self.queue_with_supplies(owner, job, recipe_id.to_owned(), CraftOrderMode::Make(count)).is_err() { break; }
+            if self.queue_with_supplies(owner, job, recipe_id.to_owned(), CraftOrderMode::Make(count), false).is_err() { break; }
             left -= count;
         }
         batches - left

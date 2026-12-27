@@ -23,7 +23,7 @@ fn state(w: &GameWorld, id: u32) -> &Planter {
 #[ignore = "需要本机资源及 ACE 原生扩展"]
 fn ace_planters() {
     let db = common::ace_assets().unwrap();
-    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2), db.resources.clone(), db.crops.clone());
+    let mut w = GameWorld::menu_world(&EmbarkConfig::new(18, 2, &db.vanilla), db.resources.clone(), db.crops.clone());
     w.is_camp_placed = true;
     w.set_season(Season::Spring);
     let defs = db.crops.planters.as_ref().unwrap();

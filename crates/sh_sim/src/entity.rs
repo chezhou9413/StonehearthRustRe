@@ -16,6 +16,8 @@ use crate::survival::{BubbleKind, HungerLevel, MoodBand, ThoughtEntry};
 use sh_assets::vanilla::meals::MealRules;
 
 pub use sh_assets::vanilla::races::CitizenRace;
+mod start;
+pub(crate) use start::CitizenStart;
 
 // 居民可选装束风格（自动职业装、冬装、精致工装、拉雅沙漠装/金线华服、北方风雪装及各阶护甲）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
@@ -88,132 +90,25 @@ pub struct WorldProp {
     pub scale: f32,
 }
 
-//居民共享的外观模板。
-#[derive(Debug, Clone, Copy)]
-pub struct CitizenAppearance {
-    pub is_female: bool,
-    pub hair_model: &'static str,
-    pub hair_material: &'static str,
-    pub skin_material: &'static str,
-    pub eyes_material: &'static str,
-}
+//居民、旅客和商人共用外观编号，前八项为男性，后八项为同色系的女性。
+pub const APPEARANCE_PRESETS: [HumanAppearanceSpec; 16] = {
+    //发型、肤色、发色、瞳色的顺序与角色编辑器一致。
+    const fn preset(is_female: bool, hair_style: u8, skin_color: u8, hair_color: u8, eye_color: u8) -> HumanAppearanceSpec {
+        HumanAppearanceSpec { is_female, hair_style, face_hair: 0, skin_color, hair_color, eye_color }
+    }
+    [
+        preset(false, 1, 0, 1, 0), preset(false, 2, 1, 0, 1),
+        preset(false, 3, 0, 4, 2), preset(false, 4, 0, 2, 3),
+        preset(false, 1, 2, 3, 1), preset(false, 2, 0, 5, 0),
+        preset(false, 3, 1, 1, 3), preset(false, 4, 2, 0, 2),
+        preset(true, 1, 0, 1, 0), preset(true, 2, 1, 0, 1),
+        preset(true, 3, 0, 4, 2), preset(true, 4, 0, 2, 3),
+        preset(true, 1, 2, 3, 1), preset(true, 2, 0, 5, 0),
+        preset(true, 3, 1, 1, 3), preset(true, 4, 2, 0, 2),
+    ]
+};
 
-pub const APPEARANCE_PRESETS: [CitizenAppearance; 16] = [
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_1.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_brown_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_blue_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_2.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_black_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown1_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_brown_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_3.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_blonde_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_green_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_4.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_red_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_hazel_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_1.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_sandy_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown2_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_brown_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_2.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_platinum_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_blue_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_3.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_brown_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown1_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_hazel_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: false,
-        hair_model: "stonehearth/entities/humans/male/hair_4.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_black_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown2_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_green_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_1.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_brown_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_blue_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_2.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_black_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown1_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_brown_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_3.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_blonde_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_green_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_4.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_red_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_hazel_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_1.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_sandy_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown2_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_brown_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_2.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_platinum_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_white_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_blue_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_3.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_brown_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown1_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_hazel_material_map.json",
-    },
-    CitizenAppearance {
-        is_female: true,
-        hair_model: "stonehearth/entities/humans/female/hair_4.qb",
-        hair_material: "stonehearth/data/materials/material_maps/hair_black_material_map.json",
-        skin_material: "stonehearth/data/materials/material_maps/skin_brown2_material_map.json",
-        eyes_material: "stonehearth/data/materials/material_maps/eye_green_material_map.json",
-    },
-];
-
-//人类精细外观配置（兼容发型、面部胡须、肤色、发色、瞳色五项独立自定义，并位压缩进 appearance_id）。
+//自定义外观将发型、胡须、肤色、发色和瞳色压入同一编号。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HumanAppearanceSpec {
     pub is_female: bool,
@@ -254,7 +149,7 @@ impl HumanAppearanceSpec {
             | (eye << 13)
     }
 
-    //解包人类外观；旧版 0..16 编号仍按原预设表还原。
+    //商旅和居民预设直接按编号取值，自定义外观按位解码。
     pub fn decode(appearance_id: usize) -> Self {
         if (appearance_id & Self::CUSTOM_FLAG) != 0 {
             let is_female = (appearance_id & 1) != 0;
@@ -266,57 +161,7 @@ impl HumanAppearanceSpec {
             let eye_color = (((appearance_id >> 13) & 0x7) as u8) % Self::EYE_COLOR_COUNT;
             return Self { is_female, hair_style, face_hair, skin_color, hair_color, eye_color };
         }
-        let app = &APPEARANCE_PRESETS[appearance_id % APPEARANCE_PRESETS.len()];
-        let hair_style = if app.hair_model.ends_with("hair_1.qb") {
-            1
-        } else if app.hair_model.ends_with("hair_2.qb") {
-            2
-        } else if app.hair_model.ends_with("hair_3.qb") {
-            3
-        } else {
-            4
-        };
-        let skin_color = if app.skin_material.contains("brown2") {
-            2
-        } else if app.skin_material.contains("brown1") {
-            1
-        } else {
-            0
-        };
-        let hair_color = if app.hair_material.contains("black") {
-            0
-        } else if app.hair_material.contains("brown") {
-            1
-        } else if app.hair_material.contains("red") {
-            2
-        } else if app.hair_material.contains("sandy") {
-            3
-        } else if app.hair_material.contains("blonde") {
-            4
-        } else {
-            5
-        };
-        let eye_color = if app.eyes_material.contains("brown") {
-            1
-        } else if app.eyes_material.contains("green") {
-            2
-        } else if app.eyes_material.contains("hazel") {
-            3
-        } else if app.eyes_material.contains("aqua") {
-            4
-        } else if app.eyes_material.contains("black") {
-            5
-        } else {
-            0
-        };
-        Self {
-            is_female: app.is_female,
-            hair_style,
-            face_hair: 0,
-            skin_color,
-            hair_color,
-            eye_color,
-        }
+        APPEARANCE_PRESETS[appearance_id % APPEARANCE_PRESETS.len()]
     }
 
     //按发型编号查找模型，零表示光头。
@@ -346,11 +191,10 @@ impl HumanAppearanceSpec {
         }
     }
 
-    //按外观选项查找胡须和眉毛模型。
-    pub fn face_hair_model_path(self) -> Option<&'static str> {
-        if self.is_female {
-            return None;
-        }
+    //华丽胡须特性覆盖原有胡型，场景与头像采用相同选择。
+    pub fn face_hair_model_path(self, epic_beard: bool) -> Option<&'static str> {
+        if self.is_female { return None; }
+        if epic_beard { return Some("stonehearth/entities/humans/male/beard_epic.qb"); }
         match self.face_hair % Self::MALE_FACE_HAIR_COUNT {
             0 => None,
             1 => Some("stonehearth/entities/humans/male/brows.qb"),
@@ -938,8 +782,8 @@ impl CitizenTask {
     //仓库变动时同步搬运各阶段引用的货位。
     pub(crate) fn haul_slot_mut(&mut self) -> Option<&mut usize> {
         match self {
-            Self::CraftDelivery(crate::work_supplies::CraftDelivery::Storage(slot_idx)) => Some(slot_idx),
-            Self::HaulPickup { slot_idx, .. } | Self::PickingUp { slot_idx, .. }
+            Self::CraftDelivery(crate::work_supplies::CraftDelivery::Storage(slot_idx))
+            | Self::HaulPickup { slot_idx, .. } | Self::PickingUp { slot_idx, .. }
             | Self::HaulDeliver { slot_idx } | Self::PuttingDown { slot_idx, .. } => Some(slot_idx),
             _ => None,
         }
@@ -1161,13 +1005,22 @@ impl Citizen {
         hp.min(self.potion_haste(resources).1)
     }
 
+    //魔像使用成品耐久，幼儿沿用事件设定的上限，其余居民计入当前训练和职业经历。
+    fn restore_health(&mut self, world: &crate::GameWorld) {
+        if let Some(spec) = self.golem_spec(world) {
+            self.max_hp = spec.max_health as f32;
+        } else if !world.is_child(self) {
+            self.buffs.job_body = world.training_body(self);
+            self.max_hp = self.natural_max_hp(&world.resources, world.job_benefits(self).battle.stamina);
+        }
+        self.hp = self.max_hp;
+    }
+
     //按属性恢复生命、体力和社交需求，保留个人偏好。
     pub fn reset_vitals(&mut self, world: &crate::GameWorld) {
         let resources = &world.resources;
         self.update_health_reduction(resources, world.game_mode as usize);
-        self.buffs.job_body = world.training_body(self);
-        if !world.is_child(self) { self.max_hp = self.natural_max_hp(resources, world.job_benefits(self).battle.stamina); }
-        self.hp = self.max_hp;
+        self.restore_health(world);
         self.guts = resources.max_guts();
         self.guts_ticks = 0;
         self.rescue_reserved_by = None;

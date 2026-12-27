@@ -1,5 +1,4 @@
-use sh_assets::i18n::{self as lang, ExpectText as _};
-use sh_assets::i18n::t;
+use sh_assets::i18n::{t, ExpectText as _};
 
 use crate::{BulletinKind, Citizen, CropId, GameWorld, ResolvedRecipe, SimEvent};
 use crate::buffs::BuffKind;
@@ -104,7 +103,7 @@ impl GameWorld {
                 && !(threatening && !c.is_incapacitated() && self.sees_opponent(c, pos)) { continue; }
             if assist { self.record_stat(i, "totals/assists", 1); }
             if earns_xp { self.award_experience(i, reward, true); }
-            crate::world_gameplay::traits::protected(&mut self.citizens[i], self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts));
+            crate::world_gameplay::traits::protected(&mut self.citizens[i], self.resources.thoughts());
         }
     }
 
@@ -174,8 +173,7 @@ impl GameWorld {
         self.update_level_stat(i);
         self.refresh_citizen_health(i);
         let c = &mut self.citizens[i];
-        crate::survival::add_vanilla_thought(c, self.resources.vanilla.as_ref().map(|v| &v.traits_thoughts),
-            "stonehearth:thoughts:job:gained_a_level", lang::tr("sim.job_experience.career_promotion"), 6, 12.0);
+        crate::survival::add_vanilla_thought(c, self.resources.thoughts(), "stonehearth:thoughts:job:gained_a_level", 12.0);
         self.events.push(SimEvent::CitizenLevelUp { citizen_id: c.id, pos: c.pos, level: c.job_level, owner: c.owner, job: c.job });
         let (owner, job) = (c.owner, c.job);
         self.reconsider_workshop(owner, job);

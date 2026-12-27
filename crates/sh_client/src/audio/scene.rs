@@ -686,6 +686,7 @@ impl Scene {
             if f.built && chime == Some(f.uri.as_str()) {
                 add(Entity::Furniture(f.id), Cue::Windchime, f.pos, None);
             }
+            if !f.has_fuel(&world.resources) { continue; }
             if f.built && let Some(play) = motion.bench(f.id)
                 && let Some(id) = world.resources.find(&f.uri)
             {

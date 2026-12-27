@@ -1,7 +1,7 @@
 use super::RenderMotion;
 use glam::Vec3;
 use sh_sim::{ConnectedPlayer, GameWorld, VoxelWorld};
-use sh_sim::walk::mount::{MountPose, Perch, flight::angle, open};
+use sh_sim::walk::{mount::{MountPose, Perch, open}, yaw_delta};
 use std::f32::consts::TAU;
 
 //房主同步离鞍点，各端按实际时间在附近飞行，不需要逐帧同步城镇资料。
@@ -29,7 +29,7 @@ impl Patrol {
         let reach = offset.length();
         let normal = offset.normalize_or_zero();
         let desired = Vec3::Y.cross(normal) + normal * ((radius - reach) / 6.0).clamp(-2.5, 2.5);
-        let mut delta = if reach < 1.0 { 0.0 } else { angle((-desired.x).atan2(-desired.z) - m.yaw) };
+        let mut delta = if reach < 1.0 { 0.0 } else { yaw_delta(m.yaw, (-desired.x).atan2(-desired.z)) };
         let forward = Vec3::new(-m.yaw.sin(), 0.0, -m.yaw.cos());
         let obstacle = !open(terrain, m.pos + forward * 6.0 + Vec3::Y);
         self.turn = (self.turn - dt).max(0.0);

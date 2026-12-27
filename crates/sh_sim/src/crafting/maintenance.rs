@@ -27,39 +27,33 @@ impl OutputStock {
 impl ResolvedRecipe {
     //同物换制不能提高库存，维持单只允许有净产量的主产品。
     pub fn maintenance_yield(&self) -> u32 {
-        self.produces.first().map_or(self.reserve_yield, |&(kind, _)| self.net_output(kind))
+        self.net_output(self.primary_item())
     }
 }
 
-//每轮派工或库存查询只清点一次本城。实物按资源下标查询，账面产物沿用原有键。
+//每轮派工或库存查询只清点一次本城，现货、储备和在制品共用资源编号。
 pub(crate) struct Production {
-    owner: u8,
     pub(crate) actual: Vec<u32>,
     reserves: HashMap<ResourceId, u32>,
     incoming: Vec<u32>,
-    accounts: HashMap<String, u32>,
 }
 
 impl Production {
     //尚未从队列挑出的定量单没有占用原料，不能让它阻挡其他工坊补货。
     pub(crate) fn collect(world: &GameWorld, owner: u8) -> Self {
-        let mut actual = vec![0u32; world.resources.len()];
-        world.visit_workshop_stock(owner, None, |id, n, _| {
-            let count = &mut actual[id.0 as usize];
-            *count = count.saturating_add(n);
-        });
+        let actual = world.maintenance_stock(owner);
         //账面成品能满足维持目标，但采集派工只能用实物抵扣原料。
         let mut reserves = HashMap::new();
         world.visit_available_reserves(owner, |_, id, n| {
             let slot = reserves.entry(id).or_insert(0u32);
             *slot = slot.saturating_add(n);
         });
-        let mut result = Self { owner, incoming: vec![0; actual.len()], actual, reserves, accounts: HashMap::new() };
+        let mut result = Self { incoming: vec![0; actual.len()], actual, reserves };
         for job in JobId::crafters(&world.resources) {
             for batch in &world.workshops[job.index()].orders {
                 if batch.owner != owner || !batch.producing() || batch.has_expired_items(world.tick_count) { continue; }
                 if let Some(recipe) = world.workshop_recipe(owner, job, &batch.recipe_id) {
-                    result.add(world, recipe, Some(batch), 1);
+                    result.add(recipe, Some(batch), 1);
                 }
             }
         }
@@ -67,29 +61,16 @@ impl Production {
     }
 
     //按主产物查到本城所有职业使用不同配方制作的同种物品。
-    pub(crate) fn output(&self, world: &GameWorld, recipe: &ResolvedRecipe) -> OutputStock {
-        match world.primary_item(self.owner, recipe) {
-            Some(id) => OutputStock {
-                available: self.actual[id.0 as usize].saturating_add(self.reserves.get(&id).copied().unwrap_or(0)),
-                incoming: self.incoming[id.0 as usize],
-            },
-            None => OutputStock {
-                available: world.count_recipe_output(self.owner, recipe),
-                incoming: self.accounts.get(&recipe.output_key).copied().unwrap_or(0),
-            },
+    pub(crate) fn output(&self, recipe: &ResolvedRecipe) -> OutputStock {
+        let id = recipe.primary_item();
+        OutputStock {
+            available: self.actual[id.0 as usize].saturating_add(self.reserves.get(&id).copied().unwrap_or(0)),
+            incoming: self.incoming[id.0 as usize],
         }
     }
 
     //同一轮后续派工立即看见已认领的批次，采集估算也可按多批一次登记。
-    pub(crate) fn add(&mut self, world: &GameWorld, recipe: &ResolvedRecipe, batch: Option<&CraftOrder>, count: u32) {
-        if recipe.produces.is_empty() {
-            let slot = match world.primary_item(self.owner, recipe) {
-                Some(id) => &mut self.incoming[id.0 as usize],
-                None => self.accounts.entry(recipe.output_key.clone()).or_default(),
-            };
-            *slot = slot.saturating_add(recipe.reserve_yield.saturating_mul(count));
-            return;
-        }
+    pub(crate) fn add(&mut self, recipe: &ResolvedRecipe, batch: Option<&CraftOrder>, count: u32) {
         recipe.visit_products(|kind, gross| {
             let consumed = batch.map_or_else(|| recipe.direct_input(kind), |o| uncollected(o, recipe, kind));
             let net = gross.saturating_sub(consumed);
@@ -100,9 +81,9 @@ impl Production {
 
     //采集估算中同一物品的多个最低库存目标共用已经预计的产量。
     pub(crate) fn demand_batches(&mut self, world: &GameWorld, recipe: &ResolvedRecipe, order: &CraftOrder, target: u32) -> u32 {
-        let output = self.output(world, recipe);
+        let output = self.output(recipe);
         let extra = output.additional_batches(recipe, target);
-        if extra > 0 { self.add(world, recipe, None, extra); }
+        if extra > 0 { self.add(recipe, None, extra); }
         world.workshops[recipe.job.index()].scheduled_batches(order).saturating_add(extra)
     }
 }
@@ -112,7 +93,7 @@ fn uncollected(batch: &CraftOrder, recipe: &ResolvedRecipe, kind: ResourceId) ->
     let mut used = batch.reserved_inputs().filter(|&(id, _)| id == kind)
         .map(|(_, n)| n).fold(0, u32::saturating_add);
     for (row, ing) in recipe.ingredients.iter().enumerate() {
-        let choices = ing.candidates.as_deref().unwrap_or(ing.exact_res.as_slice());
+        let choices = ing.choices();
         if choices == [kind] {
             let unclaimed = ing.amount.saturating_sub(batch.committed_input(row));
             used = used.saturating_add(unclaimed);

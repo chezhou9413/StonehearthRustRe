@@ -1,25 +1,53 @@
 mod assign;
-mod shelter;
+pub(super) mod shelter;
 
 use glam::IVec3;
 use crate::{AnimState, CitizenTask, GameWorld};
-use crate::pathfinder::find_path_to_any;
-use crate::scheduler::{adjacent_or_self_cells, interrupt_citizen_task};
+use crate::scheduler::interrupt_citizen_task;
 
 pub(crate) use assign::request as request_rescue;
 pub(super) use assign::send_rescuer;
 
-//自动救援与手动指定伤员共用预约和路径校验。
-pub(crate) fn try_dispatch_rescue(world: &mut GameWorld, i: usize) -> bool {
-    assign::dispatch(world, i)
+//同列上下可以从梯子接人，斜角需要至少一侧开口，不能隔着封闭墙角救人。
+fn can_pick_up(world: &GameWorld, stand: IVec3, patient: IVec3) -> bool {
+    let t = &world.terrain;
+    let delta = (stand - patient).abs();
+    if delta.max_element() > 1 || !t.is_walkable(stand.x, stand.y, stand.z) { return false; }
+    let y = stand.y.max(patient.y);
+    crate::nav::topology::can_step_between(t, stand, patient)
+        && (delta.x == 0 || delta.z == 0 || !t.is_blocked(stand.x, y, patient.z)
+            || !t.is_blocked(patient.x, y, stand.z))
+}
+
+//按实际楼层搜索所有接人站位，矿道和多层建筑不投影到地表。
+pub(super) fn approach_cells(world: &GameWorld, patient: IVec3) -> Vec<(IVec3, u32)> {
+    let mut goals = Vec::new();
+    for dy in [0, 1, -1] {
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let stand = patient + IVec3::new(dx, dy, dz);
+                if can_pick_up(world, stand, patient) {
+                    goals.push((stand, world.topology.region_of(stand)));
+                }
+            }
+        }
+    }
+    goals
+}
+
+//同一伤员的候选站位只计算一次，工人只寻向自己能到达的那一组。
+fn approach_path(world: &GameWorld, start: IVec3, cells: &[(IVec3, u32)]) -> Option<Vec<IVec3>> {
+    let region = world.topology.region_of(start);
+    let goals: Vec<_> = cells.iter().filter_map(|&(p, r)| (region == 0 || region == r).then_some(p)).collect();
+    world.site_path(start, &goals)
 }
 
 //优先专床和公床，紧急时借用空床。已经在营地休养的人只在有床时搬动。
 fn destination(world: &mut GameWorld, i: usize, j: usize, start: IVec3) -> Option<(Option<u32>, IVec3, Vec<IVec3>)> {
-    //救援者出发时会释放自己的床，试算时就可以把它留给伤员。
+    //换人时沿用前一位救援者预订的床，叫醒同伴时也可用他即将释放的床。
     let rescuer = &world.citizens[i];
-    let releasing = matches!(rescuer.task, CitizenTask::SeekBed { .. } | CitizenTask::Sleep { .. })
-        .then_some(rescuer.id);
+    let releasing = world.citizens[j].rescue_reserved_by.or_else(||
+        matches!(rescuer.task, CitizenTask::SeekBed { .. } | CitizenTask::Sleep { .. }).then_some(rescuer.id));
     if let Some((id, cell, path)) = super::available_bed(world, start, j, false, releasing) {
         return Some((Some(id), cell, path));
     }
@@ -31,7 +59,7 @@ fn destination(world: &mut GameWorld, i: usize, j: usize, start: IVec3) -> Optio
 //确认救援者仍持有此人的预约，防止取消后接走已经康复的居民。
 fn patient(world: &GameWorld, i: usize, id: u32) -> Option<usize> {
     let c = &world.citizens[i];
-    world.citizens.iter().position(|p| p.id == id && p.owner == c.owner && p.is_incapacitated()
+    world.citizen_index_if(id, |p| p.owner == c.owner && p.is_incapacitated()
         && p.rescue_reserved_by == Some(c.id))
 }
 
@@ -87,10 +115,10 @@ pub(crate) fn reroute_rescue(world: &mut GameWorld, i: usize) {
         if stage == 1 {
             if carry(world, i, j, bed_id) { return; }
         } else {
-            let goals = adjacent_or_self_cells(&world.terrain, world.citizens[j].cell_pos());
             let start = world.citizens[i].cell_pos();
             release_bed(world, i, bed_id);
-            if let Some(path) = find_path_to_any(&world.terrain, start, &goals)
+            let cells = approach_cells(world, world.citizens[j].cell_pos());
+            if let Some(path) = approach_path(world, start, &cells)
                 && let Some((bed_id, dest_cell, _)) = destination(world, i, j, path.last().copied().unwrap_or(start))
             {
                 if let Some(id) = bed_id {
@@ -137,7 +165,7 @@ pub(crate) fn step_citizen_rescue(world: &mut GameWorld, i: usize, dt: f32) {
     let start = world.citizens[i].cell_pos();
     let bed = bed_id.and_then(|id| reserved_bed(world, i, id, dest_cell));
     let reached = if stage == 0 {
-        (world.citizens[j].cell_pos() - start).abs().max_element() <= 1
+        can_pick_up(world, start, world.citizens[j].cell_pos())
     } else if let Some(fi) = bed {
         world.installation_stands(&world.furniture[fi]).contains(&start)
     } else {

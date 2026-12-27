@@ -99,11 +99,11 @@ impl GameWorld {
             "town_founding" if tier == 0 => self.post_town_choice(owner, Some(previous)),
             "hearth_choice_generator" if tier == 1 => self.post_town_choice(owner, Some(previous)),
             "shrine_choice_generator" if tier == 2 => self.post_town_choice(owner, Some(previous)),
-            "town_founding" | "hearth_choice_generator" | "shrine_choice_generator" => {}
             "hearth_foreshadow_gift" => self.give_hearth_gift(owner),
             "delay_before_hearth_choice" if tier == 1 => self.wait_hearth_check(owner),
             "delay_before_shrine_choice" if tier == 2 => self.wait_for_town(owner, TownStep::ShrineExplanation, 48.0),
-            "delay_before_hearth_choice" | "delay_before_shrine_choice" => {}
+            "town_founding" | "hearth_choice_generator" | "shrine_choice_generator"
+            | "delay_before_hearth_choice" | "delay_before_shrine_choice" => {}
             "unlock_shrine_recipes" => {
                 let ids = self.town_trials(owner).monument_recipes.clone();
                 if self.unlock_recipes_for(owner, ids)

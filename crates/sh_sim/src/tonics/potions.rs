@@ -45,7 +45,7 @@ impl GameWorld {
     pub(crate) fn resolve_appearance(&mut self, owner: u8, id: Option<u32>) {
         if !self.appearance_pending(owner) { return; }
         if let Some(id) = id {
-            let Some(i) = self.citizens.iter().position(|c| c.id == id && c.potion_target(owner)) else { return };
+            let Some(i) = self.citizen_index_if(id, |c| c.potion_target(owner)) else { return };
             let roll = self.next_rand_u32() as usize;
             let c = &mut self.citizens[i];
             let old = c.appearance_id;
@@ -123,8 +123,7 @@ impl GameWorld {
                     let dance = [CelebrationAction::EmoteDanceHandsup, CelebrationAction::EmoteDanceShuffle,
                         CelebrationAction::EmoteDanceThemonkey][self.next_rand_u32() as usize % 3];
                     let c = &mut self.citizens[i];
-                    let catalog = &resources.vanilla.as_ref().unwrap().traits_thoughts;
-                    let def = catalog.get_thought(catalog.find_thought(thought).unwrap());
+                    let def = resources.thoughts().thought(thought).unwrap();
                     crate::survival::add_defined_thought(c, def, def.duration_hours.unwrap());
                     c.food_energy = f32::from(*calories);
                     c.task = CitizenTask::Dance { duration: resources.construction_rules().completion.durations[dance as usize] };

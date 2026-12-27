@@ -137,10 +137,15 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     state.ui_state.blueprint_problem = None;
     state.ui_state.preparation = None;
     if state.embark.supplies.is_some() || state.embark.roster.iter().any(|m| m.prepared) {
-        state.embark = sh_sim::EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale);
+        state.embark = sh_sim::EmbarkConfig::new(state.embark.world_seed, state.settings.default_colony_scale, &db.vanilla);
         state.ui_state.selected_roster_idx = 0;
     } else if state.embark.kingdom_profile.is_some() || state.embark.biome.slot >= 3 {
         state.embark.select_kingdom(sh_sim::KingdomKind::Ascendancy as usize, &db.vanilla, false);
+    } else if db.vanilla.loadout(state.embark.kingdom as u8, None, &state.embark.loadout_key).is_none() {
+        //只有重载移除了当前物资包时才重选，保留已选王国和名册。
+        let pack = &db.vanilla.loadouts(state.embark.kingdom as u8, None)[0];
+        log::warn!(target: "mods", "模组重载移除了物资包 {}，已选择 {}", state.embark.loadout_key, pack.key);
+        state.embark.set_loadout(&pack.key);
     }
     state.ui_state.mp_join_kingdom = 0;
     state.embark.map_options.clear();

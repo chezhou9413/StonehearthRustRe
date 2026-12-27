@@ -75,7 +75,7 @@ impl GameWorld {
         let ladder = &self.standalone_ladders[index];
         let Some(worker) = ladder.reserved_by else { return; };
         let id = ladder.id;
-        let current = self.citizens.iter().position(|c| c.id == worker && matches!(c.build_stand(),
+        let current = self.citizen_index_if(worker, |c| matches!(c.build_stand(),
             Some((BuildWorkKind::BuildStandaloneLadder { ladder_id, .. }
                 | BuildWorkKind::TeardownStandaloneLadder { ladder_id, .. }, _)) if ladder_id == id));
         if let Some(i) = current { crate::scheduler::interrupt_citizen_task(self, i, false); }

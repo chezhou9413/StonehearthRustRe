@@ -121,13 +121,13 @@ impl GameWorld {
         let kingdom = &data.kingdoms[origin as usize];
         if let Some(rules) = &kingdom.customs {
             let key = &rules.founding[usize::from(kingdom.biome != self.biome)];
-            crate::survival::add_defined_thought(c, catalog.get_thought(catalog.find_thought(key).unwrap()), 168.0);
+            crate::survival::add_defined_thought(c, catalog.thought(key).unwrap(), 168.0);
         }
         if let Some(keys) = &spec.care_thoughts {
             for (slot, key) in keys.iter().enumerate() {
-                if let Some(id) = catalog.find_thought(key) {
+                if let Some(def) = catalog.thought(key) {
                     for _ in initial[slot]..child.adult[slot] {
-                        crate::survival::add_defined_thought(c, catalog.get_thought(id), 24.0);
+                        crate::survival::add_defined_thought(c, def, 24.0);
                     }
                 }
             }

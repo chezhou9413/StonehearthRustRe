@@ -88,7 +88,7 @@ impl GameWorld {
         let mut loot = Vec::new();
         let mut thieves = std::mem::take(&mut self.campaigns.titan.thieves);
         thieves.retain(|&(id, at)| {
-            let Some(i) = self.hostiles.iter().position(|h| h.id == id) else { return false };
+            let Some(i) = self.hostiles.index_of(id) else { return false };
             if at > now || self.awaiting_departure(i, self.hostiles[i].target_town.unwrap()) { return true; }
             let h = self.hostiles.swap_remove(i);
             self.enemy_memory.remove(&h.id);

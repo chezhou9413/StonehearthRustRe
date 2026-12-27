@@ -44,6 +44,7 @@ impl GameWorld {
     //出现散货或重新开放货位时，通知本城可搬运的闲工。
     pub(crate) fn request_hauling(&mut self, owner: u8) {
         self.labor_requests[owner as usize].haul += 1;
+        self.next_haul_review = 0;
     }
 
     //同一城镇、同一职业的一批变化只发一次通知。

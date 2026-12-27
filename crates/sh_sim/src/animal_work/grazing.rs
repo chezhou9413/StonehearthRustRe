@@ -70,12 +70,13 @@ impl LivestockAnimal {
         let cell = pos.floor().as_ivec3();
         //投喂点被搬空或两侧重新通行时，按当前能吃到的实物扣除一份。
         if self.eating() {
-            if let Some(index) = zone.feed_piles.iter().position(|f| f.near(cell)) {
-                if self.anim_time < stats.bite_seconds * f32::from(def.eat_loops) { return; }
+            if let Some(index) = zone.feed_piles.iter().position(|f| f.near(cell) && f.accessible(terrain)) {
+                let food = zone.feed_piles[index].food(def);
+                if self.anim_time < stats.bite_seconds * f32::from(food.eat_loops) { return; }
                 zone.feed_piles[index].servings -= 1;
                 if zone.feed_piles[index].servings == 0 { zone.feed_piles.remove(index); }
                 let was_malnourished = self.calories <= stats.malnourished;
-                self.calories = (self.calories + def.calorie_gain).min(stats.max_calories);
+                self.calories = (self.calories + food.calorie_gain).min(stats.max_calories);
                 self.care(resources, was_malnourished, false);
                 self.stop_for(HerdAction::Roam);
                 self.idle_timer = 1.0;
@@ -90,12 +91,12 @@ impl LivestockAnimal {
             self.idle_timer = 0.0;
         }
         //走向饲料时若旧路径终点不再靠近当前饲料堆，清除路径重选。
-        if self.path.back().is_some_and(|&end| !zone.feed_piles.iter().any(|f| f.near(end))) {
+        if self.path.back().is_some_and(|&end| !zone.feed_piles.iter().any(|f| f.near(end) && f.accessible(terrain))) {
             self.path.clear();
             self.idle_timer = 0.0;
         }
         if !self.path.is_empty() || self.idle_timer > 0.0 { return; }
-        if let Some(food) = zone.feed_piles.iter().find(|f| f.near(cell)) {
+        if let Some(food) = zone.feed_piles.iter().find(|f| f.near(cell) && f.accessible(terrain)) {
             let delta = food.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - pos;
             self.yaw = delta.x.atan2(delta.z);
             self.stop_for(HerdAction::Eating);
@@ -103,7 +104,7 @@ impl LivestockAnimal {
         }
         //一次栏内寻路即可选择可达的饲料堆，不让牲畜为了绕路跑到牧场外面。
         let mut goals = Vec::new();
-        for food in &zone.feed_piles {
+        for food in zone.feed_piles.iter().filter(|f| f.accessible(terrain)) {
             goals.extend(adjacent_or_self_cells(terrain, food.cell).into_iter().filter(|&p| zone.contains(p)));
         }
         if !goals.is_empty()
@@ -152,7 +153,7 @@ impl GameWorld {
         let a = &mut self.livestock[i];
         if a.hp == 0 { return; }
         if let HerdAction::AwaitingChange(who) = a.activity {
-            if self.citizens.iter().any(|c| c.id == who && c.job == crate::JobId::Shepherd
+            if self.citizens.by_id(who).is_some_and(|c| c.job == crate::JobId::Shepherd
                 && matches!(c.task, crate::CitizenTask::CollectTool(_) | crate::CitizenTask::Promoting { .. }))
             {
                 return;

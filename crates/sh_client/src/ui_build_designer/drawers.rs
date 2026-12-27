@@ -35,9 +35,7 @@ impl<'a> FixtureChoices<'a> {
             let (workers, level) = world.job_staff_stats(owner, job);
             if workers == 0 { continue; }
             for recipe in world.workshop_recipes(owner, job).filter(|r| r.min_level <= level) {
-                if let Some(item) = recipe.building_product(&world.resources) {
-                    craftable[item.0 as usize] = true;
-                }
+                craftable[recipe.primary_item().0 as usize] = true;
             }
         }
         Self { supply, craftable }

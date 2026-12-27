@@ -394,6 +394,11 @@ impl Plan {
         cell.cmpge(lo).all() && cell.cmple(hi).all() && self.cells.contains_key(&cell)
     }
 
+    //批量检查仓位时可以直接遍历预留格，不必对每格重查整座工地。
+    pub(crate) fn protected_cells(&self) -> impl ExactSizeIterator<Item = IVec3> + '_ {
+        self.cells.keys().copied()
+    }
+
     //清障时保留砌块下标，方便识别道路。地基挖好后再计算完整的结构依赖。
     pub(crate) fn reserve_footprint(&mut self, voxels: &[SiteVoxel], cells: impl Iterator<Item = IVec3>) {
         self.request_workers = true;

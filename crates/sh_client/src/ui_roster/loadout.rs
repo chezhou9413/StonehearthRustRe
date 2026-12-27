@@ -146,13 +146,12 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
             actions.small_click = true;
         }
         let packs = assets.vanilla.loadouts(embark.kingdom as u8, embark.kingdom_profile);
-        if !packs.iter().any(|p| p.key == embark.loadout_key) { embark.set_loadout(&packs[0].key); }
         ui.push_id(embark.kingdom_slot(), |ui| {
             sh_scrolling_child(ui, stage.rect(90.0, 188.0, 980.0, 720.0), |ui| {
                 list(ui, tex, assets, packs, embark, actions);
             });
         });
-        let selected = packs.iter().find(|p| p.key == embark.loadout_key).unwrap();
+        let selected = embark.selected_loadout(&assets.vanilla);
         details(ui, &stage, tex, assets, embark, selected);
         if preparation::button(ui, tex, assets, stage.rect(1220.0, 960.0, 410.0, 66.0), "prepare_carefully.goods") {
             let draft = embark.supplies.clone().unwrap_or_else(|| sh_sim::embark::Supplies::from_pack(selected, &assets.resources));

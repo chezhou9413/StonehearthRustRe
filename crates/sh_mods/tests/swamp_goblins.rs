@@ -31,7 +31,7 @@ fn frog_meal(config: ModConfig) -> Result<(), Box<dyn std::error::Error>> {
     assert!(db.mod_issues.is_empty(), "{:#?}", db.mod_issues);
     check_storage(&db);
     let food = db.resources.find("swamp_goblins:food:frog_jerky").ok_or("蛙肉干未加载")?;
-    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 1), db.resources.clone(), db.crops.clone());
+    let mut world = GameWorld::menu_world(&EmbarkConfig::new(17, 1, &db.vanilla), db.resources.clone(), db.crops.clone());
     world.is_camp_placed = true;
     let mut runtime = ModRuntime::load(&db);
     runtime.fire_world_init(&mut world);
@@ -85,7 +85,7 @@ fn swamp_goblins_world() -> Result<(), Box<dyn std::error::Error>> {
     }
     let golem = db.resources.find("swamp_goblins:monsters:golems:firefly_golem").ok_or("萤火虫魔像未加载")?;
     assert!(db.resources.get(golem).meta.golem.is_some());
-    let mut cfg = EmbarkConfig::new(1702, 5);
+    let mut cfg = EmbarkConfig::new(1702, 5, &db.vanilla);
     let kingdom = db.vanilla.ecology.kingdoms.iter().map(|k| &k.kingdom_uri)
         .chain(db.vanilla.kingdoms.iter().map(|k| &k.id))
         .position(|id| id == "swamp_goblins:kingdoms:firefly_clan").ok_or("缺少萤火虫氏族")?;
@@ -104,7 +104,7 @@ fn swamp_goblins_world() -> Result<(), Box<dyn std::error::Error>> {
     SessionCatalog::capture(&db.resources, &db.crops).check(&peer.resources, &peer.crops)?;
     let packet = sh_net::server::build_full_snapshot(&world);
     let client = sh_net::client::apply_world_snapshot(serde_json::from_slice(&serde_json::to_vec(&packet)?)?,
-        peer.resources.clone(), peer.crops.clone())?;
+        peer.resources, peer.crops)?;
     assert_eq!(client.biome, world.biome);
     assert_eq!(client.citizens.len(), world.citizens.len());
     println!("{} 个模组，{} 件物品，{} 种作物，{} 张配方，{} 名居民落营",

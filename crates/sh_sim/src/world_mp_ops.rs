@@ -1,4 +1,4 @@
-use sh_assets::i18n as lang;
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec2, IVec3, Vec3};
 
 use crate::crafting::CraftOrderMode;
@@ -170,7 +170,8 @@ impl GameWorld {
     pub fn guest_roster(&self, owner: u8, seed: u32) -> EmbarkConfig {
         let profile = self.players.iter().find(|p| p.player_id == owner).and_then(|p| p.kingdom_profile);
         let mut party = EmbarkConfig::guest(seed, self.mp_settings.starting_population,
-            self.player_kingdom(owner), profile, self.resources.vanilla.as_deref());
+            self.player_kingdom(owner), profile, self.resources.vanilla.as_deref()
+                .expect_text("sim.world_mp_ops.lack_definition_starting_material"));
         party.biome = self.biome;
         party.game_mode = self.game_mode;
         party
@@ -183,12 +184,15 @@ impl GameWorld {
             .ok_or(lang::tr("sim.world_mp_ops.camps_place_current_player"))?;
         let kingdom = player.kingdom();
         let hearth = self.camp_hearth_cell(cell, turns)?;
-        let data = self.resources.vanilla.as_deref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
-        if !data.loadouts(player.kingdom_idx, player.kingdom_profile).iter().any(|p| p.key == key)
-            || supplies.as_ref().is_some_and(|s| !s.valid(&self.resources)) {
-            return Err(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current"));
+        let resources = self.resources.clone();
+        let data = resources.vanilla.as_deref().ok_or(lang::tr("sim.world_mp_ops.lack_definition_starting_material"))?;
+        let pack = data.loadout(player.kingdom_idx, player.kingdom_profile, key)
+            .filter(|_| supplies.as_ref().is_none_or(|s| s.valid(&resources)))
+            .ok_or(lang::tr("sim.world_mp_ops.selection_starters_does_belong_current"))?;
+        if members.len() != self.mp_settings.starting_population.clamp(EmbarkConfig::SIZES[0], EmbarkConfig::SIZES[2]) {
+            return Err(lang::tr("sim.embark.s_match_number_starters"));
         }
-        let mut party = EmbarkConfig::new(self.world_seed, self.mp_settings.starting_population);
+        let mut party = EmbarkConfig::settings(self.world_seed);
         party.kingdom = kingdom;
         party.kingdom_profile = player.kingdom_profile;
         party.replay_guest(members, data, self.resources.embark_editor)?;
@@ -197,7 +201,6 @@ impl GameWorld {
             p.is_camp_placed = true;
             p.camp_center = camp.to_array();
         }
-        let resources = self.resources.clone();
         self.town_mut(owner).init_kingdom_crops(&resources, kingdom, party.kingdom_profile);
         self.town_mut(owner).last_daily_report_day = self.calendar.total_day();
         self.exclude_camp_scenery(cell);
@@ -207,7 +210,7 @@ impl GameWorld {
         for (member, pos) in party.roster.iter().zip(positions) {
             self.spawn_member_at(owner, pos, member);
         }
-        self.seed_starting_pack_for_town(owner, kingdom, key, first, supplies.as_ref());
+        self.seed_starting_pack_for_town(owner, data, pack, first, supplies.as_ref());
         self.refresh_terrain_visibility();
         self.discover_scenery();
         self.start_town_story(owner);
@@ -393,7 +396,7 @@ impl GameWorld {
                 for i in 0..self.citizens.len() {
                     let c = &self.citizens[i];
                     if c.owner == target {
-                        let stamina = self.benefits_at(0, c.job, c.job_level).battle.stamina;
+                        let stamina = self.career_benefits(0, c.job, c.job_level, &c.job_levels_history).battle.stamina;
                         let c = &mut self.citizens[i];
                         for job in JobId::crafters(&self.resources) {
                             if c.highest_level_for(job) > 0 { known_crafters.push(job); }
@@ -568,8 +571,11 @@ impl GameWorld {
             PlayerCommand::PlaceStandaloneLadder { hit_cell, normal_xz } => {
                 self.place_standalone_ladder(sender, IVec3::from_array(hit_cell), IVec2::from_array(normal_xz));
             }
+            PlayerCommand::HaulTownItems => {
+                self.mark_loose_items(sender, None);
+            }
             PlayerCommand::LootItemsRect { a, b } => {
-                self.loot_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
+                self.mark_loose_items(sender, Some((IVec2::from_array(a), IVec2::from_array(b))));
             }
             PlayerCommand::LootItem { id } => {
                 if let Some(i) = self.dropped_items.index_of(id) && self.dropped_items[i].can_loot_directly()
@@ -602,7 +608,7 @@ impl GameWorld {
                 self.cycle_arrows(sender, citizen_id, accessory, from);
             }
             PlayerCommand::SetCitizenRace { citizen_id, race_idx } => {
-                if self.citizens.iter().any(|c| c.id == citizen_id && c.owner == sender && c.golem.is_none())
+                if self.citizens.by_id(citizen_id).is_some_and(|c| c.owner == sender && c.golem.is_none())
                     && self.resources.vanilla.as_ref().is_some_and(|v| v.races.playable(CitizenRace::from_index(race_idx)))
                 {
                     self.set_citizen_race(citizen_id, CitizenRace::from_index(race_idx));
@@ -612,7 +618,7 @@ impl GameWorld {
             PlayerCommand::SetEquipmentRole { citizen_id, role } => self.set_equipment_role(sender, citizen_id, role),
             PlayerCommand::SelectGear { citizen_id, slot, kind } => self.select_gear(sender, citizen_id, slot, kind),
             PlayerCommand::SetCitizenOutfit { citizen_id, outfit_idx } => {
-                if self.citizens.iter().any(|c| c.id == citizen_id && c.owner == sender && c.golem.is_none())
+                if self.citizens.by_id(citizen_id).is_some_and(|c| c.owner == sender && c.golem.is_none())
                     && let Some(&style) = OutfitStyle::ALL.get(outfit_idx as usize)
                     && !matches!(style, OutfitStyle::Winter | OutfitStyle::Northern)
                 {
@@ -626,7 +632,7 @@ impl GameWorld {
             PlayerCommand::RenameCitizen { citizen_id, name } => {
                 let name = name.trim();
                 if !name.is_empty() && name.chars().count() <= 40 && !name.chars().any(char::is_control)
-                    && let Some(c) = self.citizens.iter_mut().find(|c| c.owner == sender && c.id == citizen_id)
+                    && let Some(c) = self.citizens.by_id_mut(citizen_id).filter(|c| c.owner == sender)
                 {
                     c.name = name.to_owned();
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -635,8 +641,7 @@ impl GameWorld {
             PlayerCommand::RenameBuilding { site_id, name } => {
                 let name = name.trim();
                 if !name.is_empty() && name.chars().count() <= 28 && !name.chars().any(char::is_control)
-                    && let Some(site) = self.buildings.iter_mut().find(|s| s.owner == sender && s.id == site_id
-                        && s.phase != crate::ConstructionPhase::Demolishing)
+                    && let Some(site) = self.building_mut(site_id).filter(|s| s.owner == sender && s.phase != crate::ConstructionPhase::Demolishing)
                 {
                     site.name = name.to_owned();
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -663,14 +668,14 @@ impl GameWorld {
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
             }
             PlayerCommand::SetCitizenWorkOrders { citizen_id, haul, mine, build, job } => {
-                if self.citizens.iter().any(|c| c.id == citizen_id && c.owner == sender) {
+                if self.citizens.by_id(citizen_id).is_some_and(|c| c.owner == sender) {
                     self.set_citizen_work_orders(citizen_id, WorkOrderFlags { haul, mine, build, job });
                 }
             }
-            PlayerCommand::EnqueueCraft { job_idx, recipe_id, maintain, count } => {
+            PlayerCommand::EnqueueCraft { job_idx, recipe_id, maintain, count, front } => {
                 if let Some(job) = JobId::from_index(&self.resources, job_idx) {
                     let mode = if maintain { CraftOrderMode::Maintain(count) } else { CraftOrderMode::Make(count) };
-                    if let Err(reason) = self.queue_with_supplies(sender, job, recipe_id, mode) {
+                    if let Err(reason) = self.queue_with_supplies(sender, job, recipe_id, mode, front) {
                         self.push_bulletin_for(sender, BulletinKind::Info, "i18n(sim.world_mp_ops.submission_plan_submitted)".into(), reason, None, Vec::new());
                     }
                 }
@@ -821,6 +826,7 @@ impl GameWorld {
                 }
             }
             PlayerCommand::HandleBulletin { bulletin_id } => self.handle_bulletin(sender, bulletin_id),
+            PlayerCommand::ClearBulletins { ids } => self.clear_bulletins(sender, ids),
             PlayerCommand::ResolveBulletin { bulletin_id, choice_idx } => {
                 self.resolve_bulletin(sender, bulletin_id, choice_idx);
             }
@@ -872,7 +878,7 @@ impl GameWorld {
                     prop.yaw = crate::WorldProp::yaw_for(turns);
                 }
             }
-            PlayerCommand::BuildingControl { site_id, .. } if !self.buildings.iter().any(|b| b.id == site_id && b.owner == sender) => {},
+            PlayerCommand::BuildingControl { site_id, .. } if !self.building(site_id).is_some_and(|b| b.owner == sender) => {},
             PlayerCommand::BuildingControl { site_id, op } => match op {
                 1 if !self.ceremony_in_building(site_id) => self.start_demolition(site_id),
                 2 | 3 => { let _ = self.restock_building(sender, site_id, op == 3); }
@@ -908,7 +914,7 @@ impl GameWorld {
                     let guests = op == 4 && !self.furniture[index].for_travelers;
                     let assigned = (op == 3 && target_id != 0).then_some(target_id);
                     if let Some(who) = assigned {
-                        if !self.citizens.iter().any(|c| c.id == who && c.owner == sender
+                        if !self.citizens.by_id(who).is_some_and(|c| c.owner == sender
                             && c.race != crate::CitizenRace::Construct) { return; }
                         for other in &mut self.furniture {
                             if other.owner == sender && other.is_bed && other.owner_citizen == Some(who) {
@@ -954,7 +960,7 @@ impl GameWorld {
             PlayerCommand::ReleasePet { animal_id } => self.release_pet(sender, animal_id),
             PlayerCommand::AllowTaming { citizen_id, enabled } => {
                 if self.trapping_rules().allowed_pets.is_some()
-                    && let Some(i) = self.citizens.iter().position(|c| c.id == citizen_id && c.owner == sender
+                    && let Some(i) = self.citizen_index_if(citizen_id, |c| c.owner == sender
                         && c.job == crate::JobId::Trapper && self.job_benefits(c).tame_chance > 0.0) {
                     self.citizens[i].avoid_taming = !enabled;
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -965,7 +971,7 @@ impl GameWorld {
             }
             PlayerCommand::ChooseTitle { citizen_id, choice } => self.choose_title(sender, citizen_id, choice),
             PlayerCommand::AllowTraining { citizen_id, enabled } => {
-                if let Some(c) = self.citizens.iter_mut().find(|c| c.id == citizen_id && c.owner == sender)
+                if let Some(c) = self.citizens.by_id_mut(citizen_id).filter(|c| c.owner == sender)
                     && self.resources.activities.training.values().any(|t| t.jobs.contains_key(c.job.alias(&self.resources))) {
                     c.avoid_training = !enabled;
                     self.rev_world_state = self.rev_world_state.wrapping_add(1);
@@ -1104,8 +1110,8 @@ impl GameWorld {
                     self.request_workshop(sender, job);
                 }
             }
-            PlayerCommand::SetRescue { citizen_id, requested } => {
-                crate::survival_tasks::request_rescue(self, sender, citizen_id, requested);
+            PlayerCommand::SetRescue { citizen_id, requested, rescuer_id } => {
+                crate::survival_tasks::request_rescue(self, sender, citizen_id, requested, rescuer_id);
             }
             PlayerCommand::SetAutoRescue { enabled } => self.town_mut(sender).auto_rescue = enabled,
         }

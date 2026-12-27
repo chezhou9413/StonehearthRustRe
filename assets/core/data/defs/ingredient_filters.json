@@ -1,0 +1,14 @@
+{
+  "stockpile": {
+    "cooking_ingredients": {
+      "categories": {
+        "sausage": {
+          "ordinal": 3.1,
+          "display_name": "i18n(stonehearth:entities.food.sausage.display_name)",
+          "icon": "/stonehearth/entities/food/sausage/sausage.png",
+          "filter": "sausage cooking_ingredient"
+        }
+      }
+    }
+  }
+}

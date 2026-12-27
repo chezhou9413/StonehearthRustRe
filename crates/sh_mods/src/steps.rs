@@ -18,7 +18,7 @@ pub(super) struct Transition {
 impl Transition {
     //只允许在已经送达原料且本步骤倒计时结束的回调中选择分支。
     pub fn new(w: &GameWorld, owner: u8, actor: u32, ns: &str) -> Option<Self> {
-        let c = w.citizens.iter().find(|c| c.id == actor && c.owner == owner)?;
+        let c = w.citizens.by_id(actor).filter(|c| c.owner == owner)?;
         let CitizenTask::ModWork { slot, remaining: 0, activity } = c.task else { return None };
         if w.resources.native.hooks(Point::Work)[slot].namespace != ns { return None; }
         Some(Self { actor, slot, next: activity.step_index + 1, point: activity.waypoint, moved: false, abort: false })

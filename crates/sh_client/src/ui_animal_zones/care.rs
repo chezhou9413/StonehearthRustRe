@@ -94,12 +94,12 @@ fn cached<T: Copy + Send + Sync + 'static>(ctx: &egui::Context, world: &GameWorl
 pub(super) fn feeding(ctx: &egui::Context, world: &GameWorld, p: &PastureZone) -> (String, Option<Link>) {
     let Some(def) = p.definition(&world.resources) else { return (lang::tr("ui.animal_zones.select_animal_see_feed_needs").into(), None) };
     let Some(feed) = def.feed_resource else { return (lang::tr("ui.animal_zones.feed_definition_available").into(), None) };
-    let name = &world.resources.get(feed).display_name;
-    if let Some((worker, task)) = world.citizens.iter().filter(|c| c.owner == p.owner).find_map(|c| match c.task {
-        CitizenTask::AnimalWork(w) if w.fetching_feed_for(p.id) => Some((c, lang::tr("ui.animal_zones.lead"))),
-        CitizenTask::TendPasture { pasture_id, .. } if pasture_id == p.id => Some((c, lang::tr("ui.animal_zones.delivery"))),
+    if let Some((worker, kind, task)) = world.citizens.iter().filter(|c| c.owner == p.owner).find_map(|c| match c.task {
+        CitizenTask::AnimalWork(w) if w.fetching_feed_for(p.id) => Some((c, w.feed_pickup()?.0, lang::tr("ui.animal_zones.lead"))),
+        CitizenTask::TendPasture { pasture_id, .. } if pasture_id == p.id => Some((c, c.carrying?, lang::tr("ui.animal_zones.delivery"))),
         _ => None,
     }) {
+        let name = &world.resources.get(kind).display_name;
         let step = worker.animal_progress(world).map_or_else(String::new, |p| format!(" {:.0}%", p * 100.0));
         return (format!("{name} · {}{task}{step}", worker.name), Some(Link::Worker(lang::tr("ui.animal_zones.find_shepherd"), worker.pos, worker.id)));
     }
@@ -110,6 +110,12 @@ pub(super) fn feeding(ctx: &egui::Context, world: &GameWorld, p: &PastureZone) -
     let key = egui::Id::new(("pasture_feed", world.world_seed, p.owner, p.id, feed, p.feed_piles.len(), p.feed_portions(),
         hungry, town.town_alert, town.work_enabled.job));
     let access = cached(ctx, world, key, || world.feed_access(p, feed));
+    let name = if def.feeds.len() > 1 { lang::tr("ui.animal_zones.compatible_feed") }
+        else { &world.resources.get(feed).display_name };
+    if hungry != 0 && !access.needs_delivery && let Some(animal) = waiting.clone().next() {
+        return (lang::trf("ui.animal_zones.grazing", &[format_args!("{}", p.feed_portions())]),
+            Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_hungry_animals"), Vec3::from_array(animal.pos))));
+    }
     if let Some(pos) = access.blocked_animal.filter(|_| access.workers > 0) {
         return (lang::tr("ui.animal_zones.shepherds_t_reach_animals_missing").into(), Some(Link::Locate(lang::tr("ui.animal_zones.we_ll_locate_isolated_animals"), pos)));
     }
@@ -143,7 +149,7 @@ pub(super) fn feeding(ctx: &egui::Context, world: &GameWorld, p: &PastureZone) -
             Some(Link::Worker(lang::tr("ui.animal_zones.find_shepherd"), c.pos, c.id)));
     }
     let status = if access.reachable < stock { lang::trf("ui.animal_zones.serviceable_bag", &[format_args!("{name}"), format_args!("{}", access.reachable), format_args!("{stock}")]) }
-        else { lang::trf("ui.animal_zones.accessible_bag_every_bag_grandpa", &[format_args!("{name}"), format_args!("{stock}"), format_args!("{}", def.feed_servings)]) };
+        else { lang::trf("ui.animal_zones.accessible_bag_every_bag_grandpa", &[format_args!("{name}"), format_args!("{stock}"), format_args!("{}", access.stock_portions)]) };
     let focus = if let Some(a) = animals.clone().find(|a| a.stray || a.following()) {
         Some(Link::Locate(lang::tr("ui.animal_zones.livestock_outside_locator"), Vec3::from_array(a.pos)))
     } else if let Some(a) = waiting.min_by(|a, b| a.calories.total_cmp(&b.calories)) {
@@ -196,7 +202,6 @@ pub(super) fn patrol(ctx: &egui::Context, world: &GameWorld, z: &TrappingZone, c
             return (lang::tr("ui.animal_zones.we_ll_try_again_later").into(), Some(Link::Locate(lang::tr("ui.animal_zones.positioning_blocked"), center(cell))));
         }
         PatrolAccess::InventoryFull => return (lang::tr("ui.animal_zones.warehouse_s_full_we_ll").into(), Some(Link::Stock)),
-        PatrolAccess::Waiting => {}
         PatrolAccess::NoSpace => {
             let status = if z.trap_timer > 0.0 {
                 lang::trf("ui.animal_zones.position_available_now_review_hours", &[format_args!("{:.1}", z.trap_timer)])
@@ -205,7 +210,7 @@ pub(super) fn patrol(ctx: &egui::Context, world: &GameWorld, z: &TrappingZone, c
             };
             return (status, link);
         }
-        PatrolAccess::Ready => {}
+        PatrolAccess::Waiting | PatrolAccess::Ready => {}
     }
     if let Some(p) = z.pending_trap {
         return (lang::tr("ui.animal_zones.waiting_catcher_lay_out_trap").into(), Some(Link::Locate(lang::tr("ui.animal_zones.positioning_layout"), center(p))));

@@ -127,6 +127,11 @@ impl RunningState {
         self.audio.play_ui(SfxKind::UiCancel);
     }
 
+    //按暂停键恢复时直接读取房主同步的倍率。
+    pub(super) fn toggle_playback(&mut self) {
+        self.set_playback_speed(if self.world.paused { self.world.time_scale } else { 0.0 });
+    }
+
     //暂停不改变倍率，任一正数档位会恢复模拟。
     pub(super) fn set_playback_speed(&mut self, speed: f32) {
         let was_paused = self.world.paused;
@@ -241,7 +246,7 @@ impl RunningState {
                 let editing = self.ui_state.editing_draft(self.tool, self.selected);
                 let selection = editing && self.tool == ToolMode::Select;
                 let priority = match key {
-                    BuildKey::Undo | BuildKey::Redo if !editing => continue,
+                    BuildKey::Undo | BuildKey::Redo | BuildKey::Level(_) if !editing => continue,
                     BuildKey::DeleteFixture if !selection || draft.selected_fixtures.is_empty() => continue,
                     BuildKey::Search if self.ui_state.custom_build.drawers.is_empty() => continue,
                     BuildKey::Rotate(_) => continue,
@@ -259,7 +264,6 @@ impl RunningState {
                         2
                     }
                     BuildKey::Remove if self.tool != ToolMode::BuildRemove && (!editing || draft.is_empty()) => continue,
-                    BuildKey::Level(_) if !editing => continue,
                     _ => 1,
                 };
                 if best.is_none_or(|(rank, _)| priority > rank) { best = Some((priority, key)); }
@@ -318,7 +322,9 @@ impl RunningState {
         if self.ui_state.show_furniture_panel && self.world_input_enabled() && !self.editing_text()
             && CAMERA.iter().any(|&r| matches!(r.3, Command::Held(_)) && self.settings.matches_key(r, &combo)) {
             if !repeat {
-                self.keys_down.insert(code, self.settings.held_actions(code, self.modifiers, false));
+                let actions = self.settings.held_actions(code, self.modifiers, false);
+                if actions.contains(&Hold::Drag) { self.begin_camera_drag(code); }
+                self.keys_down.insert(code, actions);
             }
             return true;
         }
@@ -414,7 +420,7 @@ impl RunningState {
                 } else { return false; }
             }
             Some(crate::ui::SelectedTarget::Citizen(id)) if matches(Command::PackGolem)
-                && self.world.citizens.iter().any(|c| c.id == id && c.owner == owner && c.golem.is_some()) => {
+                && self.world.citizens.by_id(id).is_some_and(|c| c.owner == owner && c.golem.is_some()) => {
                 super::dispatch_player_command(self, sh_sim::PlayerCommand::UndeployGolem { citizen_id: id });
                 self.selected = None;
             }
@@ -442,10 +448,7 @@ impl RunningState {
         });
         let Some(row) = row else {
             let actions = self.settings.held_actions(code, self.modifiers, false);
-            if actions.contains(&Hold::Drag) {
-                if !self.pointer_in_world() { return; }
-                self.clear_marquee();
-            }
+            if actions.contains(&Hold::Drag) { self.begin_camera_drag(code); }
             self.keys_down.insert(code, actions);
             return;
         };
@@ -472,6 +475,7 @@ impl RunningState {
             Command::Menu(menu) => self.command_menu(menu),
             Command::Alert => self.toggle_town_alert(),
             Command::Walk => self.enter_walk(),
+            Command::Speed(0) => self.toggle_playback(),
             Command::Speed(speed) => self.set_playback_speed(f32::from(speed)),
             Command::BuildingView => self.ui_state.vision.cycle_buildings(),
             Command::Underground => self.ui_state.vision.toggle_underground(None),

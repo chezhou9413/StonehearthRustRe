@@ -64,9 +64,11 @@ impl GameWorld {
     //第一层包含空事件。第二层只在符合活动数量要求的分支之间抽签。
     fn choose_wild(&mut self, owner: u8, rules: &Rules, worth: u32) {
         let [mut basic, mut advanced, empty] = rules.weights;
-        //原版天数读取世界日历，军力和财富才按遭遇所属的城镇计算。
-        if self.encounter_days() < rules.days && self.town_military_strength(owner) < rules.military { basic = 0; }
-        if worth < rules.worth { advanced = 0; }
+        //财富不能单独解锁高级威胁，游荡石魔还需要本城有一定军力和实战经历。
+        let mature = self.calendar.elapsed_days >= rules.days;
+        let armed = self.town_military_strength(owner) >= rules.military;
+        if !mature && !armed { basic = 0; }
+        if !mature || !armed || worth < rules.worth { advanced = 0; }
         let roll = self.loot_count([1, basic + advanced + empty]);
         if roll > basic + advanced { return; }
         let biome = &self.resources.biomes[self.biome.slot as usize].id;
@@ -75,6 +77,7 @@ impl GameWorld {
             if site.biome.as_ref().is_some_and(|(id, required)| (id == biome) != *required)
                 || kingdom.is_some_and(|k| site.excluded_kingdom.as_ref() == Some(&k.id)) { return false; }
             if site.advanced != (roll > basic) { return false; }
+            if kind == Kind::Golem && (!mature || !armed || self.town(owner).raid_number == 0) { return false; }
             let count = match kind {
                 Kind::Crypt => self.enemy_camps.iter().filter(|c| c.owner == owner && c.kind == CampKind::UndeadCrypt).count(),
                 Kind::Wolves | Kind::Alligators | Kind::Golem | Kind::Pack(_) =>
@@ -137,6 +140,7 @@ impl GameWorld {
         let origin = Vec3::from_array(center).floor().as_ivec3();
         let first = self.hostiles.len();
         let Some((wave, _)) = self.form_encounter(owner, origin, &site.groups, 1, &blocked) else { return };
+        if site.fire.is_none() && kind != Kind::Chest { self.mark_raid(owner); }
         let camp = if site.fire.is_some() || kind == Kind::Chest {
             let id = self.place_enemy_camp(owner, CampKind::Wild(kind), kind.label(), center, Vec::new());
             for h in self.hostiles.iter_mut().skip(first) { h.camp_id = Some(id); }
@@ -169,7 +173,8 @@ impl GameWorld {
             delay + left
         });
         if self.tick_count % 5 != 0 { return; }
-        while let Some(i) = self.towns[owner as usize].story.wild.pending.iter().position(|&(_, due)| self.sim_time >= due) {
+        if self.tick_count >= self.town(owner).raid_rest_until
+            && let Some(i) = self.towns[owner as usize].story.wild.pending.iter().position(|&(_, due)| self.sim_time >= due) {
             let (kind, _) = self.towns[owner as usize].story.wild.pending.remove(i);
             self.start_wild(owner, kind, &data);
         }

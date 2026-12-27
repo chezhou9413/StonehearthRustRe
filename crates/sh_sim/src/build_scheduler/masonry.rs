@@ -235,7 +235,7 @@ pub(super) fn finish(world: &mut GameWorld, site_id: u32, idx: usize, worker: us
     }
     site.missing_reason = None;
     for &p in &cells {
-        world.clear_building_cell(index, p);
+        world.excavate_building_cell(index, p, worker);
         world.terrain.add_built_solid(p);
         if kind == BuildVoxelKind::Road { world.terrain.set_road_cell(p + IVec3::Y, true); }
     }

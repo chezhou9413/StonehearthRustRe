@@ -51,7 +51,7 @@ fn diagnose(world: &GameWorld, order: &CraftOrder, recipe: &ResolvedRecipe) -> P
         let shortages = missing(&pending);
         if let Some(row) = shortages.iter().position(|&n| n > 0) {
             let ing = &recipe.ingredients[row];
-            if ing.exact_res.is_some() || ing.candidates.is_some() { progress.help = Some(Help::Gather(row)); }
+            if !ing.currency { progress.help = Some(Help::Gather(row)); }
         } else if missing(&stock.totals).iter().any(|&n| n > 0) {
             progress.text = lang::tr("ui.tutorial.deliveries_queued_orders_cover_materials").to_owned();
             progress.issue = false;
@@ -74,7 +74,7 @@ fn progress(ctx: &Context, world: &GameWorld, order: &CraftOrder, recipe: &Resol
         rev: world.rev_world_state,
         order_id: order.id,
         assigned_to: order.assigned_to,
-        supplies: order.supplies.len() + order.reserve_supplies.len(),
+        supplies: order.supplies.len(),
         products: order.products.len(),
         queue_paused: world.workshops[JobId::Carpenter.index()].paused(0),
         order_paused: order.paused,
@@ -95,16 +95,7 @@ pub(super) fn draw(ui: &mut Ui, world: &GameWorld, order: &CraftOrder, state: &m
     match result.help {
         Some(Help::Gather(row)) => super::gather(ui, world, state, tool, actions, super::Supply::Ingredient(&recipe.ingredients[row])),
         Some(Help::Pickup(target, cell)) if ui.small_button(lang::tr("ui.tutorial.locate_source")).clicked() => {
-            state.activate_tool(tool, ToolMode::Select);
-            actions.select_target = match target {
-                PickupTarget::Ground(id) => Some(SelectedTarget::DroppedItem(id)),
-                PickupTarget::Container(id) => Some(SelectedTarget::Furniture(id)),
-                PickupTarget::Camp => None,
-            };
-            actions.clear_selection = actions.select_target.is_none();
-            actions.focus_pos = Some(cell.as_vec3() + glam::Vec3::splat(0.5));
-            actions.clicked_ui = true;
-            actions.small_click = true;
+            state.focus_pickup(cell, target, tool, actions);
         }
         Some(Help::Roster(id)) if ui.small_button(lang::tr("ui.tutorial.view_assignments")).clicked() => {
             activate(Command::Panel(ManagementPanel::Citizens), state, tool, actions);

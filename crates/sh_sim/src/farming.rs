@@ -188,6 +188,8 @@ pub struct FarmZoneStats {
     pub total_cells: usize,
     pub tilled_cells: usize,
     pub plantable_total: usize,
+    pub exposed_cells: usize,
+    pub fertilized_cells: usize,
     pub growing_cells: usize,
     pub renewing_cells: usize,
     pub dormant_cells: usize,
@@ -245,7 +247,7 @@ impl GameWorld {
             let worker = node.reserved_by;
             node.clear_permanently = false;
             if !resume { self.harvest_index.set_marked(node, None); }
-            if let Some(id) = worker && let Some(ci) = self.citizens.iter().position(|c| c.id == id) {
+            if let Some(id) = worker && let Some(ci) = self.citizens.index_of(id) {
                 if resume { self.interrupt_disabled_work(ci); }
                 else { crate::scheduler::interrupt_citizen_task(self, ci, false); }
             }
@@ -289,11 +291,6 @@ impl GameWorld {
                 }
             }
         }
-    }
-
-    //普通农田沿用默认排列。
-    pub fn farm_endpoint(&self, start: IVec3, end: IVec2) -> Option<IVec2> {
-        self.farm_layout_endpoint(start, end, 0, false)
     }
 
     //按布局限制收窄画框，画框预览和房主创建使用相同的边界。

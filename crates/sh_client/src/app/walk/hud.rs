@@ -89,7 +89,7 @@ impl Walk {
                 })
             }
             Target::Citizen { id, close } => {
-                let c = world.citizens.iter().find(|c| c.id == id)?;
+                let c = world.citizens.by_id(id)?;
                 if !c.can_respond_to_walk() { return Some(format!("{}   ·   {}", c.name, c.status_text(&world.resources))); }
                 let actions = if self.using_pad { lang::tr("client.walk.pad_actions").to_owned() }
                     else { lang::trf("client.walk.actions", &[format_args!("{key}"), format_args!("{}", settings.shown_key(WALKING, Command::Ask))]) };
@@ -102,7 +102,7 @@ impl Walk {
     }
 
     //抚摸时的爱心跟着居民移动，向上飘散并逐渐淡出。
-    fn hearts(&self, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, camera: &OrbitCamera,
+    fn hearts(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, camera: &OrbitCamera,
               pos: Vec3, age: f32) {
         let screen = ctx.screen_rect();
         let Some(anchor) = project_to_screen(camera.view_proj(), pos + Vec3::Y * 2.2, screen) else { return };
@@ -168,9 +168,9 @@ impl Walk {
             p.line_segment(line, (1.5, tint));
         }
         if let Some(r) = self.reaction
-            && let Some(c) = world.citizens.iter().find(|c| c.id == r.citizen) {
+            && let Some(c) = world.citizens.by_id(r.citizen) {
             if r.action == AnimState::TalkDelighted {
-                self.hearts(ctx, tex, assets, camera, motion.sample(c.id, Pose::citizen(c)).pos, r.age);
+                Self::hearts(ctx, tex, assets, camera, motion.sample(c.id, Pose::citizen(c)).pos, r.age);
             }
             let size = vec2((screen.width() - 20.0).clamp(1.0, 456.0), 92.0);
             egui::Area::new("walk_reply".into()).anchor(Align2::CENTER_TOP, vec2(0.0, 18.0))

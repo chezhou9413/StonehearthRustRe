@@ -252,27 +252,4 @@ impl JobId {
         }
     }
 
-    //按职业选择服装模型。
-    pub fn outfit_qb_path(self) -> &'static str {
-        match self {
-            JobId::Worker => "stonehearth/jobs/worker/worker_outfit/worker_outfit.qb",
-            JobId::Carpenter => "stonehearth/jobs/carpenter/carpenter_outfit/carpenter_outfit.qb",
-            JobId::Mason => "stonehearth/jobs/mason/mason_outfit/mason_outfit.qb",
-            JobId::Blacksmith => "stonehearth/jobs/blacksmith/blacksmith_outfit/blacksmith_outfit.qb",
-            JobId::Weaver => "stonehearth/jobs/weaver/weaver_outfit/weaver_outfit.qb",
-            JobId::Farmer => "stonehearth/jobs/farmer/farmer_outfit/farmer_outfit.qb",
-            JobId::Herbalist => "stonehearth/jobs/herbalist/herbalist_outfit/herbalist_outfit.qb",
-            JobId::Trapper => "stonehearth/jobs/trapper/trapper_outfit/trapper_outfit.qb",
-            JobId::Cook => "stonehearth/jobs/cook/cook_outfit/cook_outfit.qb",
-            JobId::Footman => "stonehearth/jobs/footman/footman_outfit/footman_outfit.qb",
-            JobId::Archer => "stonehearth/jobs/archer/archer_outfit/archer_outfit.qb",
-            JobId::Knight => "stonehearth/jobs/knight/knight_outfit/knight_outfit.qb",
-            JobId::Cleric => "stonehearth/jobs/cleric/cleric_outfit/cleric_outfit.qb",
-            JobId::Shepherd => "stonehearth/jobs/shepherd/shepherd_outfit/shepherd_outfit.qb",
-            JobId::Engineer => "stonehearth/jobs/engineer/engineer_outfit/engineer_outfit.qb",
-            JobId::Potter => "stonehearth/jobs/potter/potter_outfit/potter_outfit.qb",
-            JobId::Geomancer => "stonehearth/jobs/geomancer/geomancer_outfit/geomancer_outfit.qb",
-            JobId::Extension { .. } => JobId::Worker.outfit_qb_path(),
-        }
-    }
 }

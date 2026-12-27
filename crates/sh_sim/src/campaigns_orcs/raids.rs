@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use sh_assets::vanilla::goblin_tribute;
 use crate::campaigns_tribute::pillage::Warband;
-use super::{GameModeKind, GameWorld, HOUR, Progress, Rules, Stage, Tier, camps::kind};
+use super::{GameModeKind, GameWorld, HOUR, Progress, Rules, Stage, Tier};
 
 //进攻队独立于驻军。首领倒下只取消下一次派兵。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,9 +69,8 @@ impl GameWorld {
             };
             goal
         } else { origin };
-        let squad: Vec<_> = members.iter().map(|&(role, _)| kind(role)).collect();
-        let wave = self.spawn_town_squad(Some(owner), center, &squad, squad.len());
-        self.place_khan_units(owner, tier, wave, members, rules);
+        self.place_khan_units(owner, tier, None, members, rules);
+        let wave = self.wave_counter;
         let thieves = raid.pillage.is_none();
         if thieves { self.send_khan_thieves(owner, wave, origin, camp); }
         let order = &self.resources.vanilla.as_ref().unwrap().tribute.aftermath.invasion;
@@ -87,7 +86,7 @@ impl GameWorld {
         let now = self.sim_time;
         if self.towns[owner as usize].story.khan.raid_at.take_if(|at| now >= *at).is_some()
             && let Stage::Challenge(tier) = self.towns[owner as usize].story.orc_war
-            && self.hostiles.iter().any(|h| Some(h.id) == self.towns[owner as usize].story.khan.boss && h.hp > 0.0)
+            && self.towns[owner as usize].story.khan.boss.and_then(|id| self.hostiles.by_id(id)).is_some_and(|h| h.hp > 0.0)
             && let Some(camp) = self.enemy_camps.iter().find(|c| Some(c.id) == self.towns[owner as usize].story.khan.camp) {
             self.launch_khan_raid(owner, tier, camp.center, Some(camp.id), rules);
             let config = &rules.challenges[&tier].raids;

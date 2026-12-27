@@ -405,7 +405,13 @@ fn apply_terrain_detailer(
     let mut depth_map = vec![0u8; w * h];
     let mut traversed = vec![false; w * h];
 
-    // 第 1 层岩突并记录每个边沿允许外扩的总层数 depth_map
+    //岩突的步高和细化参数在各层使用同一份地形配置。
+    let cliff = |kind| match kind {
+        TerrainKind::Foothills => Some((profile.foothills.step_size, profile.detail_foothills)),
+        TerrainKind::Mountains => Some((profile.mountains.step_size, profile.detail_mountains)),
+        _ => None,
+    };
+    //第一层记录每个边沿允许外扩的总层数。
     for &idx in &edge_indices {
         let x = idx % w;
         let z = idx / w;
@@ -419,64 +425,18 @@ fn apply_terrain_detailer(
             //丘陵和山地的凸角保持原轮廓。
             continue;
         }
-        let (step_size, depth_cfg, height_cfg, depth_val, drop_h) = match kind {
-            TerrainKind::Plains => (
-                profile.plains.step_size,
-                DetailFnParams {
-                    octaves: 1,
-                    persistence_ratio: 0.2,
-                    amplitude: 1.0,
-                    layer_thickness: 1,
-                    layer_count: 1,
-                    unit_length: 8,
-                },
-                DetailFnParams {
-                    octaves: 1,
-                    persistence_ratio: 0.1,
-                    amplitude: 1.0,
-                    layer_thickness: 1,
-                    layer_count: 1,
-                    unit_length: 8,
-                },
-                1u8,
-                1i32,
-            ),
-            TerrainKind::Foothills => {
-                let dcfg = profile.detail_foothills.depth;
-                let hcfg = profile.detail_foothills.height;
-                let dv = detail_depth_fn(dcfg, seed, gx, gz);
-                let dh = detail_height_fn(hcfg, profile.foothills.step_size, seed, gx, gz);
-                (profile.foothills.step_size, dcfg, hcfg, dv, dh)
-            }
-            TerrainKind::Mountains => {
-                let dcfg = profile.detail_mountains.depth;
-                let hcfg = profile.detail_mountains.height;
-                let dv = detail_depth_fn(dcfg, seed, gx, gz);
-                let dh = detail_height_fn(hcfg, profile.mountains.step_size, seed, gx, gz);
-                (profile.mountains.step_size, dcfg, hcfg, dv, dh)
-            }
-            TerrainKind::Water => continue,
-        };
-        let _ = height_cfg;
-        if depth_cfg.layer_count <= 0 {
-            continue;
-        }
-        depth_map[idx] = depth_val;
-        let base = old_alt - step_size;
-        let alt = snap_altitude(old_alt - drop_h, base, step_size);
-        let thick = depth_cfg.layer_thickness.max(1);
-
-        let mut dirs = [[0i8; 2]; 3];
-        let dir_count = if cnt == 1 {
-            dirs[0] = n0;
-            1
+        let (step_size, thick, depth_val, drop_h) = if kind == TerrainKind::Plains {
+            (profile.plains.step_size, 1, 1, 1)
         } else {
-            dirs[0] = n0;
-            dirs[1] = n1;
-            dirs[2] = [n0[0] + n1[0], n0[1] + n1[1]];
-            3
+            let Some((step, detail)) = cliff(kind) else { continue };
+            if detail.depth.layer_count <= 0 { continue; }
+            (step, detail.depth.layer_thickness.max(1), detail_depth_fn(detail.depth, seed, gx, gz),
+                detail_height_fn(detail.height, step, seed, gx, gz))
         };
-        for d in &dirs[..dir_count] {
+        depth_map[idx] = depth_val;
+        let alt = snap_altitude(old_alt - drop_h, old_alt - step_size, step_size);
+        let dirs = [n0, n1, [n0[0] + n1[0], n0[1] + n1[1]]];
+        for d in &dirs[..if cnt == 1 { 1 } else { 3 }] {
             for k in 1..=thick {
                 let px = x as i32 + k * d[0] as i32;
                 let pz = z as i32 + k * d[1] as i32;
@@ -499,19 +459,9 @@ fn apply_terrain_detailer(
             let z = idx / w;
             let old_alt = old_map[idx];
             let kind = terrain_kind(profile, old_alt);
-            let (step_size, depth_thick, height_thick) = match kind {
-                TerrainKind::Foothills => (
-                    profile.foothills.step_size,
-                    profile.detail_foothills.depth.layer_thickness.max(1),
-                    profile.detail_foothills.height.layer_thickness.max(1),
-                ),
-                TerrainKind::Mountains => (
-                    profile.mountains.step_size,
-                    profile.detail_mountains.depth.layer_thickness.max(1),
-                    profile.detail_mountains.height.layer_thickness.max(1),
-                ),
-                _ => continue,
-            };
+            let Some((step_size, detail)) = cliff(kind) else { continue };
+            let depth_thick = detail.depth.layer_thickness.max(1);
+            let height_thick = detail.height.layer_thickness.max(1);
             let base = old_alt - step_size;
             let nx = n0[0] as i32;
             let nz = n0[1] as i32;

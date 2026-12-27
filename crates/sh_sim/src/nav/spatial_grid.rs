@@ -42,6 +42,7 @@ pub struct SpatialGrid {
     pub(crate) battle_radius: Vec<f32>,
     //同一模拟步的受击居民下标、敌人编号和实际伤害，居民移除前使用。
     pub(crate) battle_hits: Vec<(usize, u32, f32)>,
+    pub(crate) encounters: Vec<crate::bulletin::EncounterNotice>,
     //敌人受到的威胁在居民全部出手后按受击者汇总，战吼也会登记。
     pub(crate) enemy_hits: Vec<(usize, u32, f32)>,
     pub(crate) battle_wildlife: super::EntityIndex,

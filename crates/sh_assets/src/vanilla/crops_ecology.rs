@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::defs::{CropCatalog, ResourceCatalog, ResourceId};
+use crate::defs::{ResourceCatalog, ResourceId};
+use super::kingdoms::InitialCrops;
 use crate::error::AssetError;
 use crate::i18n::resolve_text;
 use crate::manifest::ModRegistry;
@@ -99,7 +100,8 @@ pub struct KingdomStartConfig {
     pub starting_resource_uri: String,
     pub starting_resource_name: String,
     pub starting_resource_icon: Option<String>,
-    pub camp_standard_uri: String,
+    //营地旗、活力旗、力量旗和巧思旗的实际模型。
+    pub banners: [String; 4],
     pub attr_dist: AttrDistribution,
     pub initial_crops: BTreeSet<String>,
     pub male_names: Vec<String>,
@@ -142,7 +144,17 @@ impl LoadoutPackDef {
     }
 }
 
-//牧场动物、饲料和地面食物各自提供对应的数据。
+//每种饲料按自己的地面形态确定模型、份数和单次进食效果。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PastureFeed {
+    #[serde(skip)]
+    pub model: String,
+    pub servings: u8,
+    pub calorie_gain: f32,
+    pub eat_loops: u8,
+}
+
+//牧场保留默认制作的饲料，并按物种收录兼容的饲料袋。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PastureAnimalDef {
     pub uri: String,
@@ -156,11 +168,7 @@ pub struct PastureAnimalDef {
     pub base_repro_hours: f32,
     pub min_repro_hours: f32,
     pub feed_resource: Option<ResourceId>,
-    #[serde(skip)]
-    pub feed_model: String,
-    pub feed_servings: u8,
-    pub calorie_gain: f32,
-    pub eat_loops: u8,
+    pub feeds: BTreeMap<ResourceId, PastureFeed>,
     pub stages: super::pasture::Stages,
 }
 
@@ -169,6 +177,7 @@ pub struct PastureAnimalDef {
 pub struct EcologyCatalog {
     pub biomes: Vec<BiomeEcologyConfig>,
     pub kingdoms: [KingdomStartConfig; 3],
+    pub party_banners: [String; 4],
     pub loadouts_by_kingdom: [Vec<LoadoutPackDef>; 3],
     pub pasture_animals: Vec<PastureAnimalDef>,
     pub pasture_indices: Vec<usize>,
@@ -185,8 +194,9 @@ impl EcologyCatalog {
             if def.max_population.is_some_and(|n| n < def.min_population) {
                 return Err(AssetError::Definition(lang::trf("assets.vanilla.pasture_max_population_less_than", &[format_args!("{}", def.uri)])));
             }
-            if [def.max_per_100_sq, def.base_repro_hours, def.min_repro_hours, def.calorie_gain]
-                .iter().any(|v| !v.is_finite() || *v <= 0.0) || def.feed_servings == 0 || def.eat_loops == 0
+            if [def.max_per_100_sq, def.base_repro_hours, def.min_repro_hours]
+                .iter().any(|v| !v.is_finite() || *v <= 0.0)
+                || def.feeds.values().any(|f| !f.calorie_gain.is_finite() || f.calorie_gain <= 0.0 || f.servings == 0 || f.eat_loops == 0)
             {
                 return Err(AssetError::Definition(lang::trf("assets.vanilla.pasture_invalid_density_fertility_cycle", &[format_args!("{}", def.uri)])));
             }
@@ -208,20 +218,28 @@ impl EcologyCatalog {
     }
 
     //客户端和独立服务端在加载阶段解析各群系的采矿、牧场和生长规则。
-    pub(super) fn load(reader: &TableReader<'_>, crops: &CropCatalog) -> crate::error::Result<Self> {
+    pub(super) fn load(reader: &TableReader<'_>, seeds: &mut InitialCrops, materials: &super::MaterialRegistry) -> crate::error::Result<Self> {
         let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
         let biomes = resources.biomes.iter().map(|b| load_biome_config(reader, b.kind, &b.ecology))
             .collect::<crate::error::Result<Vec<_>>>()?;
 
-        let initial_crops_doc = registry.load_merged_json(vfs, "stonehearth:farmer:initial_crops").ok();
-        let start = |index, kingdom| load_kingdom_start(vfs, registry, resources, crops, initial_crops_doc.as_ref(), index, kingdom);
+        let mut start = |index, kingdom| load_kingdom_start(vfs, registry, resources, seeds, index, kingdom);
         let (ascendancy, base) = start(0, "stonehearth:kingdoms:ascendancy")?;
         let (rayyas, desert) = start(1, "rayyas_children:kingdoms:rayyas_children")?;
         let (alliance, north) = start(2, "northern_alliance:kingdoms:northern_alliance")?;
         let kingdoms = [ascendancy, rayyas, alliance];
+        let marker = "stonehearth:party_command_marker";
+        let doc = registry.load_merged_json(vfs, marker)?;
+        let path = registry.resolve_uri(marker, "")?;
+        let party_banner = |variant: &str| {
+            super::items::variant_qb_path(vfs, registry, &doc, &path, variant)
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_camp_model",
+                    &[format_args!("{path} ({variant})")])))
+        };
+        let party_banners = [party_banner("party_1")?, party_banner("party_2")?, party_banner("party_3")?, party_banner("party_4")?];
         let loadouts_by_kingdom = [base, desert, north];
 
-        let pasture_animals = load_pasture_animals(reader)?;
+        let pasture_animals = load_pasture_animals(reader, materials)?;
         let index = |uri: &str| pasture_animals.iter().position(|d| d.uri == uri)
             .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_shortage_livestock_rangelands", &[format_args!("{uri}")])));
         //与存档中的 LivestockKind 顺序一致，模拟与绘制时直接按编号访问。
@@ -237,6 +255,7 @@ impl EcologyCatalog {
         Ok(Self {
             biomes,
             kingdoms,
+            party_banners,
             loadouts_by_kingdom,
             pasture_animals,
             pasture_indices,
@@ -385,8 +404,7 @@ fn load_kingdom_start(
     vfs: &ModVfs,
     registry: &ModRegistry,
     resources: &ResourceCatalog,
-    crops: &CropCatalog,
-    initial_crops_doc: Option<&Value>,
+    seeds: &mut InitialCrops,
     kingdom_idx: u8,
     kingdom_uri: &str,
 ) -> crate::error::Result<(KingdomStartConfig, Vec<LoadoutPackDef>)> {
@@ -451,33 +469,23 @@ fn load_kingdom_start(
     let starting_resource_icon = starting_resource
         .and_then(|rid| resources.get(rid).icon_path.clone());
 
-    let mut initial_crops = BTreeSet::new();
-    if let Some(list) = initial_crops_doc.and_then(|ic| ic.pointer(&format!("/crops_by_kingdom/{kingdom_uri}"))) {
-        crate::defs::collect_initial_crops(list, &mut initial_crops);
-    }
-    if initial_crops.is_empty() {
-        for c in &crops.items {
-            if c.is_initial_default {
-                initial_crops.insert(c.key.clone());
-            }
-        }
-    }
+    let initial_crops = seeds.remove(kingdom_uri).ok_or_else(||
+        AssetError::Definition(lang::trf("assets.vanilla.invalid_initial_crops", &[format_args!("{kingdom_uri}")])))?;
 
-    let male_names = doc
-        .pointer("/roles/default/male/given_names")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
-        .unwrap_or_default();
-    let female_names = doc
-        .pointer("/roles/default/female/given_names")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
-        .unwrap_or_default();
-    let surnames = doc
-        .pointer("/roles/default/surnames")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
-        .unwrap_or_default();
+    //开局与移民都需要男女姓名，缺表时在加载阶段指出派系和字段。
+    let given_names = |gender: &str| -> crate::error::Result<Vec<String>> {
+        let names = doc["roles"]["default"][gender]["given_names"].as_array();
+        let Some(names) = names.filter(|names| !names.is_empty()
+            && names.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))) else {
+            return Err(AssetError::Definition(lang::trf("assets.vanilla.invalid_given_names",
+                &[format_args!("{kingdom_uri}"), format_args!("{gender}")])));
+        };
+        Ok(names.iter().map(|v| v.as_str().unwrap().to_owned()).collect())
+    };
+    let male_names = given_names("male")?;
+    let female_names = given_names("female")?;
+    let surnames = doc["roles"]["default"]["surnames"].as_array().into_iter().flatten()
+        .filter_map(Value::as_str).map(str::to_owned).collect();
     let hostile_to_animals = doc
         .pointer("/amenity_to/animals")
         .and_then(|v| v.as_str())
@@ -504,11 +512,22 @@ fn load_kingdom_start(
         preferred_skin_indices = vec![0, 1, 2];
     }
 
-    let camp_standard_uri = doc
-        .get("camp_standard")
-        .and_then(|v| v.as_str())
-        .unwrap_or("stonehearth:camp_standard")
-        .to_string();
+    //军旗资源随王国清单和覆盖表加载，客户端直接上传已解析的模型。
+    let banner = |uri: &str| {
+        let path = registry.resolve_uri(uri, "")?;
+        let entity = registry.load_merged_json(vfs, uri)?;
+        super::items::extract_qb_path(vfs, registry, &entity, &path)
+            .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.lack_camp_model", &[format_args!("{path}")])))
+    };
+    let standard = doc["camp_standard"].as_str().ok_or_else(||
+        AssetError::Definition(lang::trf("assets.vanilla.lack_camp_model", &[format_args!("{kingdom_uri} (camp_standard)")])))?;
+    let ns = kingdom_uri.split(':').next().unwrap();
+    let banners = [
+        banner(standard)?,
+        banner(&format!("{ns}:banner:vitality"))?,
+        banner(&format!("{ns}:banner:strength"))?,
+        banner(&format!("{ns}:banner:cunning"))?,
+    ];
     let mut attr_dist = AttrDistribution::default();
     if let Some(ad) = doc.pointer("/roles/default/attribute_distribution") {
         if let Some(v) = ad.pointer("/allocated_points/min").and_then(|x| x.as_u64()) { attr_dist.allocated_min = v as u8; }
@@ -521,10 +540,13 @@ fn load_kingdom_start(
         if let Some(v) = ad.pointer("/point_limits/spirit/max").and_then(|x| x.as_u64()) { attr_dist.spirit_max = v as u8; }
     }
 
-    let town_pieces = ["optional_prefix", "town_name", "suffix"].map(|part| {
+    let town_pieces: [Vec<String>; 3] = ["optional_prefix", "town_name", "suffix"].map(|part| {
         doc["town_pieces"][part].as_array().into_iter().flatten()
             .filter_map(Value::as_str).map(str::to_owned).collect()
     });
+    if town_pieces[1].is_empty() || town_pieces[1].iter().any(|s| s.trim().is_empty()) {
+        return Err(AssetError::Definition(lang::trf("assets.vanilla.invalid_town_names", &[format_args!("{kingdom_uri}")])));
+    }
     let kingdom = KingdomStartConfig {
         town_pieces,
         pet_names,
@@ -542,7 +564,7 @@ fn load_kingdom_start(
         starting_resource_uri,
         starting_resource_name,
         starting_resource_icon,
-        camp_standard_uri,
+        banners,
         attr_dist,
         initial_crops,
         male_names,
@@ -666,8 +688,8 @@ pub(super) fn load_loadouts(
 //牧场巡查周期与物种定义来自同一份合并文档。
 pub(crate) const PASTURE_DEFINITION: &str = "stonehearth/jobs/shepherd/shepherd_pasture/shepherd_pasture.json";
 
-//饲料袋与散落的饲料堆是两个实体，只有放到牧场后才按份数消耗。
-fn load_pasture_animals(reader: &TableReader<'_>) -> crate::error::Result<Vec<PastureAnimalDef>> {
+//将物种的饲料标签与已登记的实物匹配，运行时只按物品编号查表。
+fn load_pasture_animals(reader: &TableReader<'_>, materials: &super::MaterialRegistry) -> crate::error::Result<Vec<PastureAnimalDef>> {
     let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
     let doc = registry.load_merged_json(vfs, PASTURE_DEFINITION)?;
     //沙漠清单只决定该地形下的外观，不能让覆盖泄漏到其他世界。
@@ -680,15 +702,31 @@ fn load_pasture_animals(reader: &TableReader<'_>) -> crate::error::Result<Vec<Pa
         let invalid = |field: &str| AssetError::Definition(lang::trf("assets.vanilla.pasture_s_invalid", &[format_args!("{uri}"), format_args!("{field}")]));
         let duration = |key: &str| val[key].as_str().and_then(parse_duration_hours).ok_or_else(|| invalid(key));
         let feed = val["feed_uri"].as_str().ok_or_else(|| invalid("feed_uri"))?;
-        let ground = format!("{feed}:ground");
-        let feed_doc = registry.load_merged_json(vfs, &ground)?;
-        let data = &feed_doc["entity_data"]["stonehearth:animal_feed"];
-        let feed_model = super::items::extract_qb_path(vfs, registry, &feed_doc, &ground)
-            .ok_or_else(|| invalid(lang::tr("assets.vanilla.feed_model")))?;
-        let feed_servings = feed_doc["components"]["stonehearth:stacks"]["max_stacks"].as_u64()
-            .and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid("max_stacks"))?;
-        let eat_loops = data["effect_loops"].as_u64().and_then(|n| u8::try_from(n).ok())
-            .ok_or_else(|| invalid("effect_loops"))?;
+        let feed_resource = resources.find(feed);
+        let mut feeds = BTreeMap::new();
+        let material = val["feed_material"].as_str().and_then(|tag| materials.query_mask(tag));
+        for item in &resources.items {
+            let ground = if Some(item.id) == feed_resource {
+                format!("{feed}:ground")
+            } else if let Some((mask, extra)) = &material
+                && item.meta.material_mask.contains_all(*mask)
+                && extra.iter().all(|tag| item.meta.extra_tags.contains(tag)) {
+                let bag = registry.load_merged_json(vfs, &item.uri)?;
+                let Some(ground) = bag["entity_data"]["stonehearth_ace:animal_feed_container"]["ground_form"].as_str()
+                    else { continue };
+                ground.to_owned()
+            } else { continue };
+            let doc = registry.load_merged_json(vfs, &ground)?;
+            let data = &doc["entity_data"]["stonehearth:animal_feed"];
+            let byte = |v: &Value, field: &str| v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid(field));
+            feeds.insert(item.id, PastureFeed {
+                model: super::items::extract_qb_path(vfs, registry, &doc, &ground)
+                    .ok_or_else(|| invalid(lang::tr("assets.vanilla.feed_model")))?,
+                servings: byte(&doc["components"]["stonehearth:stacks"]["max_stacks"], "max_stacks")?,
+                calorie_gain: data["calorie_gain"].as_f64().ok_or_else(|| invalid("calorie_gain"))? as f32,
+                eat_loops: byte(&data["effect_loops"], "effect_loops")?,
+            });
+        }
         let stages = super::pasture::Stages::load(vfs, registry, uri, val["reproduction_uri"].as_str(), &desert["overrides"])?;
         out.push(PastureAnimalDef {
             uri: uri.clone(),
@@ -705,11 +743,8 @@ fn load_pasture_animals(reader: &TableReader<'_>) -> crate::error::Result<Vec<Pa
                 .ok_or_else(|| invalid("max_num_per_10_square_unit"))? as f32,
             base_repro_hours: duration("base_reproduction_period")?,
             min_repro_hours: duration("min_reproduction_period")?,
-            feed_resource: resources.find(feed),
-            feed_model,
-            feed_servings,
-            calorie_gain: data["calorie_gain"].as_f64().ok_or_else(|| invalid("calorie_gain"))? as f32,
-            eat_loops,
+            feed_resource,
+            feeds,
             stages,
         });
     }

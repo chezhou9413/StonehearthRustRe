@@ -91,14 +91,6 @@ impl FixtureSupply {
     }
 }
 
-impl ResolvedRecipe {
-    //按配方第一项产物登记可订购的配件，旧式工单使用摆件实体标识。
-    pub fn building_product(&self, resources: &sh_assets::defs::ResourceCatalog) -> Option<ResourceId> {
-        self.placeable_uri.as_deref().and_then(|uri| resources.find(uri))
-            .or_else(|| self.produces.first().filter(|(_, n)| *n > 0).map(|&(id, _)| id))
-    }
-}
-
 impl GameWorld {
     //配件可跨蓝图和旧楼板安装。将被开挖的地形及临时脚手架不计作永久支撑。
     pub(crate) fn fixture_plan_error(&self, bp: &CompiledBlueprint, origin: IVec3,
@@ -178,7 +170,7 @@ impl GameWorld {
     //只有携带本工序预约的工人可作为在途配件的定位目标。
     pub fn fixture_carrier(&self, site_id: u32, idx: usize, fixture: &SiteFixture) -> Option<&crate::entity::Citizen> {
         let who = fixture.reserved_by?;
-        self.citizens.iter().find(|c| c.id == who && matches!(c.task, CitizenTask::WorkSupply(trip)
+        self.citizens.by_id(who).filter(|c| matches!(c.task, CitizenTask::WorkSupply(trip)
             if trip.fixture_job() == Some((site_id, idx))))
     }
 
@@ -235,7 +227,7 @@ impl GameWorld {
     pub fn blueprint_recipe(&self, owner: u8, rid: ResourceId, crafter: Option<crate::JobId>) -> Option<&ResolvedRecipe> {
         let jobs = crate::JobId::crafters(&self.resources).filter(|&job| crafter.is_none_or(|required| job == required));
         jobs.flat_map(|job| self.workshop_recipes(owner, job))
-            .filter(|r| !r.ignore_recycling && r.building_product(&self.resources) == Some(rid))
+            .filter(|r| !r.ignore_recycling && r.primary_item() == rid)
             .min_by_key(|rec| {
                 let active = self.available_crafter_level(owner, rec.job).is_some_and(|n| n >= rec.min_level);
                 (self.workshops[rec.job.index()].paused(owner), !active, rec.min_level)

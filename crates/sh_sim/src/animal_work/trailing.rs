@@ -109,7 +109,7 @@ impl GameWorld {
         let pos = Vec3::from_array(animal.pos);
         let start = pos.floor().as_ivec3();
         let in_pasture = pasture.contains(start);
-        let Some(ci) = self.citizens.iter().position(|c| c.id == who && c.owner == pasture.owner
+        let Some(ci) = self.citizen_index_if(who, |c| c.owner == pasture.owner
             && c.job == JobId::Shepherd && !c.is_incapacitated() && pasture.animal_kind == Some(animal.kind)
             && matches!(c.task, CitizenTask::AnimalWork(w) if w.pasture == pasture.id && w.escorting()))
         else {
