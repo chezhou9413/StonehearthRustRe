@@ -88,6 +88,13 @@ impl TopologyRegions {
         self.last_nav_revision = world.nav_revision;
     }
 
+    //只用当前地形的连通表筛选工位。脚下刚被施工占用时仍允许从原地迈出。
+    pub(crate) fn search_region(&self, world: &VoxelWorld, start: IVec3) -> Option<u32> {
+        if self.last_nav_revision != world.nav_revision || self.grid != world.grid() { return None; }
+        let region = self.region_of(start);
+        (region != 0).then_some(region)
+    }
+
     //全局连通域用于判定能否到达，零表示不可站立。
     #[inline]
     pub fn region_of(&self, cell: IVec3) -> u32 {

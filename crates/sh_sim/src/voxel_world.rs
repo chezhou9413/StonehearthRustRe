@@ -1246,12 +1246,9 @@ impl VoxelWorld {
         self.in_bounds(p.x, p.y, p.z) && self.nav_flags(p.x, p.y, p.z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID) != 0
     }
 
-    // 判断指定格是否被地形实心块、已建成建筑方块或实体碰撞盒阻挡
+    //导航标记已将越界格视为实心地形。
     #[inline]
     pub fn is_blocked(&self, x: i32, y: i32, z: i32) -> bool {
-        if !self.in_bounds(x, y, z) {
-            return true;
-        }
         (self.nav_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED)) != 0
     }
 
@@ -1301,15 +1298,23 @@ impl VoxelWorld {
         })
     }
 
+    //一次定位站位，后续道路和水面查询直接复用区块及局部坐标。
+    #[inline]
+    fn stand_at(&self, p: IVec3) -> Option<(&VoxelChunk, [usize; 3])> {
+        let (i, local @ [lx, ly, lz]) = self.grid().locate(p)?;
+        let chunk = &self.chunks[i];
+        let walkable = if chunk.nav_dirty {
+            self.walkable_with_support(p.x, p.y, p.z, NAV_SCAFFOLD, NAV_LADDER)
+        } else {
+            chunk.stands.as_ref()?[VoxelChunk::idx(lx, ly, lz)] != 0
+        };
+        walkable.then_some((chunk, local))
+    }
+
     //水面可游泳，水下沿有支撑的池底、站板或梯段通行。
     #[inline]
     pub fn is_walkable(&self, x: i32, y: i32, z: i32) -> bool {
-        let Some((i, [lx, ly, lz])) = self.grid().locate(IVec3::new(x, y, z)) else { return false; };
-        let chunk = &self.chunks[i];
-        if chunk.nav_dirty {
-            return self.walkable_with_support(x, y, z, NAV_SCAFFOLD, NAV_LADDER);
-        }
-        chunk.stands.as_ref().is_some_and(|cells| cells[VoxelChunk::idx(lx, ly, lz)] != 0)
+        self.stand_at(IVec3::new(x, y, z)).is_some()
     }
 
     //闲逛落脚和露宿都要离开水域和梯段。
@@ -1318,13 +1323,14 @@ impl VoxelWorld {
             && !self.is_ladder(p.x, p.y, p.z)
     }
 
-    //先查连通分块的站位结果，只有可走格才查询道路和水深。
+    //仅在可走格读取地表代价，涉水时再检查水深。
+    #[inline]
     pub(crate) fn walk_costs(&self, p: IVec3) -> Option<(u8, u8)> {
-        let IVec3 { x, y, z } = p;
-        if !self.is_walkable(x, y, z) { return None; }
-        let (straight, diagonal) = if self.is_road(x, y, z) { (8, 11) } else { (10, 14) };
-        if self.get(x, y, z).is_water() {
-            if self.is_shallow_water_stand(x, y, z) { return Some((straight + 28, diagonal + 36)); }
+        let (chunk, [x, y, z]) = self.stand_at(p)?;
+        let road = self.has_roads() && chunk.nav_local(x, y, z) & NAV_ROAD != 0;
+        let (straight, diagonal) = if road { (8, 11) } else { (10, 14) };
+        if chunk.get_local(x, y, z).is_water() {
+            if self.is_shallow_water_stand(p.x, p.y, p.z) { return Some((straight + 28, diagonal + 36)); }
             return Some((straight + 55, diagonal + 70));
         }
         Some((straight, diagonal))

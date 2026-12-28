@@ -103,7 +103,7 @@ pub(crate) struct SceneIndex {
     pub(super) atmosphere: super::atmosphere::Atmosphere,
     //复用可见角色的骨骼矩阵和实例列表，切换世界或模组时随场景释放。
     pub(super) matrices: Vec<super::animation::BodyFrame>,
-    pub(super) body_parts: Vec<Vec<crate::mesh::InstanceRaw>>,
+    pub(super) body_parts: Vec<super::animation::BodyBatch>,
     pub(super) active_bodies: Vec<usize>,
     pub(super) resource_batches: Vec<Vec<crate::mesh::InstanceRaw>>,
     pub(super) active_resources: Vec<sh_sim::ResourceId>,
@@ -117,7 +117,7 @@ pub(crate) struct SceneIndex {
     pub(super) furniture_by_id: HashMap<u32, usize>,
     pub terrain_previews: crate::map_marks::TerrainPreviews,
     pub mining_shells: crate::map_marks::MiningShells,
-    pub zone_cells: HashMap<IVec3, (crate::ui::SelectedTarget, crate::map_marks::Paint)>,
+    pub zone_cells: ironvoxel::coords::FastMap<IVec3, (crate::ui::SelectedTarget, crate::map_marks::Paint)>,
     pub pending_landmarks: Vec<(usize, sh_sim::ResourceId)>,
     pub doors: super::doors::Doors,
     pub building_alerts: crate::activity_overlays::BuildingAlerts,

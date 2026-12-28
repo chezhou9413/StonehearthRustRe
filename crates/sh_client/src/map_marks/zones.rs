@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use ironvoxel::coords::FastMap;
 
 use super::{MapMarks, MiningCut, Paint};
 use crate::camera::Frustum;
@@ -33,7 +33,7 @@ fn cell_edges(cell: IVec3, mut same: impl FnMut(IVec3) -> bool) -> u32 {
 
 //区域边界只从真实顶面画一次，悬停、选中与常显复用同一份几何。
 pub fn zone_marks(
-    marks: &mut MapMarks, cells: &mut HashMap<IVec3, (SelectedTarget, Paint)>,
+    marks: &mut MapMarks, cells: &mut FastMap<IVec3, (SelectedTarget, Paint)>,
     world: &GameWorld, frustum: &Frustum, cut: &MiningCut,
     buildings: &crate::terrain_vision::BuildingCut,
     paint_for: impl Fn(SelectedTarget, [u8; 3]) -> Option<Paint>,

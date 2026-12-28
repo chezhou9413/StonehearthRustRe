@@ -18,6 +18,8 @@ pub(super) struct VisibleCitizen {
     pub carry: Option<ResourceId>,
     pub grabbed: Option<glam::Mat4>,
     pub main: bool,
+    pub shadow: bool,
+    pub equipment: std::ops::Range<usize>,
 }
 
 //区分仍在模拟中的实体和命中前暂留渲染的已移除实体。
@@ -76,11 +78,11 @@ impl VulkanRenderer {
 
     //先筛选再按需准备网格。手持物和正在放置的预览优先，工坊备料与地面实物共享上传预算。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare_models(
-        &mut self, world: &GameWorld, motion: &RenderMotion, assets: &AssetDatabase,
+    pub(super) fn prepare_models<'w>(
+        &mut self, world: &'w GameWorld, motion: &RenderMotion, assets: &AssetDatabase,
         models: &mut ModelCache, main: &Frustum, shadow: Option<&Frustum>,
         preview: Option<&FurniturePreview>, template: Option<&TemplateGhost<'_>>, draft: &[BlueprintFixture],
-    ) {
+    ) -> Vec<(&'w str, u8, &'static str)> {
         let _timing = sh_assets::profile::subsystem("client.renderer.visible_model", concat!(module_path!(), "::prepare_models"));
         let device = &self.device;
         let cut = &self.mining_cut;
@@ -106,6 +108,7 @@ impl VulkanRenderer {
                 creatures -= 1;
             }
         }
+        let mut equipment = Vec::new();
         for (index, citizen) in world.citizens.iter().enumerate() {
             if citizen.anim_state == sh_sim::AnimState::SleepFlat {
                 self.moving.patients.insert(citizen.id);
@@ -126,7 +129,8 @@ impl VulkanRenderer {
             });
             let center = pose.pos + Vec3::Y * 1.6;
             let in_main = main.intersects_sphere(center, 2.6);
-            if !in_main && !shadow.is_some_and(|s| s.intersects_sphere(center, 2.6)) { continue; }
+            let in_shadow = shadow.is_some_and(|s| s.intersects_sphere(center, 2.6));
+            if !in_main && !in_shadow { continue; }
             pose = pose.styled(world, citizen);
             let template = models.citizen_template(device, assets, world, citizen, &mut appearances);
             let rig_kind = models.citizen_templates[template].rig_kind;
@@ -136,7 +140,12 @@ impl VulkanRenderer {
             if citizen.rescue_reserved_by.is_some() && grabbed.is_none() {
                 self.moving.carried.insert(citizen.id, self.moving.citizens.len());
             }
-            self.moving.citizens.push(VisibleCitizen { index, pose, template, carry, grabbed, main: in_main });
+            //整帧只保存一份借用的装备路径，上传预算用完也保留已加载装备的绘制信息。
+            let first = equipment.len();
+            equipment.extend(crate::citizen_models::equipment_parts(world, citizen, rig_kind, pose.anim_state, carry.is_some()));
+            self.moving.citizens.push(VisibleCitizen {
+                index, pose, template, carry, grabbed, main: in_main, shadow: in_shadow, equipment: first..equipment.len(),
+            });
             if resources > 0 && let Some(kind) = carry {
                 if let Some(qb) = citizen.held_variant(world) {
                     if models.entity_mesh(qb).is_none() && models.ensure_qb_mesh(device, assets, qb) {
@@ -146,9 +155,7 @@ impl VulkanRenderer {
                     resources -= 1;
                 }
             }
-            for (qb, mode, _) in crate::citizen_models::equipment_parts(
-                world, citizen, rig_kind, pose.anim_state, carry.is_some(),
-            ) {
+            for &(qb, mode, _) in &equipment[first..] {
                 if resources == 0 { break; }
                 if models.ensure_equipment_mesh(device, assets, qb, mode) { resources -= 1; }
             }
@@ -339,6 +346,7 @@ impl VulkanRenderer {
             }
         }
         self.moving.prepare_creatures(world, motion, cut, device, assets, models, main, shadow, creatures);
+        equipment
     }
 }
 

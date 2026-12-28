@@ -33,6 +33,7 @@ pub(crate) struct JobWork {
     pub groups: TaskGroupMask,
     pub melee: sh_assets::vanilla::jobs::JobMelee,
     pub default_equipment: [Vec<JobEquipment>; crate::GearSlot::COUNT],
+    default_slots: u16,
     pub gear: Vec<crate::equipment::Upgrade>,
     pub level_cap: Option<u8>,
     pub craft_xp: Vec<Option<u32>>,
@@ -90,9 +91,11 @@ impl JobLevels {
             let protection_xp = def.and_then(|d| d.xp_rewards.get("town_protection")).copied().unwrap_or_default();
             let gear = def.map(|d| crate::equipment::Upgrade::compile(resources, d)).unwrap_or_default();
             let mut default_equipment: [Vec<JobEquipment>; crate::GearSlot::COUNT] = Default::default();
+            let mut default_slots = 0;
             if let Some(d) = def {
                 for item in &d.military_gear {
                     if let Some(slot) = crate::GearSlot::recognize(&item.slot) {
+                        default_slots |= slot.bit();
                         default_equipment[slot as usize].push(item.clone());
                     }
                 }
@@ -102,7 +105,7 @@ impl JobLevels {
             let training = def.and_then(|d| resources.abilities.training.get(&d.job_alias))
                 .map(|rule| (rule.clone(), JobId::by_alias(resources, &rule.support.0).unwrap()));
             JobWork { benefits, role_auras, is_combat, training, hunter, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
-                level_cap, craft_xp, harvest_xp, protection_xp }
+                default_slots, level_cap, craft_xp, harvest_xp, protection_xp }
         }).collect());
         let parents = std::array::from_fn(|kingdom| compile_parents(resources, kingdom as u8));
         Self { work, parents, protection_period, retained }
@@ -174,6 +177,11 @@ impl GameWorld {
     #[inline]
     pub(crate) fn job_work(&self, c: &Citizen) -> &JobWork {
         &self.job_levels.work[self.player_kingdom(c.owner) as usize][c.job.index()]
+    }
+
+    //批量选择模型时只查一次王国职业表，实物和附属配件由居民当前穿戴决定。
+    pub fn default_gear_slots(&self, c: &Citizen) -> u16 {
+        if c.golem.is_some() { 0 } else { self.job_work(c).default_slots }
     }
 
     //升级装备替换同槽自带物，双手武器和连帽服同时隐藏被占用的配件。

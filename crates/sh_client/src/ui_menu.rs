@@ -24,13 +24,14 @@ pub(crate) const DOCK_HEIGHT: f32 = 72.0;
 pub(crate) fn dock_geometry(screen: Rect) -> (f32, f32, f32) {
     let root = row_width(ROOT);
     let reserve = 500.0 + 8.0;
-    let right = crate::terrain_vision::DOCK_WIDTH + 12.0 + SPEED_WIDTH;
+    let gap = 12.0;
+    let right = crate::terrain_vision::DOCK_WIDTH + 2.0 * gap + SPEED_WIDTH;
     let scale = (screen.width() / (reserve + root + right)).min(1.0);
     let left = (screen.center().x + (26.5 - root * 0.5) * scale)
         .max(screen.left() + reserve * scale)
         .min(screen.right() - (root + right) * scale);
     let vision_left = (screen.right() - (300.0 + crate::terrain_vision::DOCK_WIDTH) * scale)
-        .max(left + (root + 6.0) * scale);
+        .max(left + (root + gap) * scale);
     (left, vision_left, scale)
 }
 

@@ -126,6 +126,7 @@ pub struct VulkanRenderer {
     //跨帧复用点光源候选缓冲。
     light_cands: Vec<(f32, [f32; 4], [f32; 4], Option<(usize, ResourceId)>)>,
     mark_renderer: crate::map_marks::MarkRenderer,
+    path_renderer: crate::map_marks::PathRenderer,
     selection_renderer: SelectionRenderer,
     pub mining_cut: crate::map_marks::MiningCut,
     pub building_cut: crate::terrain_vision::BuildingCut,
@@ -148,6 +149,12 @@ impl VulkanRenderer {
     //未开工的方案只在设计器内显示。编辑副本已经绘制时不再显示原方案。
     pub(crate) fn plan_visible(&self, site: &sh_sim::ConstructionSite) -> bool {
         site.phase != ConstructionPhase::Designing || (self.show_designs && self.edited_site != Some(site.id))
+    }
+
+    //将路线插在界面背景层，保持姓名和操作面板在箭头上方。
+    pub(crate) fn draw_citizen_paths(&mut self, ctx: &egui::Context, world: &GameWorld, selected: Option<crate::ui::SelectedTarget>) {
+        self.path_renderer.draw_citizen_paths(ctx, world, &self.mining_cut, selected,
+            &self.device, &self.queue, &self.gpu.frame_bind_group);
     }
 
     //提取本帧的泰坦音效挂点。
@@ -185,6 +192,7 @@ impl VulkanRenderer {
         let options = SceneOptions { size: graphics.scene_size(config.width, config.height), shadow_size: graphics.shadow_size(), effects: graphics.into() };
         let gpu = Scene::new(&device, &queue, output_format, options, sh_sim::voxel_world::SETTLEMENT_WIDTH, Some(&load_table))?;
         let mark_renderer = crate::map_marks::MarkRenderer::new(&device, &gpu.main_layout, format);
+        let path_renderer = crate::map_marks::PathRenderer::new(&device, &gpu.main_layout, output_format);
         let [width, height] = options.size;
         let selection_renderer = SelectionRenderer::new(&device, &gpu.main_layout, &gpu.shader, format, width, height);
         let highlight_box = GpuMesh::upload(&device, &build_unit_box_mesh(0.02), "highlight_box");
@@ -205,6 +213,7 @@ impl VulkanRenderer {
             highlighted_vines: Default::default(),
             light_cands: Vec::with_capacity(64),
             mark_renderer,
+            path_renderer,
             selection_renderer,
             mining_cut: Default::default(),
             building_cut: Default::default(),
@@ -393,7 +402,7 @@ impl VulkanRenderer {
             self.gpu.optics.surface(water, eye, egui_ctx.input(|i| i.stable_dt))
         } else { (-1.0, -1.0) };
         let main_frustum = view_frustum.with_mirror(mirror_height);
-        self.prepare_models(
+        let equipment = self.prepare_models(
             world, motion, assets, models, &main_frustum, shadow_frustum.as_ref(),
             furn_preview, template.as_ref(), draft.map_or(&[][..], |d| d.fixtures.as_slice()),
         );
@@ -1200,10 +1209,9 @@ impl VulkanRenderer {
         let buckets = &mut self.scene.body_parts;
         let active_bodies = &mut self.scene.active_bodies;
         for id in active_bodies.drain(..) { buckets[id].clear(); }
-        buckets.resize_with(models.body.meshes.len(), Vec::new);
-        let mut push_body = |id: usize, instance: InstanceRaw| {
-            if buckets[id].is_empty() { active_bodies.push(id); }
-            buckets[id].push(instance);
+        buckets.resize_with(models.body.meshes.len(), Default::default);
+        let mut push_body = |id: usize, instance: InstanceRaw, main: bool, shadow: bool| {
+            if buckets[id].push(instance, main, shadow) { active_bodies.push(id); }
         };
         let mut tool_buckets: [Vec<InstanceRaw>; HeldTool::COUNT] = std::array::from_fn(|_| Vec::new());
 
@@ -1213,7 +1221,6 @@ impl VulkanRenderer {
         struct PreparedCitizen<'a> {
             root: Mat4,
             reused: bool,
-            in_main: bool,
             tpl_idx: usize,
             highlight: Option<[f32; 4]>,
             pat: Option<sh_sim::walk::Reaction>,
@@ -1226,7 +1233,6 @@ impl VulkanRenderer {
             let citizen = &world.citizens[visible.index];
             let _resident = sh_assets::profile::citizen(citizen.id, "client.renderer.bones_animation");
             let mut pose = visible.pose;
-            let in_main = visible.main;
             let tpl_idx = visible.template;
             let tpl = &models.citizen_templates[tpl_idx];
             let rig_kind = tpl.rig_kind;
@@ -1270,11 +1276,15 @@ impl VulkanRenderer {
                 (id, citizen.held_variant(world), mat)
             });
 
-            //使用与预加载相同的槽位选择，默认装备和领到的装备只绘制一件。
-            let mut equips = Vec::new();
-            for (qb, mode, bone) in crate::citizen_models::equipment_parts(
-                world, citizen, rig_kind, pose.anim_state, carry.is_some(),
-            ) {
+            //回应玩家和被救起会在预加载后切换姿态，只有这些角色需要重选手持装备。
+            let adjusted;
+            let parts = if reaction.is_some() || citizen.rescue_reserved_by.is_some() {
+                adjusted = crate::citizen_models::equipment_parts(world, citizen, rig_kind, pose.anim_state, carry.is_some())
+                    .collect::<Vec<_>>();
+                adjusted.as_slice()
+            } else { &equipment[visible.equipment.clone()] };
+            let mut equips = Vec::with_capacity(parts.len());
+            for &(qb, mode, bone) in parts {
                 if models.equipment_mesh(qb, mode).is_some() {
                     let transform = if bone == "pavise" {
                         Mat4::from_translation(pose.pos) * Mat4::from_rotation_y(pose.yaw)
@@ -1308,7 +1318,6 @@ impl VulkanRenderer {
             PreparedCitizen {
                 root: entity_mat,
                 reused,
-                in_main,
                 tpl_idx,
                 highlight,
                 pat: reaction.filter(|(id, _, _)| *id == world.viewer as usize).map(|(_, _, r)| r),
@@ -1334,7 +1343,7 @@ impl VulkanRenderer {
             let wet = citizen.pose.swimming || world.terrain.get(p.x, p.y, p.z).is_water();
             let tint = [1.0, 1.0, 1.0, if wet { 2.0 } else { 0.0 }];
             reused += usize::from(prep.reused);
-            if prep.in_main {
+            if citizen.main {
                 visible_citizens += 1;
             }
             let tpl = &models.citizen_templates[prep.tpl_idx];
@@ -1343,6 +1352,8 @@ impl VulkanRenderer {
             {
                 push_bucket(&mut self.instance_staging, &hand, &self.highlight_box, &mut main_draws, &mut shadow_draws);
             }
+            //被举起的角色随挂点移动，原站位不能代表最终的投影位置。
+            let attached = citizen.grabbed.is_some();
             for (part, &local) in tpl.parts.iter().zip(&body.parts) {
                 let mat = prep.root * local;
                 if let Some(color) = prep.highlight {
@@ -1351,7 +1362,7 @@ impl VulkanRenderer {
                 push_body(part.mesh, InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint,
-                });
+                }, citizen.main || attached, citizen.shadow || (attached && need_shadow));
             }
             for (qb, mode, emat) in prep.equips {
                 if let Some(color) = prep.highlight && let Some(mesh) = models.equipment_mesh(qb, mode) {
@@ -1407,7 +1418,7 @@ impl VulkanRenderer {
                 push_body(part.mesh, InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint: [1.0, 0.98, 0.92, 0.0],
-                });
+                }, true, need_shadow);
             }
         }
 
@@ -1441,7 +1452,7 @@ impl VulkanRenderer {
                         push_body(part.mesh, InstanceRaw {
                             model: (root * bones(&part.bone_name)).to_cols_array_2d(),
                             tint: [1.0, 0.98, 0.92, 0.0],
-                        });
+                        }, true, need_shadow);
                     }
                 }
             }
@@ -1472,8 +1483,11 @@ impl VulkanRenderer {
         }
 
         sh_assets::profile::count("client.renderer.draw_batch_residential_widgets", active_bodies.len());
+        //让同轮廓的发色、肤色和服装变体在实例缓冲中相邻，保留各自的主画面颜色。
+        if need_shadow { active_bodies.sort_unstable_by_key(|&id| models.body.shadow_mesh[id]); }
         for &id in active_bodies.iter() {
-            push_bucket(&mut self.instance_staging, &buckets[id], &models.body.meshes[id], &mut main_draws, &mut shadow_draws);
+            let silhouette = &models.body.meshes[models.body.shadow_mesh[id]];
+            buckets[id].submit(&mut self.instance_staging, &models.body.meshes[id], silhouette, &mut main_draws, &mut shadow_draws);
         }
         drop(citizens_time);
 

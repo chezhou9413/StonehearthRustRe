@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use glam::{Mat4, Quat, Vec3};
+use glam::{IVec3, Mat4, Quat, Vec3};
 use sh_sim::AnimState;
 use crate::motion::Pose;
 
@@ -70,10 +70,20 @@ impl BodyPart {
     }
 }
 
-//比较轴心和完整的着色体素，避免把同名但颜色、体型或装备不同的部件合并。
+//阴影只读取顶点位置。与网格生成一致，透明体素为空，其余体素都投影。
+#[derive(PartialEq, Eq, Hash)]
+struct ShadowLayer {
+    pos: IVec3,
+    size: [u32; 3],
+    filled: Vec<bool>,
+}
+
+//主画面按完整模型合批，阴影按轴心和各层实际占格合批。
 #[derive(Default)]
 pub(crate) struct BodyMeshes {
     indices: HashMap<([u32; 3], Vec<QbMatrix>), usize>,
+    silhouettes: HashMap<([u32; 3], Vec<ShadowLayer>), usize>,
+    pub shadow_mesh: Vec<usize>,
     pub meshes: Vec<GpuMesh>,
 }
 
@@ -111,6 +121,14 @@ impl BodyMeshes {
                 }
                 if data.indices.is_empty() { continue; }
                 let id = self.meshes.len();
+                //只在第一次绑定外观时比较一次，直接复用相同形状的现有网格。
+                let layers = key.1.iter().map(|m| ShadowLayer {
+                    pos: m.pos,
+                    size: m.size,
+                    filled: m.voxels.iter().map(|v| v[3] != 0).collect(),
+                }).collect();
+                let shadow = *self.silhouettes.entry((key.0, layers)).or_insert(id);
+                self.shadow_mesh.push(shadow);
                 self.meshes.push(GpuMesh::upload(device, &data, &bone_name));
                 self.indices.insert(key, id);
                 id

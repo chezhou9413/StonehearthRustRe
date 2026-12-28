@@ -78,6 +78,14 @@ pub(super) fn variant(models: &EquipmentModels, race: CitizenRace, female: bool)
 pub(crate) fn equipment_parts<'a>(world: &'a GameWorld, c: &Citizen, rig: CitizenRigKind,
     anim: AnimState, carrying: bool) -> impl Iterator<Item = (&'a str, u8, &'static str)> + use<'a> {
     let armed = weapons_drawn(c, anim, carrying);
+    //护甲和蜂帽能在其他槽位显示配件，其余空槽无需再解析模型。
+    let mut slots = world.default_gear_slots(c);
+    if c.gear.slot(GearSlot::Torso).is_some() {
+        slots |= GearSlot::Helmet.bit() | GearSlot::RightArm.bit() | GearSlot::Mask.bit();
+    }
+    if c.gear.slot(GearSlot::BeeHat).is_some() {
+        slots |= GearSlot::Helmet.bit() | GearSlot::Mask.bit();
+    }
     let female = sh_sim::HumanAppearanceSpec::decode(c.appearance_id).is_female;
     let race = c.race;
     let locked = c.gear.offhand_locked();
@@ -95,6 +103,7 @@ pub(crate) fn equipment_parts<'a>(world: &'a GameWorld, c: &Citizen, rig: Citize
         if deployed { (GearSlot::Pavise, 0, "pavise") } else { (GearSlot::Pavise, rig.equip_torso_mode(), "torso") },
     ].map(|(slot, mode, bone)| {
         if !armed && matches!(slot, GearSlot::MainHand | GearSlot::LeftArm) { return None; }
+        if slots & slot.bit() == 0 && c.gear.slot(slot).is_none() { return None; }
         if slot == GearSlot::LeftArm && locked { return None; }
         let model = variant(models_for(world, c, slot)?, race, female)?;
         Some((model, mode, bone))

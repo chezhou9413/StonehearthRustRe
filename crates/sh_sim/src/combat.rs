@@ -145,6 +145,10 @@ pub enum GearSlot {
 
 impl GearSlot {
     pub const COUNT: usize = 13;
+
+    //各槽位在装备掩码中沿用存档编号。
+    pub const fn bit(self) -> u16 { 1 << self as u8 }
+
     pub const ALL: [Self; Self::COUNT] = [
         Self::MainHand, Self::Torso, Self::Helmet, Self::LeftArm, Self::Accessory, Self::Cape,
         Self::Tools, Self::Backpack, Self::BeeHat, Self::Pavise, Self::Boots, Self::Mask, Self::RightArm,

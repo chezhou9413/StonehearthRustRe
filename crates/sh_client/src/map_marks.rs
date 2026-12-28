@@ -10,7 +10,7 @@ mod zones;
 pub use gpu::MarkRenderer;
 pub(crate) use landmarks::TerrainPreviews;
 pub(crate) use mining::{MiningShells, mining_preview};
-pub(crate) use paths::draw_citizen_paths;
+pub(crate) use paths::PathRenderer;
 pub use ruler::{draw_ruler, draw_split_ruler};
 pub use terrain::MiningCut;
 pub use zones::{FARM, PASTURE, STOCK, TRAP, zone_marks, zone_preview};

@@ -87,6 +87,16 @@ pub(crate) fn work_path(game: &crate::GameWorld, start: IVec3, goals: &[IVec3]) 
     SEARCH.with_borrow_mut(|search| search_inside(search, &game.terrain, start, goals, Some(&game.topology), |_| true))
 }
 
+//连通表已包含站位判定。隔墙、隔层的不可达目标不参与估算范围和反向搜索。
+fn walkable_goals<'a>(world: &'a VoxelWorld, start: IVec3, goals: &'a [IVec3], topology: Option<&'a TopologyRegions>)
+    -> impl Iterator<Item = IVec3> + 'a {
+    let region = topology.and_then(|t| t.search_region(world, start).map(|id| (t, id)));
+    goals.iter().copied().filter(move |&g| match region {
+        Some((t, id)) => t.region_of(g) == id,
+        None => world.is_walkable(g.x, g.y, g.z),
+    })
+}
+
 //工位全部高于一步台阶时，从楼面同时沿梯子往回找工人，避免先搜遍楼下的空地。
 pub(crate) fn find_build_path(game: &crate::GameWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::find_build_path"));
@@ -97,8 +107,8 @@ pub(crate) fn find_build_path(game: &crate::GameWorld, start: IVec3, goals: &[IV
     }
     SEARCH.with_borrow_mut(|search| {
         search.route.reset(world);
-        for &p in goals {
-            if search.route.costs(world, p).is_some() { search.route.visit(p, p, 0, start, start); }
+        for p in walkable_goals(world, start, goals, Some(&game.topology)) {
+            search.route.visit(p, p, 0, start, start);
         }
         search_open(search, world, (start, start), true, Some((&game.topology, start, goals)),
             |_, _| true, |_, p| p == start)?;
@@ -216,8 +226,8 @@ fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goal
     let mut goal_min = IVec3::splat(i32::MAX);
     let mut goal_max = IVec3::splat(i32::MIN);
 
-    for &g in goals {
-        if inside(g) && search.route.costs(world, g).is_some() && search.route.goals.insert(g) {
+    for g in walkable_goals(world, start, goals, topology) {
+        if inside(g) && search.route.goals.insert(g) {
             goal_min = goal_min.min(g);
             goal_max = goal_max.max(g);
         }

@@ -35,6 +35,22 @@ impl PendingAssignment {
 
 //仅在同一批只读地形上合并请求，失败也共享。各居民仍独立提交预约和移动队列。
 pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<Option<Vec<IVec3>>> {
+    let search = |query, worker: usize| {
+        let _resident = if profile::enabled() {
+            profile::citizen(world.citizens[worker].id, "sim.scheduler.sending_people_find_way_out")
+        } else { None };
+        match query {
+            Search::Site(start, goals) => world.site_path(start, goals),
+            Search::Any(start, goals) => work_path(world, start, goals),
+            Search::Single(start, goal) => find_path(&world.terrain, start, goal),
+        }
+    };
+    //单人补派没有可合并的请求，直接在当前线程寻路。
+    if let [job] = pending {
+        let Some(query) = job.search(world) else { return vec![Some(Vec::new())]; };
+        profile::count("sim.scheduler.i_ll_send_team_find", 1);
+        return vec![search(query, job.worker())];
+    }
     let mut first = FastMap::default();
     let mut repeated = Vec::new();
     let mut paths = vec![None; pending.len()];
@@ -44,27 +60,16 @@ pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<O
             *path = Some(Vec::new());
             continue;
         };
-        if pending.len() > 1 {
-            let original = *first.entry(query).or_insert(i);
-            if original != i {
-                repeated.push((i, original));
-                continue;
-            }
+        let original = *first.entry(query).or_insert(i);
+        if original != i {
+            repeated.push((i, original));
+            continue;
         }
         jobs.push((query, job.worker(), path));
     }
     profile::count("sim.scheduler.i_ll_send_team_find", jobs.len());
     profile::count("sim.scheduler.sending_worker_find_way_back", repeated.len());
-    jobs.into_par_iter().for_each(|(query, worker, path)| {
-        let _resident = if profile::enabled() {
-            profile::citizen(world.citizens[worker].id, "sim.scheduler.sending_people_find_way_out")
-        } else { None };
-        *path = match query {
-            Search::Site(start, goals) => world.site_path(start, goals),
-            Search::Any(start, goals) => work_path(world, start, goals),
-            Search::Single(start, goal) => find_path(&world.terrain, start, goal),
-        };
-    });
+    jobs.into_par_iter().for_each(|(query, worker, path)| *path = search(query, worker));
     for (i, original) in repeated {
         paths[i] = paths[original].clone();
     }

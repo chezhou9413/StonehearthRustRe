@@ -1926,8 +1926,7 @@ fn tick_and_render(
         let town = state.screen == ScreenState::InGame && crate::ui_mods::active_scene(&state.scripts, &state.ui_state).is_none();
         if town {
             if state.settings.show_citizen_paths {
-                crate::map_marks::draw_citizen_paths(ctx, &state.world, &state.camera,
-                    &state.renderer.mining_cut, state.selected);
+                state.renderer.draw_citizen_paths(ctx, &state.world, state.selected);
             }
             walk::draw_names(ctx, &state.world, &state.camera, &state.motion, &state.renderer.mining_cut);
         }

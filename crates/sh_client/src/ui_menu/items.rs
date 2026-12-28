@@ -113,22 +113,15 @@ pub(super) const ROOT: &[Item] = &[
     item!("zone", "ui.menu.zones", "Z", Menu(StartSubMenu::Zone)),
     item!("dock_crafters", "ui.menu.workshops", "", Menu(StartSubMenu::Crafter)),
     item!("fight", "ui.menu.fight_defend", "", Menu(StartSubMenu::Fight)),
-    Item {
-        image: "stonehearth/ui/game/bulletin/bulletin_notification/images/quest_icon.png",
-        title: "ui.bulletins.assignments", key: "", command: Menu(StartSubMenu::Assignments), job: None,
-    },
+    item!("multiplayer_menu", "ui.menu.multiplayer", "", Panel(ManagementPanel::Multiplayer)),
     item!(
         "manage_bulletins",
         "ui.menu.bulletins",
         "Shift+1",
         Menu(StartSubMenu::Bulletins)
     ),
-    item!(
-        "multiplayer_menu",
-        "ui.menu.multiplayer",
-        "",
-        Panel(ManagementPanel::Multiplayer)
-    ),
+    //贸易任务沿用底栏的竖版任务图标，接在原版公告按钮后面。
+    item!("manage_tasks", "ui.bulletins.assignments", "", Menu(StartSubMenu::Assignments)),
 ];
 
 //按安装包中的顺序列出各组的命令。
