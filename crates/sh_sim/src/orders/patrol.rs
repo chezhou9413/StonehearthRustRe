@@ -83,7 +83,7 @@ impl GameWorld {
         let c = &self.citizens[index];
         let orders = &mut self.towns[c.owner as usize].orders;
         let Some(route) = orders.patrols.get_mut(&c.id) else {
-            //跟随者没有个人路线，追上领队即结束这段巡逻。
+            //跟随者到达共同路点，不消耗领队的巡逻路线。
             self.finish_protection(index);
             return;
         };
@@ -102,9 +102,9 @@ impl GameWorld {
         let (owner, id, start) = (c.owner, c.id, c.cell_pos());
         let leader = self.patrol_leader(c)?;
         if leader != id {
-            self.town(owner).orders.patrols.get(&leader)?;
-            let lead = self.citizens.by_id(leader).filter(|l| l.owner == owner)?;
-            return (lead.pos.distance_squared(c.pos) > 16.0).then(|| (leader, lead.cell_pos()));
+            //同一段只寻路一次，避免反复追到领队上一格后停下等派工。
+            let goal = *self.town(owner).orders.patrols.get(&leader)?.corners.last()?;
+            return (goal != start).then_some((leader, goal));
         }
         let orders = &self.towns[owner as usize].orders;
         if let Some(route) = orders.patrols.get(&id) {

@@ -80,6 +80,7 @@ impl GameWorld {
         } else {
             notices.push(EncounterNotice { owner, pos, civilian, until });
         }
+        let wave = (enemy.wave_id != 0).then_some(enemy.wave_id);
         let target = civilian.then_some(c.id);
         let kind = if civilian { BulletinKind::Alert } else { BulletinKind::Combat };
         let key = if civilian { "sim.world_gameplay.civilian_attacked" } else { "sim.world_gameplay.battle_started" };
@@ -89,6 +90,8 @@ impl GameWorld {
         let b = &mut self.bulletins[0];
         b.focus_pos = Some(pos.to_array());
         b.zoom_to_citizen = target;
+        b.raid_wave = wave;
+        if wave.is_none() { b.expires_at = Some(until); }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
@@ -184,6 +187,7 @@ impl GameWorld {
 
     //任务到期、营地消失或关联居民离世时移除入口，外派中的居民仍然在册。
     pub(crate) fn prune_bulletins(&mut self) {
+        let before = self.bulletins.len();
         let quests = &self.campaigns.active_quests;
         self.bulletins.retain(|b| {
             if b.resolved || b.expires_at.is_some_and(|time| time <= self.sim_time) { return false; }
@@ -198,5 +202,8 @@ impl GameWorld {
             }
             true
         });
+        if self.bulletins.len() != before {
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
     }
 }

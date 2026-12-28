@@ -58,17 +58,21 @@ pub(crate) fn find_seat(world: &mut GameWorld, i: usize) -> Option<u32> {
             _ => None,
         }).collect();
         let mut chairs = Vec::new();
+        let radius = world.resources.meal_rules().behavior.chair_radius as f32;
         for &idx in &world.spatial.chairs {
             let f = &world.furniture[idx];
-            if approaching.contains(&f.id) || !f.free_chair(c.owner, &world.resources) || world.dismantling_fixture(f) {
+            let distance = f.pos.distance_squared(c.pos);
+            if distance > radius * radius || approaching.contains(&f.id)
+                || !f.free_chair(c.owner, &world.resources) || world.dismantling_fixture(f) {
                 continue;
             }
-            chairs.push((f.pos.distance_squared(c.pos).to_bits(), f.id, idx));
+            chairs.push((distance.to_bits(), f.id, idx));
         }
         chairs.sort_unstable();
         //首选餐椅的路径受阻后，剩余座位合并寻路，同一站位优先选择排序靠前的椅子。
         let seats = chairs.into_iter().map(|(_, id, idx)| (id, world.installation_stands(&world.furniture[idx])));
-        if let Some((id, path)) = crate::survival_tasks::needs_path(world, start, seats) {
+        if let Some((id, path)) = crate::survival_tasks::needs_path(world, start, seats)
+            && path.len() <= world.resources.meal_rules().behavior.chair_radius as usize * 2 {
             world.citizens[i].path = path.into();
             return Some(id);
         }

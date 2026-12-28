@@ -197,7 +197,8 @@ impl OrbitCamera {
     //按窗口逻辑像素位移平移视角。
     pub fn pan_mouse(&mut self, dx: f32, dy: f32) {
         self.transition = None;
-        let scale = self.distance * 0.00145 * self.pan_speed_mult;
+        //洞壁压缩镜距时仍按正常最近档拖动，避免贴墙后无法移出。
+        let scale = self.distance.max(3.0) * 0.00145 * self.pan_speed_mult;
         self.desired_target -= self.flat_right() * (dx * scale);
         self.desired_target += self.flat_forward() * (dy * scale);
     }
@@ -298,24 +299,39 @@ impl OrbitCamera {
             if let Some(hit) = VoxelWorld::trace_cells(self.target, back, self.distance, |p|
                 slice.is_none_or(|y| p.y <= y) && terrain.get(p.x, p.y, p.z).is_solid())
             {
-                self.distance = (hit.distance - 0.25).max(0.8);
+                self.distance = (hit.distance - 0.15).max(0.1);
             }
         }
+        self.near = (self.distance * 0.2).clamp(0.075, 0.5);
     }
 
     //近景只跟随脚下相邻高度的开口，悬崖顶和山体背面的地表不参与平均。
     fn follow_floor(&mut self, terrain: &VoxelWorld, ceiling: i32) {
-        let p = self.desired_target.floor().as_ivec3();
-        let y = p.y.min(ceiling + 1);
-        let solid = |h| h <= ceiling && terrain.get(p.x, h, p.z).is_solid();
-        let floor = [0, -1, 1, -2, -3, -4].into_iter().map(|offset| y + offset)
-            .find(|&h| solid(h - 1) && !solid(h) && !solid(h + 1));
-        if let Some(h) = floor {
-            self.desired_target.y = h as f32 + 0.45;
-        } else if solid(y) || solid(y + 1) {
-            self.desired_target = self.target;
-        } else if let Some(h) = terrain.landscape_y(p.x, p.z) && h < y {
-            self.desired_target.y = (h as f32 + 1.45).max(terrain.water_level as f32 + 0.5);
+        let goal = self.desired_target;
+        let y = (goal.y.floor() as i32).min(ceiling + 1);
+        let passage = |mut pos: Vec3| {
+            let p = pos.floor().as_ivec3();
+            let solid = |h| h >= 0 && h <= ceiling && terrain.get(p.x, h, p.z).is_solid();
+            //镜头只占一个空格，低矮洞口也能通过。先向下找矿道，避免吸到山顶。
+            if let Some(h) = [0, -1, -2, -3, -4, -5, -6, 1].into_iter().map(|d| y + d)
+                .find(|&h| solid(h - 1) && !solid(h)) {
+                pos.y = h as f32 + 0.45;
+            } else if solid(y) {
+                return None;
+            } else if let Some(h) = terrain.landscape_y(p.x, p.z) && h < y {
+                pos.y = (h as f32 + 1.45).max(terrain.water_level as f32 + 0.5);
+            }
+            Some(pos)
+        };
+        //斜向贴墙时保留沿墙的位移，转过矿道拐角不必先把镜头拉远。
+        self.desired_target = passage(goal)
+            .or_else(|| passage(Vec3::new(goal.x, goal.y, self.target.z)))
+            .or_else(|| passage(Vec3::new(self.target.x, goal.y, goal.z)))
+            .unwrap_or(self.target);
+        //仅在原高度会穿入地面或洞顶时立即换层，露天坡地保留平滑过渡。
+        let eye = self.desired_target.with_y(self.target.y).floor().as_ivec3();
+        if eye.y <= ceiling && terrain.get(eye.x, eye.y, eye.z).is_solid() {
+            self.target.y = self.desired_target.y;
         }
     }
 

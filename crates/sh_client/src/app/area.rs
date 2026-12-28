@@ -51,8 +51,11 @@ impl RunningState {
         let a = IVec2::new(start.x, start.z);
         let b = clamped_marquee_end(self, a, end);
         let b = match self.tool {
-            ToolMode::Farm => self.world.farm_layout_endpoint(start + IVec3::Y, b,
-                self.ui_state.farm_layout, self.ui_state.farm_rotated)?,
+            ToolMode::Farm => {
+                let cell = start + IVec3::Y;
+                if self.ui_state.farm_underground && !self.world.farm_cell(cell)? { return None; }
+                self.world.farm_layout_endpoint(cell, b, self.ui_state.farm_layout, self.ui_state.farm_rotated)?
+            }
             ToolMode::Stockpile => self.world.stockpile_endpoint(start + IVec3::Y, b)?,
             _ => b,
         };

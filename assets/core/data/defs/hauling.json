@@ -1,5 +1,6 @@
 {
   "pickup_radius": 16,
+  "auto_haul_radius": 64,
   "next_pickup_steps": 32,
   "undeploy_rating": 1.0,
   "novel_bonus": 0.25,

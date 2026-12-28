@@ -167,6 +167,8 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
         (lang::tr("ui.jobs.s_way_have_advance"), Color32::from_rgba_unmultiplied(192, 224, 186, 185), OK_INK, OK_INK)
     } else if enabled {
         (lang::tr("ui.jobs.condition_fulfilled_transfer_may_authorized"), Color32::from_rgba_unmultiplied(192, 224, 186, 185), OK_INK, OK_INK)
+    } else if option.can_reserve {
+        (lang::tr("ui.jobs.reserve_available"), Color32::from_rgba_unmultiplied(186, 218, 232, 170), INFO_INK, INFO_INK)
     } else if missing_tool && busy_tools > 0 && parent_unmet {
         (lang::tr("ui.jobs.missing_pre_grade_letters_available"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else if missing_tool && busy_tools > 0 {
@@ -189,6 +191,8 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
     let avail_h = bottom_y - content_top;
     let footer_h = if enabled {
         (avail_h - 166.0).clamp(106.0, 226.0)
+    } else if option.can_reserve {
+        if recipe.is_some() { 84.0 } else { 40.0 }
     } else if in_progress || recipe.is_some() {
         40.0
     } else {
@@ -253,16 +257,22 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
                         && state.promotion_error.as_ref() != Some(error) {
                         note(ui, error, ERR_INK);
                     }
-                    stamp::denied(ui, tex, assets);
+                    if !option.can_reserve { stamp::denied(ui, tex, assets); }
                 }
             });
     });
 
     if !enabled {
-        if in_progress || recipe.is_some() {
+        if in_progress || recipe.is_some() || option.can_reserve {
             skin::region(ui, footer, |ui| {
                 ui.vertical_centered(|ui| {
                     let size = vec2(inner_w.min(228.0), 38.0);
+                    if option.can_reserve && skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.reserve_promotion"),
+                        size, SkinButtonStyle::Blue).on_hover_text(lang::tr("ui.jobs.appointment_reserved")).clicked() {
+                        actions.promote_citizen = Some((c.id, PromotionRequest::Appoint(job)));
+                        state.promotion_error = None;
+                        close = true;
+                    }
                     if in_progress {
                         if skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.withdrawal_appointment"), size, SkinButtonStyle::Warn).clicked() {
                             actions.promote_citizen = Some((c.id, PromotionRequest::Withdraw(job)));

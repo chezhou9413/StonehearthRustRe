@@ -5,6 +5,7 @@
   "mealtime_threshold": 0.02,
   "recent_meal_discount": 0.1,
   "ground_radius": [3, 5],
+  "chair_radius": 28,
   "default_effect_loops": 3,
   "camp_food": {
     "bug_meat_stew": "stonehearth:food:bug_meat_stew",

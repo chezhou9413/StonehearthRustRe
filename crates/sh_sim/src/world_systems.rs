@@ -504,7 +504,7 @@ impl GameWorld {
         self.spatial.layout.items += 1;
     }
 
-    //框选可主动拾取敌营物资，一键搬运只收本城已探索的散货。
+    //框选可主动拾取敌营物资，批量搬运只收本城范围内已探索的散货。
     pub(crate) fn mark_loose_items(&mut self, owner: u8, area: Option<(IVec2, IVec2)>) {
         let bounds = area.map(|(a, b)| (a.min(b), a.max(b)));
         let mut changed = false;
@@ -514,7 +514,7 @@ impl GameWorld {
                 || match bounds {
                     Some((min, max)) => !(min.x..=max.x).contains(&item.cell.x) || !(min.y..=max.y).contains(&item.cell.z)
                         || self.drop_owner(item).is_some_and(|id| id != owner),
-                    None => item.reserved_by.is_some() || self.drop_owner(item) != Some(owner),
+                    None => item.reserved_by.is_some() || self.haul_owner(item) != Some(owner),
                 }
                 || !self.terrain_explored_for(owner, item.pos) { continue; }
             self.mark_loot(owner, i);
@@ -523,14 +523,14 @@ impl GameWorld {
         if changed { self.request_hauling(owner); }
     }
 
-    //撤销敌营拾取时立即复核正在赶路和顺路取货的工人，保留其余合法预约。
+    //撤销框选搬运时立即复核正在赶路和顺路取货的工人，保留其余合法预约。
     pub(crate) fn cancel_loot_requests(&mut self, owner: Option<u8>, inside: impl Fn(IVec3) -> bool) -> usize {
         let mut workers = std::collections::HashSet::new();
         let mut count = 0;
         for item in &mut self.dropped_items {
             if item.loot_requested_by.is_some_and(|id| owner.is_none_or(|o| o == id)) && inside(item.cell) {
                 item.loot_requested_by = None;
-                if item.camp_loot.is_some() && let Some(worker) = item.reserved_by { workers.insert(worker); }
+                if let Some(worker) = item.reserved_by { workers.insert(worker); }
                 count += 1;
             }
         }

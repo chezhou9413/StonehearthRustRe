@@ -34,7 +34,7 @@ pub(super) fn work_priority(
 fn sowing_crop(world: &GameWorld, p: &FarmPlotCell) -> Option<sh_assets::defs::CropId> {
     let index = world.farm_zones.binary_search_by_key(&p.zone_id, |z| z.id).ok()?;
     let zone = &world.farm_zones[index];
-    zone.sowing_crop(world).filter(|_| zone.owner == p.owner)
+    zone.sowing_crop(world).filter(|_| zone.owner == p.owner && zone.can_sow_at(world, p.cell))
 }
 
 //检查地块归属、土壤和篮中余量。

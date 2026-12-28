@@ -15,7 +15,7 @@ pub(crate) struct CraftDispatch {
     materials: HashMap<u8, WorkshopStock>,
     production: HashMap<u8, Production>,
     benches: Option<super::BenchPlan>,
-    missing: Vec<(u32, Vec3)>,
+    missing: Vec<u32>,
 }
 
 //同一城镇、同一职业同时有高低级工单时，先让初级工匠挑选能做的工序。其他职业保留轮转位置。
@@ -92,7 +92,7 @@ impl CraftDispatch {
                         Some(IngredientWait::Missing { deadline }) => world.tick_count >= deadline,
                         _ => false,
                     } {
-                        self.missing.push((root.id, bench.pos));
+                        self.missing.push(root.id);
                     }
                     return None;
                 }
@@ -171,8 +171,8 @@ fn pick_craft_order(
     let (owner, job, who) = (c.owner, c.job, c.id);
     let reused = stock.materials.contains_key(&owner);
     let picked = allocate(world, worker, stock);
-    for (id, bench) in stock.missing.drain(..) {
-        super::search::note_shortage(world, job, id, &stock.materials[&owner], bench);
+    for id in stock.missing.drain(..) {
+        super::search::note_shortage(world, job, id, &stock.materials[&owner], who);
     }
     let Some(picked) = picked else {
         let queue = &world.workshops[job.index()];

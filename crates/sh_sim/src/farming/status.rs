@@ -103,7 +103,7 @@ impl GameWorld {
                     (if ready { 0 } else { 2 }, self.crop_rot_hours(p, &plan).unwrap_or(f32::INFINITY))
                 }
                 FarmPlotState::Growing { crop, stage, timer } if matches(crop) && selected.contains(&p.zone_id) => {
-                    (if harvesters.reaches(self, p) { 1 } else { 3 }, self.mature_hours(crop, stage, timer, &plan))
+                    (if harvesters.reaches(self, p) { 1 } else { 3 }, self.mature_hours(p.zone_id, crop, stage, timer, &plan))
                 }
                 FarmPlotState::Renewing { crop, timer: Some(timer) } if matches(crop) && selected.contains(&p.zone_id) => {
                     (if harvesters.reaches(self, p) { 1 } else { 3 }, timer.remaining_hours(self.tick_count))
@@ -134,13 +134,13 @@ impl GameWorld {
             stats.exposed_cells += usize::from(!plot.is_furrow && !self.terrain.is_sheltered(cell.x, cell.y, cell.z));
             stats.fertilized_cells += usize::from(plot.fertilizer.is_some());
             let block = plot.soil_block(self);
-            if !zone.keeps_crop(plot.state) && let Some(kind) = plot.pending_work(ready, block.is_some()) {
+            if !zone.keeps_crop(plot.state) && let Some(kind) = plot.pending_work(ready && zone.can_sow_at(self, cell), block.is_some()) {
                 let crew = if kind == FarmWorkKind::Harvest { &harvesters } else { &tillers };
                 crew.inspect(self, plot, stats);
             }
             let crop = match plot.state {
                 FarmPlotState::Growing { crop, stage, timer } => {
-                    let hours = self.mature_hours(crop, stage, timer, &plan);
+                    let hours = self.mature_hours(zone.id, crop, stage, timer, &plan);
                     if stats.next_mature_hours.is_none_or(|t| hours < t) {
                         stats.next_mature_hours = Some(hours);
                     }

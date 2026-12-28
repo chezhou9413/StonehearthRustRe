@@ -49,7 +49,7 @@ impl DragonGuard {
         self.page != Page::Failed
     }
 
-    //闸门切口宽高各四格，守军可穿行，迎面来袭的亡灵会触发破门伤害。
+    //闸门切口宽高各四格，守军可穿行，亡灵在围攻结束前被挡在门外。
     pub(crate) fn set_gate(&self, terrain: &mut crate::voxel_world::VoxelWorld, present: bool) {
         let center = Vec3::from_array(self.gate).floor().as_ivec3();
         for dx in -2..2 {
@@ -81,14 +81,11 @@ impl DragonGuard {
         Some(pos.into())
     }
 
-    //攻击只结算到起手时选择的目标，闸门掉落由剧情统一处理。
+    //闸门按剧情时间承受围攻，多名追兵同时出手也不会缩短救援时间。
     pub(crate) fn strike(&mut self, target: crate::combat::SiegeTarget, damage: f32) {
         use crate::combat::SiegeTarget;
         match target {
-            SiegeTarget::Gate(_) => {
-                let hp = self.gate_hp.as_mut().expect_text("sim.campaigns_visitors.target_gate_still");
-                *hp = (*hp - damage).max(0.0);
-            }
+            SiegeTarget::Gate(_) => {}
             SiegeTarget::Egg(_) => self.egg_destroyed = true,
             SiegeTarget::King(_) => self.king_hp = (self.king_hp - damage).max(0.0),
             _ => unreachable!("{}", lang::tr("sim.campaigns_visitors.castle_hit_only_gates_dragon")),
@@ -257,8 +254,17 @@ impl GameWorld {
             return;
         }
         if !guard.fighting() { return; }
-        let failed = guard.egg_destroyed || guard.king_hp <= 0.0 || guard.hours_left(self) == 0.0;
+        let failed = guard.egg_destroyed || guard.king_hp <= 0.0;
         let ended = failed || !self.hostiles.iter().any(|h| h.wave_id == guard.wave && h.hp > 0.0);
+        if !ended && guard.gate_hp.is_some() {
+            let duration = self.resources.vanilla.as_ref().unwrap().visits.siege_hours;
+            let hp = (DragonGuard::GATE_HEALTH * (guard.hours_left(self) / duration).min(1.0)).ceil();
+            if guard.gate_hp != Some(hp) {
+                guard.gate_hp = Some(hp);
+                self.town_mut(owner).story.visits.dragon_guard = Some(guard);
+                self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            }
+        }
         if guard.gate_hp == Some(0.0) {
             guard.set_gate(&mut self.terrain, false);
             self.topology.ensure_fresh(&mut self.terrain);

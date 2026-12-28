@@ -164,12 +164,20 @@ impl GameWorld {
         let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.field_team_needs_monster_template");
         //只有按军力成长的兵种才需要统计本城军力，同队只清点一次。
         let mut military = None;
+        let early = self.resources.creatures.early_hard_raid;
+        let small_town = self.game_mode == crate::GameModeKind::Hard && self.city_tier(owner) == 1
+            && self.immigration_capacity(owner).0 <= early.max_population;
         for (i, (pos, group)) in members.into_iter().enumerate() {
             let def = &data.monsters_gm.monsters[&group.template];
             let score = if def.military.is_some() {
                 *military.get_or_insert_with(|| self.town_military_strength(owner))
             } else { worth };
             let mut h = self.raid_member(Some(owner), kind(group.role), pos, score, Some(def.key.clone()), i);
+            if small_town && !h.kind.is_boss() && group.leash.is_none() {
+                h.max_hp *= early.health;
+                h.hp = h.max_hp;
+                h.stats.power *= early.attack;
+            }
             h.guard = group.leash.map(|leash| crate::combat::Guard { leash, leave: None });
             h.raiding = h.guard.is_none();
             h.yaw = (home.x - pos[0]).atan2(home.z - pos[2]);

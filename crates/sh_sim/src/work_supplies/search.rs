@@ -123,7 +123,7 @@ pub(super) fn minutes_left(world: &GameWorld, end: u64) -> u32 {
 }
 
 //只有连续两次派工都缺料且超过找料时限才发警告，同一订单到开工前只提醒一次。
-pub(super) fn note_shortage(world: &mut GameWorld, job: JobId, id: u32, stock: &super::WorkshopStock, bench: Vec3) {
+pub(super) fn note_shortage(world: &mut GameWorld, job: JobId, id: u32, stock: &super::WorkshopStock, worker: u32) {
     let owner = stock.owner;
     if world.ace_enabled() && !world.town(owner).preferences.show_unreachable_ingredients_notification { return; }
     let queue = &world.workshops[job.index()];
@@ -142,7 +142,7 @@ pub(super) fn note_shortage(world: &mut GameWorld, job: JobId, id: u32, stock: &
         let message = format!("{} · {} ×{}", recipe.name, recipe.ingredients[row].label, missing[row]);
         world.push_bulletin_for(owner, crate::BulletinKind::Alert, "i18n(ace_no_ingredients)".into(),
             message, None, Vec::new());
-        world.bulletins[0].focus_pos = Some(bench.to_array());
+        world.bulletins[0].zoom_to_citizen = Some(worker);
         world.rev_world_state = world.rev_world_state.wrapping_add(1);
         u64::MAX
     };
@@ -170,7 +170,7 @@ pub(super) fn wait_for_ingredient(world: &mut GameWorld, i: usize, job: JobId, i
                 let message = format!("{} · {}", world.citizens[i].name, recipe.name);
                 world.push_bulletin_for(owner, crate::BulletinKind::Alert,
                     "i18n(ace_no_ingredients)".into(), message, None, Vec::new());
-                world.bulletins[0].focus_pos = Some(bench.to_array());
+                world.bulletins[0].zoom_to_citizen = Some(world.citizens[i].id);
             }
         }
     } else {

@@ -128,11 +128,42 @@ fn draw_farmer_requirement(ui: &mut Ui, crop: &CropDef, staff: FarmerStaff, sele
     }
 }
 
+//按候选作物自身的取水半径估算本田产量与成熟时间。
+fn field_conditions(ui: &mut Ui, world: &GameWorld, zone: &FarmZone, stats: &FarmZoneStats, crop: &CropDef) {
+    let catalog = &world.resources.water;
+    let factor = zone.water.factor(catalog, Some(crop.id));
+    let winter = zone.winter_exposed(world) && stats.exposed_cells > 0;
+    if winter {
+        ui.colored_label(COLOR_WARN, lang::trf("ui.farm.winter_tip", &[format_args!("{}", stats.exposed_cells)]));
+    }
+    let cells = stats.plantable_total - if winter { stats.exposed_cells } else { 0 };
+    let yield_count = cells * usize::from(crop.stacks_per_harvest);
+    ui.label(lang::trf("ui.farm.crop_yield", &[format_args!("{cells}"), format_args!("{}", stats.plantable_total),
+        format_args!("{}", crop.stacks_per_harvest), format_args!("{yield_count}")]));
+    if let Some(rule) = catalog.crops.get(&crop.id) {
+        let unit = f32::from(sh_sim::hydrology::MAX_WATER_MASS);
+        let water = zone.water.volume[rule.radius as usize] as f32 / unit;
+        let need = rule.minimum as f32 / unit;
+        ui.label(lang::trf("ui.farm.crop_water", &[format_args!("{}", rule.radius),
+            format_args!("{water:.1}"), format_args!("{need:.1}"), format_args!("{factor:.2}")]));
+        ui.weak(lang::trf("ui.farm.crop_rates", &[format_args!("{:.0}", f32::from(rule.dry) / 10.0),
+            format_args!("{:.0}", f32::from(rule.irrigated) / 10.0), format_args!("{:.0}", f32::from(rule.flooded) / 10.0)]));
+    }
+    ui.label(lang::trf("ui.farm.exposure", &[format_args!("{}", stats.exposed_cells),
+        format_args!("{}", stats.plantable_total - stats.exposed_cells), format_args!("{}", zone.water.flooded)]));
+    if cells > 0 {
+        let hours = world.field_sowing_hours(zone.owner, crop.id, factor);
+        ui.label(lang::trf("ui.farm.after_seeding_grow_up", &[format_args!("{}", duration(hours))]));
+        ui.weak(lang::tr("ui.farm.counted_weather_forecast_season_change"));
+    }
+}
+
 //绘制作物选择面板中单个作物格的完整悬停说明。
 pub(super) fn draw_crop_hover(
     ui: &mut Ui,
     world: &GameWorld,
-    owner: u8,
+    zone: &FarmZone,
+    stats: &FarmZoneStats,
     crop: &CropDef,
     staff: FarmerStaff,
     is_selected: bool,
@@ -146,9 +177,8 @@ pub(super) fn draw_crop_hover(
     draw_farmer_requirement(ui, crop, staff, is_selected);
     let (season_line, preferred) = season_tooltip_line(world, crop);
     ui.colored_label(if preferred { COLOR_OK } else { COLOR_WARN }, season_line);
-    ui.label(lang::trf("ui.farm.after_seeding_grow_up", &[format_args!("{}", duration(world.sowing_hours(owner, crop.id)))]));
-    ui.weak(lang::tr("ui.farm.counted_weather_forecast_season_change"));
-    if let Some(seed_line) = seed_source_line(world, owner, crop) {
+    field_conditions(ui, world, zone, stats, crop);
+    if let Some(seed_line) = seed_source_line(world, zone.owner, crop) {
         ui.label(seed_line);
     }
     if let Some(drop) = world.resources.items.get(crop.drop_resource.0 as usize) {
@@ -232,6 +262,7 @@ pub(super) fn draw_slot_hover(
         draw_farmer_requirement(ui, crop, staff, !stats.blocked_planting);
         let (season_line, preferred) = season_tooltip_line(world, crop);
         ui.colored_label(if preferred { COLOR_OK } else { COLOR_WARN }, season_line);
+        field_conditions(ui, world, zone, stats, crop);
         if let Some(seed_line) = seed_source_line(world, zone.owner, crop) {
             ui.label(seed_line);
         }

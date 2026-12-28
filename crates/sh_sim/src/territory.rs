@@ -39,9 +39,15 @@ impl GameWorld {
         Some(owner.unwrap_or_else(|| self.territory_at(item.pos)))
     }
 
-    //拾取标记只授予搬运权，工坊和工地仍需等工人取回实物。
+    //远处的自然掉落需主动框选。已入库物品、指定采收和手动拾取不受营地半径限制。
     pub fn haul_owner(&self, item: &DroppedItem) -> Option<PlayerId> {
-        self.drop_owner(item).or(item.loot_requested_by)
+        let owner = self.drop_owner(item).or(item.loot_requested_by)?;
+        if item.stored_slot.is_none() && item.loot_requested_by.is_none() && item.harvest_owner.is_none() {
+            let center = self.players.iter().find(|p| p.player_id == owner)?.camp_center;
+            let delta = (item.pos - Vec3::from_array(center)).with_y(0.0);
+            if delta.length_squared() > (self.resources.hauling.auto_haul_radius as f32).powi(2) { return None; }
+        }
+        Some(owner)
     }
 
     //模拟每步只读取等级，避免为移动和生产复制祝福文字。

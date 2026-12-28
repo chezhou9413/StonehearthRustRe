@@ -1,4 +1,5 @@
 {
+  "fields": { "food": "粮食蔬果", "flowers": "花卉纤维", "trees": "树木" },
   "pet_beds": {
     "simple_bed_pet": "简易宠物床",
     "comfy_bed_pet": "舒适宠物床",

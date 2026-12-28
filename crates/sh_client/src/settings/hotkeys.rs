@@ -58,6 +58,7 @@ pub(crate) enum Command {
     RideView,
     DrakeAttack,
     MoveSelected,
+    AttackSelected(u8),
     PackSelected,
     PackGolem,
     ClearNode,

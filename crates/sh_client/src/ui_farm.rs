@@ -2,6 +2,7 @@ use sh_assets::i18n as lang;
 mod choice;
 mod crew;
 mod info;
+mod layouts;
 mod progress;
 mod seeds;
 
@@ -18,36 +19,9 @@ use crate::ui_game_skin::{
 use crate::ui_hud::skin;
 
 pub(crate) use choice::zone_choice;
+pub(crate) use layouts::layout_picker;
 
 const PALETTE_SESSION_ID: &str = "sh_farm_palette_session";
-
-//划田前选择种植图案，拉框时高亮实际可播种的格子。
-pub(crate) fn layout_picker(ctx: &Context, world: &GameWorld, state: &mut UiState, actions: &mut UiActions) {
-    let layouts = &world.crops.layouts;
-    if state.farm_layout as usize >= layouts.len() { state.farm_layout = 0; }
-    egui::Area::new(Id::new("farm_layout_picker"))
-        .anchor(Align2::LEFT_TOP, vec2(14.0, 92.0))
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(380.0);
-                ui.horizontal_wrapped(|ui| {
-                    for (index, layout) in layouts.iter().enumerate() {
-                        if ui.selectable_value(&mut state.farm_layout, index as u8, lang::label(&layout.name)).clicked() {
-                            actions.clicked_ui = true;
-                        }
-                    }
-                });
-                let layout = &layouts[state.farm_layout as usize];
-                ui.horizontal(|ui| {
-                    ui.label(lang::trf("ui.farm.longer_blocks", &[format_args!("{}", layout.size.min), format_args!("{}", layout.size.max)]));
-                    if ui.checkbox(&mut state.farm_rotated, lang::tr("ui.farm.rotate")).changed() { actions.clicked_ui = true; }
-                    if state.farm_layout == 0 && let Some(cave) = &world.crops.underfarm {
-                        ui.label(lang::trf("ui.farm.most_underground_blocks", &[format_args!("{}", cave.max_side)]));
-                    }
-                });
-            });
-        });
-}
 
 //下次打开时将当前作物滚入视野，期间允许手动滚动。
 fn clear_palette_session(ctx: &Context) {
@@ -317,6 +291,7 @@ pub fn draw_crop_palette(
     };
 
     let staff = info::farmer_staff(world, owner);
+    let stats = progress::status(ctx, world, zone);
     let scroll_pending = ctx.data(|data| data.get_temp::<u32>(Id::new(PALETTE_SESSION_ID)) != Some(id));
     let selected_crop = zone.crop.filter(|cid| {
         info::crop_def(world, *cid).is_some_and(|crop| world.crop_known(owner, &crop.key))
@@ -340,8 +315,9 @@ pub fn draw_crop_palette(
                 skin::well(ui, tex, assets, list);
                 let inner = list.shrink(9.0);
                 skin::region(ui, inner, |ui| {
+                    let group = layouts::crop_group(ui, world, scroll_pending || unlocked.is_some());
                     egui::ScrollArea::vertical()
-                        .id_salt(("crop_list", id))
+                        .id_salt(("crop_list", id, group))
                         .auto_shrink([false, false])
                         .max_height(inner.height())
                         .show(ui, |ui| {
@@ -372,12 +348,19 @@ pub fn draw_crop_palette(
                             }
 
                             for crop in &world.crops.items {
+                                if let Some(i) = group && !world.resources.farming.crop_groups[i].crops.contains(&crop.key) {
+                                    continue;
+                                }
                                 if !zone.allows(world, crop.id) || !world.crop_known(owner, &crop.key) {
                                     continue;
                                 }
                                 let enabled = staff.max_level >= crop.level_requirement;
                                 let lock = info::lock_reason(crop, staff);
-                                let seasons = info::season_names(world, crop);
+                                let mut seasons = info::season_names(world, crop);
+                                if seasons.is_empty() { seasons = lang::tr("ui.farm.all_seasons").into(); }
+                                let rate = zone.water.factor(&world.resources.water, Some(crop.id));
+                                let detail = lang::trf("ui.farm.crop_row", &[format_args!("{seasons}"),
+                                    format_args!("{rate:.2}"), format_args!("{}", crop.stacks_per_harvest)]);
                                 let preferred = crop.is_preferred_in_biome(world.biome, world.season);
                                 let is_selected = selected_crop == Some(crop.id);
                                 if choice::draw_choice_row(
@@ -397,14 +380,14 @@ pub fn draw_crop_palette(
                                         name: &crop.display_name,
                                         desc: &crop.description,
                                         lock_reason: lock.as_deref(),
-                                        detail: &seasons,
+                                        detail: &detail,
                                         seasons_preferred: Some(preferred),
                                         enabled,
                                         selected: is_selected,
                                         scroll_align: (unlocked == Some(crop.id) || (unlocked.is_none() && scroll_pending && is_selected))
                                             .then_some(Align::Center),
                                     },
-                                    |ui| info::draw_crop_hover(ui, world, owner, crop, staff, is_selected),
+                                    |ui| info::draw_crop_hover(ui, world, zone, &stats, crop, staff, is_selected),
                                 ) {
                                     picked = Some(Some(crop.id));
                                 }

@@ -35,7 +35,7 @@ impl GrowthPlan<'_> {
     }
 
     //沿用已启动的定时器。普通换天只影响接下来的阶段，跨过适宜季边界才重算本阶段。
-    fn hours_to_stage(&self, now: u64, def: &CropDef, mut timer: GrowthDeadline, stages: u8) -> f32 {
+    fn hours_to_stage(&self, now: u64, def: &CropDef, mut timer: GrowthDeadline, stages: u8, factor: f32) -> f32 {
         let mut index = 0;
         let biome = self.biome.biome;
         for step in 1..=stages {
@@ -47,12 +47,12 @@ impl GrowthPlan<'_> {
                 if previous.season != next.season && def.is_preferred_in_biome(biome, previous.season)
                     != def.is_preferred_in_biome(biome, next.season) {
                     let duration = def.stage_duration / def.growth_rate_in_biome(biome, next.season);
-                    timer.recalculate(previous.end, duration, next.rate);
+                    timer.recalculate(previous.end, duration, next.rate * factor);
                 }
             }
             if step < stages {
                 let rate = if index < self.count { self.spans[index].rate } else { self.expected_rate(timer.due) };
-                timer = GrowthDeadline::after(timer.due, def.stage_duration, rate);
+                timer = GrowthDeadline::after(timer.due, def.stage_duration, rate * factor);
             }
         }
         timer.remaining_hours(now)
@@ -131,23 +131,28 @@ impl GameWorld {
     }
 
     //工坊与农田按本株已经走完的阶段估算剩余生长期。
-    pub(super) fn mature_hours(&self, crop: CropId, stage: u8, timer: GrowthDeadline, plan: &GrowthPlan<'_>) -> f32 {
+    pub(super) fn mature_hours(&self, zone: u32, crop: CropId, stage: u8, timer: GrowthDeadline, plan: &GrowthPlan<'_>) -> f32 {
         let def = self.crops.get(crop);
-        plan.hours_to_stage(self.tick_count, def, timer, def.mature_stage() - stage)
+        plan.hours_to_stage(self.tick_count, def, timer, def.mature_stage() - stage, self.farm_rate(zone, crop))
     }
 
-    //从现在完成播种计算可采收的时间。
+    //工坊未指定地块时，按无额外灌溉修正估算。
     pub fn sowing_hours(&self, owner: u8, crop: CropId) -> f32 {
+        self.field_sowing_hours(owner, crop, 1.0)
+    }
+
+    //将当前地块的水分倍率应用于预报各阶段和预报结束后的季节均值。
+    pub fn field_sowing_hours(&self, owner: u8, crop: CropId, factor: f32) -> f32 {
         let def = self.crops.get(crop);
         let plan = self.growth_plan(owner);
-        let timer = GrowthDeadline::sow(self.tick_count, def, self.biome, self.season, plan.spans[0].rate);
-        plan.hours_to_stage(self.tick_count, def, timer, def.mature_stage())
+        let timer = GrowthDeadline::sow(self.tick_count, def, self.biome, self.season, plan.spans[0].rate * factor);
+        plan.hours_to_stage(self.tick_count, def, timer, def.mature_stage(), factor)
     }
 
     //永久保鲜的植株没有抢收期限。
     pub(super) fn crop_rot_hours(&self, plot: &FarmPlotCell, plan: &GrowthPlan<'_>) -> Option<f32> {
         let FarmPlotState::Mature { crop, stage, rot_remaining: Some(timer) } = plot.state else { return None };
         let def = self.crops.get(crop);
-        Some(plan.hours_to_stage(self.tick_count, def, timer, def.rot_stage? - stage))
+        Some(plan.hours_to_stage(self.tick_count, def, timer, def.rot_stage? - stage, 1.0))
     }
 }

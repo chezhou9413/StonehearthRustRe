@@ -38,6 +38,13 @@ impl HarvestRules {
     }
 }
 
+//未提供专用田型的作物目录按用途筛选。
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+pub struct CropGroup {
+    pub name: String,
+    pub crops: Vec<String>,
+}
+
 //耕种动作按三十帧动画计时，派工和界面使用同一套抢收期限。
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +52,8 @@ pub struct FarmingRules {
     hoe_frames: u16,
     harvest_frames: u16,
     pub urgent_rot_hours: f32,
+    pub winter_requires_shelter: bool,
+    pub crop_groups: Vec<CropGroup>,
     pub row_steps: u8,
     pub bonus_increment: u16,
     pub drop_radius: u8,
@@ -161,6 +170,7 @@ impl AnimalWorkRules {
 #[serde(deny_unknown_fields)]
 pub struct HaulingRules {
     pub pickup_radius: i32,
+    pub auto_haul_radius: i32,
     pub next_pickup_steps: usize,
     pub undeploy_rating: f32,
     pub novel_bonus: f32,
@@ -212,7 +222,7 @@ impl HaulingRules {
         if !cfg.validate_ratings() {
             return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_hauling_sum_points").into()));
         }
-        if cfg.pickup_radius <= 0 || cfg.pickup_radius.checked_mul(cfg.pickup_radius).is_none() {
+        if [cfg.pickup_radius, cfg.auto_haul_radius].into_iter().any(|r| r <= 0 || r.checked_mul(r).is_none()) {
             return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_hauling_pickup_radius").into()));
         }
         for [low, high] in [cfg.input_priority, cfg.storage_priority] {

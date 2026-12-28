@@ -118,6 +118,7 @@ impl GameWorld {
         };
         self.hostiles[start].custom_name = b.leader.clone();
         self.push_bulletin_for(owner, BulletinKind::Combat, b.title.clone(), b.description.clone(), None, Vec::new());
+        self.bulletins[0].raid_wave = Some(fight.wave);
         self.bulletins[0].focus_pos = Some(center);
         self.advance_story_raid(owner, &mut fight, b, now);
         self.town_mut(owner).story.gm.fights.insert(id.to_owned(), fight);
@@ -174,6 +175,7 @@ impl GameWorld {
         f.deadlines.push((wave, now + u64::from(self.loot_count(cycle.timeout))));
         self.push_bulletin_for(owner, BulletinKind::Combat, lang::message("sim.gm.incoming", &[format_args!("{}", cycle.soldier.name)]),
             lang::message("sim.gm.yes_troops_headed_camp_town", &[format_args!("{count}")]), None, Vec::new());
+        self.bulletins[0].raid_wave = Some(wave);
         self.bulletins[0].focus_pos = Some(f.center);
     }
 

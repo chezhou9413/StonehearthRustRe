@@ -192,6 +192,7 @@ pub struct UiState {
     pub show_clock_popup: bool,
     pub mine_custom_depth: i32,
     pub farm_layout: u8,
+    pub farm_underground: bool,
     pub farm_rotated: bool,
     pub show_mods_panel: bool,
     pub show_settings_panel: bool,
@@ -369,6 +370,7 @@ impl Default for UiState {
             show_clock_popup: false,
             mine_custom_depth: 1,
             farm_layout: 0,
+            farm_underground: false,
             farm_rotated: false,
             show_mods_panel: false,
             show_settings_panel: false,
@@ -765,7 +767,7 @@ pub fn build_ui(
     }
     if !designing && !ui_state.show_esc_menu && !ui_state.show_settings_panel {
         if *tool == ToolMode::Farm && !world.crops.layouts.is_empty() {
-            crate::ui_farm::layout_picker(ctx, world, ui_state, &mut actions);
+            crate::ui_farm::layout_picker(ctx, tex, assets, world, ui_state, &mut actions);
         }
         let mut map = ctx.screen_rect();
         if ui_state.show_furniture_panel {

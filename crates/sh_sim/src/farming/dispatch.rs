@@ -81,7 +81,7 @@ impl FieldJobs {
             if matches!(plot.state, FarmPlotState::TilledEmpty) {
                 if plot.is_furrow { continue; }
                 let zone = &world.farm_zones[field.zone];
-                if !*field.ready.get_or_insert_with(|| zone.sowing_crop(world).is_some()) { continue; }
+                if !zone.can_sow_at(world, plot.cell) || !*field.ready.get_or_insert_with(|| zone.sowing_crop(world).is_some()) { continue; }
             }
             if let Some(kind) = plot.pending_work(true, plot.soil_block(world).is_some()) {
                 let owner = plot.owner as usize;

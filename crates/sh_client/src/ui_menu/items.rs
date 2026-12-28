@@ -10,7 +10,6 @@ pub(crate) enum Command {
     Menu(StartSubMenu),
     Tool(ToolMode),
     Alert,
-    HaulTownItems,
 }
 
 //图片保留安装包中的原始尺寸，快捷键文本只在悬停时显示。
@@ -98,7 +97,7 @@ macro_rules! workshop {
     };
 }
 
-use Command::{Alert, HaulTownItems, Menu, Panel, Tool};
+use Command::{Alert, Menu, Panel, Tool};
 
 pub(super) const ROOT: &[Item] = &[
     item!("town", "ui.menu.town_overview", "I", Panel(ManagementPanel::Town)),
@@ -145,7 +144,8 @@ pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'stat
                     Panel(ManagementPanel::Furniture)
                 ),
                 item!("build_ladder", "ui.menu.build_ladder", "L", Tool(ToolMode::BuildLadder)),
-                item!("loot", "ui.menu.haul_town_items", "", HaulTownItems),
+                item!("loot", "ui.menu.haul_town_items", "Shift+L", Tool(ToolMode::LootItem)),
+                item!("cancel", "ui.menu.cancel_tasks", "", Tool(ToolMode::Cancel)),
             ],
         ),
         StartSubMenu::Harvest => (

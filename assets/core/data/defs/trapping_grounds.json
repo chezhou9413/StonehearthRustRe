@@ -3,6 +3,9 @@
     "stonehearth:trapping_grounds": {
       "placement_attempts": 5,
       "clearance_radius": 1,
+      "forest_margin": 4,
+      "trees_per_hundred": [2, 5],
+      "lure_speed_percent": [75, 100, 125],
       "max_spawn_distance": 15,
       "threat_distance": 16
     }

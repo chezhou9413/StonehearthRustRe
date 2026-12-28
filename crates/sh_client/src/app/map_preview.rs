@@ -158,19 +158,24 @@ impl RunningState {
             }
         }
         let options = self.settings.zone_visibility;
-        let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone);
+        let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone)
+            || matches!(self.tool, ToolMode::Stockpile | ToolMode::Farm | ToolMode::ZonePasture | ToolMode::ZoneTrapping
+                | ToolMode::MineTunnel | ToolMode::MineCustom)
+            || self.tool == ToolMode::Select && matches!(self.selected, Some(SelectedTarget::StockpileZone(_)
+                | SelectedTarget::FarmZone(_) | SelectedTarget::PastureZone(_) | SelectedTarget::TrappingZone(_)
+                | SelectedTarget::MiningZone(_)));
         let building = self.ui_state.designing(self.tool);
         let highlighted = |zone| self.tool == ToolMode::Select && (self.selected == Some(zone) || hovered == Some(zone));
         map_marks::zone_marks(&mut marks, &mut scene.zone_cells, &self.world, &frustum, cut, &self.renderer.building_cut, |zone, rgb| {
             if highlighted(zone) { return Some(Paint::new([255; 3], 15, 245, 0.0)); }
-            let (always, editing) = match zone {
-                SelectedTarget::StockpileZone(_) => (options.stockpiles, self.tool == ToolMode::Stockpile),
-                SelectedTarget::FarmZone(_) => (options.farms, self.tool == ToolMode::Farm),
-                SelectedTarget::PastureZone(_) => (options.pastures, self.tool == ToolMode::ZonePasture),
-                SelectedTarget::TrappingZone(_) => (options.trapping, self.tool == ToolMode::ZoneTrapping),
+            let always = match zone {
+                SelectedTarget::StockpileZone(_) => options.stockpiles,
+                SelectedTarget::FarmZone(_) => options.farms,
+                SelectedTarget::PastureZone(_) => options.pastures,
+                SelectedTarget::TrappingZone(_) => options.trapping,
                 _ => return None,
             };
-            if overview || editing { Some(Paint::designation(rgb, 110)) }
+            if overview { Some(Paint::designation(rgb, 110)) }
             else { (building || always).then(|| Paint::new(rgb, 22, 195, 0.0)) }
         });
         if self.ui_state.editing_draft(self.tool, self.selected) {
@@ -196,7 +201,6 @@ impl RunningState {
             } else { IVec2::ONE };
             marks.ground(c - reach, c + reach, point.y + 0.04, 15, Paint::new([255, 212, 68], 65, 245, 0.18));
         }
-        let mine_tool = matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom);
         if self.tool == ToolMode::Select && let Some(SelectedTarget::Ore(p)) = self.selected
             && self.world.ore_name(self.world.terrain.get(p.x, p.y, p.z)).is_some() {
             marks.draft_box(p, p, Paint::new([255, 224, 98], 24, 255, 0.08));
@@ -228,8 +232,10 @@ impl RunningState {
             for cmd in remote.pending_marks() { marks.pending(&self.world, cmd, clip); }
             for request in &self.pending_placements { request.draw(&mut marks, &self.world); }
         }
-        scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip, mining_view,
-            |id| options.mining || overview || mine_tool || highlighted(SelectedTarget::MiningZone(id)));
+        //搭梯和划区只透显矿道轮廓，保留墙面供梯子拾取。
+        let show_mines = overview || mining_view || self.tool == ToolMode::BuildLadder;
+        scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip, show_mines,
+            |id| options.mining || show_mines || highlighted(SelectedTarget::MiningZone(id)));
 
         //驻防绘制实际防区，进攻和行军标记目标位置。
         for (target, player, party, pos) in crate::ui::ownership::flags(&self.world) {

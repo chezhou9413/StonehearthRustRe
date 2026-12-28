@@ -1315,6 +1315,7 @@ impl GameWorld {
     pub fn set_season(&mut self, season: Season) {
         if self.season != season {
             let old = std::mem::replace(&mut self.season, season);
+            self.farm_requests.fill(true);
             self.change_fruiting_season(old);
             self.events.push(SimEvent::SeasonChanged { season });
         }

@@ -144,6 +144,9 @@ pub struct TrappingConfigDef {
     pub min_distance_between_traps: i32,
     pub placement_attempts: u8,
     pub clearance_radius: i32,
+    pub forest_margin: i32,
+    pub trees_per_hundred: [u8; 2],
+    pub lure_speed_percent: [u16; 3],
     pub max_spawn_distance: i32,
     pub threat_distance: i32,
     pub check_interval_hours: f32,
@@ -178,8 +181,19 @@ impl TrappingConfigDef {
                 table.get(uri)?.as_bool()?.then_some(species)
             }).collect())
         }).transpose()?;
+        let trees_per_hundred: [u8; 2] = serde_json::from_value(data["trees_per_hundred"].clone())
+            .map_err(|_| invalid("trees_per_hundred"))?;
+        let lure_speed_percent: [u16; 3] = serde_json::from_value(data["lure_speed_percent"].clone())
+            .map_err(|_| invalid("lure_speed_percent"))?;
+        if trees_per_hundred[0] == 0 || trees_per_hundred[0] >= trees_per_hundred[1] {
+            return Err(invalid("trees_per_hundred"));
+        }
+        if lure_speed_percent[0] == 0 || lure_speed_percent.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(invalid("lure_speed_percent"));
+        }
         Ok(Self {
-            allowed_pets,
+            allowed_pets, trees_per_hundred, lure_speed_percent,
+            forest_margin: i32::from(positive("forest_margin")?),
             max_traps: usize::from(positive("max_traps")?),
             placement_attempts: positive("placement_attempts")?,
             clearance_radius: i32::from(positive("clearance_radius")?),
@@ -196,8 +210,9 @@ impl TrappingConfigDef {
     }
 
     //划区时保存占地最多的地表类型，不随每次诱饵位置改变。
-    pub fn interval(&self, rocky: bool) -> [f32; 2] {
-        if rocky { self.rock } else { self.regular }
+    pub fn interval(&self, rocky: bool, level: usize) -> [f32; 2] {
+        let hours = if rocky { self.rock } else { self.regular };
+        hours.map(|h| h * 100.0 / f32::from(self.lure_speed_percent[level]))
     }
 }
 

@@ -367,7 +367,7 @@ impl ModRegistry {
                 &vanilla.ecology.pasture_animals, pets),
             (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats, &resources.activities, &resources.titles),
             (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles,
-                &resources.creatures.spawns, resources.creatures.spawn_chance), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
+                &resources.creatures.spawns, resources.creatures.spawn_chance, resources.creatures.early_hard_raid), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
             &vanilla.constants.experience,
             (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items, &resources.encounters),
             &vanilla.labor, &vanilla.tonics, (&crops.scoring, &crops.underfarm, &crops.layouts, &crops.pollinators, &crops.fertilizers, &crops.planters), harvests, initial),

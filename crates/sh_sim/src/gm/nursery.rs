@@ -210,9 +210,11 @@ impl GameWorld {
                         if let Some(index) = self.pick_wave(&spec.raids, size) {
                             let raid = &spec.raids[index];
                             let Some(origin) = self.campaign_camp_site(owner, [32, 64], 2, &[[0, 0]]) else { return true };
-                            waves.push(self.spawn_profile_wave(owner, origin, raid, size));
+                            let wave = self.spawn_profile_wave(owner, origin, raid, size);
+                            waves.push(wave);
                             self.push_bulletin_for(owner, BulletinKind::Combat, raid.title.clone(),
                                 "i18n(sim.gm.attackers_their_way_egg_hatch)".into(), None, Vec::new());
+                            self.bulletins[0].raid_wave = Some(wave);
                             self.bulletins[0].focus_pos = Some(origin);
                         }
                         attacks.remove(0);

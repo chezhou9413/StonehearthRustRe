@@ -37,6 +37,7 @@ pub struct MealBehavior {
     pub mealtime_threshold: f32,
     pub recent_meal_discount: f32,
     pub ground_radius: [i32; 2],
+    pub chair_radius: i32,
     pub default_effect_loops: u8,
     camp_food: std::collections::BTreeMap<String, String>,
 }
@@ -106,7 +107,7 @@ impl MealRules {
             camp_food.push((key.clone(), id));
         }
         let [near, far] = behavior.ground_radius;
-        if near < 0 || far < near || behavior.default_effect_loops == 0
+        if near < 0 || far < near || behavior.chair_radius <= 0 || behavior.default_effect_loops == 0
             || !(0.0..=1.0).contains(&behavior.mealtime_threshold)
             || !(0.0..=1.0).contains(&behavior.recent_meal_discount)
             || !(0.0..=1.0 / 3.0).contains(&behavior.hunger_step) || behavior.hunger_step == 0.0 {

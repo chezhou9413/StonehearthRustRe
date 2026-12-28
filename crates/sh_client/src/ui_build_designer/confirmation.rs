@@ -58,7 +58,10 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             lang::tr("ui.commands.mark_for_clear"), true),
         CancelEdit => (lang::tr("ui.build_designer.drop_figure"), lang::tr("ui.build_designer.discard_unapplied_change_return_original").into(), lang::tr("ui.build_designer.discard_changes"), true),
         Remodel { id, revision, removed, added, fixtures } => {
-            if !state.revising_site(*id) || *revision != state.active_draft.revision { return; }
+            if !state.revising_site(*id) || *revision != state.active_draft.revision {
+                state.active_draft.feedback = Some(lang::tr("sim.blueprint_site.remodel_stale").into());
+                return;
+            }
             let question = lang::trf("ui.build_designer.remodel_confirm", &[format_args!("{removed}"),
                 format_args!("{added}"), format_args!("{fixtures}")]);
             (lang::tr("ui.build_designer.remodel"), question, lang::tr("ui.build_designer.start_remodel"), *removed > 0)
@@ -117,7 +120,7 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
             });
         });
     });
-    if cancelled || dismissed { actions.closed_menu = true; return; }
+    if cancelled || dismissed && !confirmed { actions.closed_menu = true; return; }
     if !confirmed { state.build_confirmation = Some(request); return; }
     //每项操作由实际处理结果播放对应音效，避免再叠加通用点击声。
     match request {
@@ -134,7 +137,6 @@ pub(crate) fn confirm_action(ctx: &Context, tex: &mut UiTextures, assets: &Asset
         CancelEdit => actions.site_edit = Some(crate::ui_build::SiteEditAction::Cancel),
         Remodel { .. } => {
             actions.commit_build_draft = true;
-            *tool = ToolMode::Select;
         }
         Save { site, name } => actions.save_building_template = Some((site, name.trim().to_owned())),
         Remove(id) => actions.remove_building = Some(id),

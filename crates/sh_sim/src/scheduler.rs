@@ -269,6 +269,15 @@ pub fn step_citizens_and_jobs(
             let thorn_mult = world.bramble_pace(world.citizens[i].pos);
             let c = &world.citizens[i];
             let mut speed = c.effective_move_speed(world);
+            //同一路点按剩余路程平滑跟速，转弯后沿用本人路径，不抄近路直穿障碍。
+            if let CitizenTask::PatrolDuty { leader } = c.task
+                && leader != c.id && let Some(lead) = world.citizens.by_id(leader)
+                && !lead.path.is_empty() && lead.path.back() == c.path.back()
+            {
+                let gap = c.path.len() as f32 - lead.path.len() as f32;
+                let pace = (1.0 + (gap - 2.0) * 0.1).clamp(0.6, 1.15);
+                speed = speed.min(lead.effective_move_speed(world) * pace);
+            }
             let lead_speed = match c.task {
                 CitizenTask::AnimalWork(work) => work.lead_speed(world, c),
                 _ => None,
@@ -673,11 +682,12 @@ pub fn step_citizens_and_jobs(
                 crate::survival_tasks::step_medication(world, i, dt);
             }
 
-            CitizenTask::PatrolDuty { .. } => {
+            CitizenTask::PatrolDuty { leader } => {
+                let continuing = world.patrol_active(&world.citizens[i], leader);
                 let c = &mut world.citizens[i];
                 c.task = CitizenTask::Idle;
-                c.idle_timer = 0.35;
-                c.set_anim(AnimState::Idle, false);
+                c.idle_timer = if continuing { 0.0 } else { 0.35 };
+                if !continuing { c.set_anim(AnimState::Idle, false); }
             }
             CitizenTask::Idle => {
                 //脚下或头顶被占用时，先离开无效站位，取餐和派工才能找到连通区域。

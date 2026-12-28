@@ -23,7 +23,7 @@ fn locate_hint(gesture: &str, count: usize) -> String {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     response: Response,
-    name: &str,
+    def: &sh_assets::defs::ResourceDef,
     quality: ItemQuality,
     placeable: bool,
     seed: bool,
@@ -45,10 +45,11 @@ pub(super) fn show(
 
     response.on_hover_ui(|ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(name).strong().color(quality_color(quality)));
+            ui.label(RichText::new(&def.display_name).strong().color(quality_color(quality)));
             ui.label(RichText::new(lang::trf("ui.hud.quality_total_items", &[format_args!("{}", quality.label()), format_args!("{total}")])).color(quality_color(quality)));
         });
 
+        crate::ui_hud::item::equipment_stats(ui, def);
         let ready_text = if reserve_available > 0 {
             lang::trf("ui.hud.s_available_city_immediately_kind", &[format_args!("{available}"),
                     format_args!("{}", stock.physical_available),

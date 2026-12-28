@@ -147,9 +147,8 @@ impl GameWorld {
             if self.snare_site_free(cell) {
                 let first = zone.traps.is_empty();
                 if first {
-                    let rocky = zone.rocky;
                     self.trapping_zones[zi].trap_timer = self.trapping_rules().check_interval_hours;
-                    self.trapping_zones[zi].spawn_hours = self.next_lure_interval(rocky);
+                    self.trapping_zones[zi].spawn_hours = self.next_lure_interval(zi);
                 }
                 let trap = TrapperTrap { cell, armed: true, caught: None, enhanced: perks.enhanced };
                 trap.sync_occupancy(&mut self.terrain, &self.resources, true);

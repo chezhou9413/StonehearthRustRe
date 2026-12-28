@@ -393,6 +393,18 @@ impl RunningState {
         if self.tool != ToolMode::Select { return false; }
         let owner = self.world.viewer;
         match self.selected {
+            Some(crate::ui::SelectedTarget::Hostile(id)) => {
+                let Some(party) = (0..sh_sim::PARTY_COUNT as u8).find(|&p| matches(Command::AttackSelected(p)))
+                    else { return false };
+                if !self.world.hostiles.by_id(id).is_some_and(|m| self.world.can_target_enemy(m)) { return false; }
+                self.ui_state.selected_party_idx = party;
+                if self.world.citizens.iter().any(|c| c.owner == owner && c.party == Some(party) && !c.is_incapacitated()) {
+                    self.issue_order(party, None, ToolMode::PartyAttack, self.selected);
+                } else {
+                    self.ui_state.show_party_editor = true;
+                }
+                return true;
+            }
             Some(crate::ui::SelectedTarget::Mount(id)) if id == owner
                 && crate::settings::hotkeys::WALKING.iter()
                     .any(|&r| r.3 == Command::Interact && self.settings.matches_key(r, combo)) => {
@@ -442,7 +454,7 @@ impl RunningState {
         if self.designer_shortcut(&combo) || self.target_shortcut(&combo) { return; }
         let placing = self.tool == ToolMode::PlaceCampBanner;
         let row = GLOBAL.iter().chain(TIME).chain(CAMERA).chain(MAP).find(|&&r| {
-            !matches!(r.3, Command::Held(_) | Command::PickerUndo | Command::PickerFinish | Command::PackGolem | Command::ClearNode | Command::MoveSelected | Command::PackSelected)
+            !matches!(r.3, Command::Held(_) | Command::AttackSelected(_) | Command::PickerUndo | Command::PickerFinish | Command::PackGolem | Command::ClearNode | Command::MoveSelected | Command::PackSelected)
                 && (!placing || matches!(r.3, Command::Center | Command::Zoom(_) | Command::Chat))
                 && self.settings.matches_key(r, &combo)
         });

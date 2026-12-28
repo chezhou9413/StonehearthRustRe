@@ -176,7 +176,6 @@ fn menu_key(settings: &crate::settings::GameSettings, command: Command) -> &str 
         Command::Tool(tool) => Key::Map(tool),
         Command::Menu(menu) => Key::Menu(menu),
         Command::Alert => Key::Alert,
-        Command::HaulTownItems => return "",
     };
     GLOBAL.iter().chain(MAP).find(|r| r.3 == key).map_or("", |&r| settings.key_label(r))
 }
@@ -315,11 +314,6 @@ pub(crate) fn activate(command: Command, state: &mut UiState, tool: &mut ToolMod
         Command::Tool(mode) => {
             state.activate_tool(tool, mode);
             actions.submenu_select = true;
-        }
-        Command::HaulTownItems => {
-            actions.player_commands.push(sh_sim::PlayerCommand::HaulTownItems);
-            actions.submenu_select = true;
-            state.open_submenu = None;
         }
         Command::Alert => {
             actions.toggle_town_alert = true;

@@ -70,6 +70,9 @@ pub(super) fn draw(
     let needs_crew = if !zone.harvest_disabled && stats.mature_cells + stats.withered_cells > 0 { stats.harvesters == 0 }
         else { stats.waiting_cells > 0 && stats.tillers == 0 };
     let mut notes = Vec::new();
+    if zone.winter_exposed(world) && stats.exposed_cells > 0 {
+        notes.push(lang::trf("ui.farm.winter_pause", &[format_args!("{}", stats.exposed_cells)]));
+    }
     if zone.harvest_disabled { notes.push(lang::tr("ui.farm.retention_mature_crops").into()); }
     if let Some(t) = stats.first_rot_hours { notes.push(lang::trf("ui.farm.first_die", &[format_args!("{}", duration(t))])); }
     if stats.giant_cells > 0 { notes.push(lang::trf("ui.farm.macro_stan", &[format_args!("{}", stats.giant_cells)])); }

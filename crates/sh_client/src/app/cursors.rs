@@ -198,7 +198,7 @@ impl RunningState {
                         || self.renderer.building_cut.hidden(&self.world, hit.cell)
                 }
                 ToolMode::Farm => !flat || self.world.farm_cell(hit.cell + IVec3::Y)
-                    .is_none_or(|underground| underground && self.ui_state.farm_layout != 0)
+                    .is_none_or(|underground| if underground { self.ui_state.farm_layout != 0 } else { self.ui_state.farm_underground })
                     || !self.renderer.mining_cut.supports_zone_mark(hit.cell)
                     || self.renderer.building_cut.hidden(&self.world, hit.cell),
                 ToolMode::ZoneTrapping | ToolMode::ZonePasture => {

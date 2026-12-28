@@ -1,4 +1,5 @@
 {
+  "early_hard_raid": { "max_population": 10, "health": 0.8, "attack": 0.85 },
   "entities": [
     "stonehearth:monsters:forest:jacko",
     "stonehearth:monsters:forest:cougar",

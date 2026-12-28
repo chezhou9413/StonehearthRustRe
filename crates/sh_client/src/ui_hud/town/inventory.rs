@@ -157,7 +157,7 @@ pub(super) fn draw(
                             response = response.on_hover_cursor(CursorIcon::PointingHand);
                         }
                         let hint = tonic.map(|t| crate::ui_hud::tonics::description(world.resources.tonics(), t));
-                        tooltip::show(response, &def.display_name, quality, placeable, seed, scroll, hint, can_place, stock, hours, &targets, current_idx);
+                        tooltip::show(response, def, quality, placeable, seed, scroll, hint, can_place, stock, hours, &targets, current_idx);
                     }
                 });
             }

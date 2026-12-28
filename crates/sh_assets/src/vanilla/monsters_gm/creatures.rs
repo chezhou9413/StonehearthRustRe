@@ -8,12 +8,22 @@ use crate::vanilla::enemy_moves::EnemyMoves;
 #[derive(Debug, Default, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Creatures {
+    pub early_hard_raid: EarlyRaid,
     pub(super) templates: HashMap<String, String>,
     pub(super) entities: Vec<String>,
     #[serde(default)]
     pub spawns: BTreeMap<String, SpawnDef>,
     #[serde(default)]
     pub spawn_chance: Option<[f32; 3]>,
+}
+
+//困难模式小型城镇的普通袭击倍率，剧情首领不使用。
+#[derive(Debug, Default, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EarlyRaid {
+    pub max_population: usize,
+    pub health: f32,
+    pub attack: f32,
 }
 
 //掉落实体的战斗形态与属性模板分别声明，多种外观可以共用同一份调校。
@@ -94,6 +104,10 @@ pub struct BodyVariants {
 impl Creatures {
     //同一物种的多个遭遇共用一份实体定义，独立实体同时读取战斗属性和外观。
     pub(super) fn load_entities(&self, reader: &TableReader<'_>, catalog: &mut super::MonstersAndGmCatalog) -> Result<()> {
+        let early = self.early_hard_raid;
+        if early.max_population == 0 || ![early.health, early.attack].into_iter().all(|v| v.is_finite() && v > 0.0) {
+            return Err(AssetError::Definition("sh_core:creature_combat.early_hard_raid 需要正数人口上限、生命和攻击倍率".into()));
+        }
         let (registry, vfs) = (reader.registry, reader.vfs);
         let mut sources = BTreeMap::new();
         for uri in self.templates.values() { sources.insert(uri, false); }

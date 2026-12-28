@@ -287,7 +287,9 @@ pub(super) fn draw(
             else if paired { 152.0 }
             else if issue.is_some() || team.is_some() || work_help.is_some() { 174.0 } else { 254.0 };
         let info_rect = block(24.0, 32.0, info_width, 21.0);
-        let info_ink = if issue.is_some() || work_help.is_some() { Color32::from_rgb(161, 42, 21) } else { ink };
+        let info_ink = if issue.is_some() || work_help.is_some() || revising && state.active_draft.feedback.is_some() {
+            Color32::from_rgb(161, 42, 21)
+        } else { ink };
         super::list_text(ui, info_rect, &info, 13.0, info_ink);
         let clearing = selected_site.filter(|s| s.owner == owner && s.work_phase() == ConstructionPhase::Clearing);
         let tracking = selected_site.filter(|s| s.owner == owner && s.can_restock()

@@ -2840,7 +2840,7 @@ fn draft_brush_cell(state: &RunningState) -> Option<IVec3> {
     let draft = &state.ui_state.active_draft;
     let floor = draft.base_ground_y? + draft.floor_offset;
     let (origin, dir) = state.cursor_ray()?;
-    if matches!(state.tool, ToolMode::BuildBlocks | ToolMode::BuildCustomWall | ToolMode::BuildCustomFloor | ToolMode::BuildCustomRoom | ToolMode::BuildRoof)
+    if matches!(state.tool, ToolMode::BuildBlocks | ToolMode::BuildCustomWall | ToolMode::BuildCustomFloor | ToolMode::BuildCustomRoom | ToolMode::BuildRoof | ToolMode::BuildRoad)
         && let Some(hit) = draft_tools::surface_hit(draft, origin, dir, state.draft_ray_limit())
         && hit.cell.y >= floor {
         if state.tool == ToolMode::BuildRoof {

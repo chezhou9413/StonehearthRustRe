@@ -2,6 +2,12 @@
   "hoe_frames": 20,
   "harvest_frames": 100,
   "urgent_rot_hours": 24.0,
+  "winter_requires_shelter": true,
+  "crop_groups": [
+    { "name": "i18n(sh_core:fields.food)", "crops": ["turnip", "carrot", "sweet_potato", "golden_gourd", "pumpkin", "watermelon", "corn", "wheat"] },
+    { "name": "i18n(sh_core:fields.flowers)", "crops": ["cactus_flower", "silkweed", "brightbell", "frostsnap", "heirbloom"] },
+    { "name": "i18n(sh_core:fields.trees)", "crops": ["oak_tree", "acacia_tree", "juniper_tree", "cactus_tree", "pine_tree"] }
+  ],
   "row_steps": 8,
   "bonus_increment": 2,
   "drop_radius": 5

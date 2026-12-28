@@ -97,8 +97,15 @@ pub fn apply_floor_stroke(
                 z - min_xz.y,
                 [0.28, 0.24, 0.20],
             );
+            //接长道路时重叠部分只改花色，保留原路基和材料。
+            let cell = IVec3::new(x, y, z);
+            if is_road && let Some(old) = draft.voxels.get_mut(&cell) && old.kind == BuildVoxelKind::Road {
+                old.color = col;
+                old.brush = brush.to_owned();
+                continue;
+            }
             draft.voxels.insert(
-                IVec3::new(x, y, z),
+                cell,
                 DraftVoxel {
                     structure,
                     color: col,
@@ -184,7 +191,8 @@ pub fn apply_paint_stroke(
         let dv = draft.voxels.get_mut(&p).unwrap();
         dv.color = color;
         dv.mat = match dv.kind {
-            BuildVoxelKind::Road | BuildVoxelKind::Floor | BuildVoxelKind::Block => flat,
+            BuildVoxelKind::Road => dv.mat,
+            BuildVoxelKind::Floor | BuildVoxelKind::Block => flat,
             _ => upright,
         };
         dv.brush = target_brush.to_string();

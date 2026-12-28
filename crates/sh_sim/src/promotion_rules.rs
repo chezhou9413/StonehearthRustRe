@@ -74,8 +74,8 @@ impl GameWorld {
         Ok(Some(kind))
     }
 
-    //委任状和服务端按同一份实物余额判断能否委任。
-    pub(crate) fn check_promotion(&self, c: &Citizen, target: JobId, tools: u32) -> Result<Option<ResourceId>, String> {
+    //信物不足时仍可预约，前置职业、种族和当前状态必须满足要求。
+    pub(crate) fn check_promotion(&self, c: &Citizen, target: JobId) -> Result<Option<ResourceId>, String> {
         if let Some(stage) = c.promotion_stage(target) {
             return Err(match stage {
                 PromotionStage::Waiting => lang::tr("sim.promotion_rules.mandated_awaiting_delivery_restoration"),
@@ -83,11 +83,7 @@ impl GameWorld {
                 PromotionStage::Changing => lang::tr("sim.promotion_rules.hearthlings_profession"),
             }.into());
         }
-        let kind = self.promotion_qualification(c, target)?;
-        if tools == 0 && let Some(id) = kind {
-            return Err(lang::trf("sim.promotion_rules.transfers_available_appointment", &[format_args!("{}", self.resources.get(id).display_name)]));
-        }
-        Ok(kind)
+        self.promotion_qualification(c, target)
     }
 
     //居民或职业定义在路上发生变动时，由任务中断逻辑释放预约或退还原物。
@@ -116,11 +112,8 @@ impl GameWorld {
             }
             PromotionRequest::Appoint(job) => {
                 if JobId::from_index(&self.resources, job.index()) != Some(job) { return Err(lang::tr("sim.promotion_rules.occupational_number_does_match_current").into()); }
-                let (ready, incoming) = match self.physical_talisman_res(owner, job) {
-                    Some(id) => PromotionStock::new(self, c).counts(Some(id)),
-                    None => (0, 0),
-                };
-                if let Some(id) = self.check_promotion(c, job, ready + incoming)? {
+                if let Some(id) = self.check_promotion(c, job)? {
+                    let (ready, _) = PromotionStock::new(self, c).counts(Some(id));
                     self.assign_promotion(i, job, id, ready > 0);
                 } else {
                     self.change_job_immediately(i, job)?;

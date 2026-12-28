@@ -263,7 +263,7 @@ pub fn draw_original_unit_frame(
                         format_args!("{:.0}", world.hostile_menace(m))]),
                 if m.hit_stunned() { lang::trf("ui.hud.hard_s", &[format_args!("{:.1}", m.attack_anim_timer), format_args!("{camp_info}")]) } else { camp_info },
                 tex.unit_icon(ctx, assets, world.hostile_model(m), world.expedition_outfit(m)),
-                usize::from(world.can_target_enemy(m)),
+                if world.can_target_enemy(m) { sh_sim::PARTY_COUNT } else { 0 },
             )
         }
         SelectedTarget::WildCritter(id) => {
@@ -1411,15 +1411,30 @@ pub fn draw_original_unit_frame(
                 }
                 SelectedTarget::Hostile(id) => {
                     if let Some(enemy) = world.hostiles.by_id(id).filter(|h| world.can_target_enemy(h)) {
-                        //优先使用上一次选中的可出战小队，空队不能接到无效命令。
-                        let party = world.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated())
-                            .filter_map(|c| c.party).min_by_key(|&p| (p != state.selected_party_idx, p));
-                        let tip = if let Some(p) = party {
-                            lang::trf("ui.hud.attack_with_party", &[format_args!("{}", world.town(owner).parties[p as usize].name)])
-                        } else { lang::tr("ui.hud.form_attack_party").to_owned() };
-                        if command(ui, tex, "stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", &tip) {
-                            if let Some(party_idx) = party {
-                                state.selected_party_idx = party_idx;
+                        use crate::settings::hotkeys::{Command, MAP};
+                        let mut ready = [false; sh_sim::PARTY_COUNT];
+                        for c in world.citizens.iter().filter(|c| c.owner == owner && !c.is_incapacitated()) {
+                            if let Some(p) = c.party { ready[p as usize] = true; }
+                        }
+                        for (n, party) in world.town(owner).parties.iter().enumerate() {
+                            let party_idx = n as u8;
+                            let r = Rect::from_min_size(origin + egui::vec2(n as f32 * (button_w + 3.0), 0.0), Vec2::splat(button_w));
+                            let [red, green, blue] = sh_sim::PARTY_COLORS[n];
+                            let color = Color32::from_rgb(red, green, blue);
+                            ui.painter().rect_filled(r, 3.0, color.gamma_multiply(if ready[n] { 0.9 } else { 0.32 }));
+                            if let Some(icon) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png") {
+                                skin::icon(ui, &icon, r.shrink(6.0), if ready[n] { Color32::WHITE } else { Color32::GRAY });
+                            }
+                            skin::caption(ui, r.shrink(3.0), Align2::RIGHT_BOTTOM, &(n + 1).to_string(), 14.0, Color32::WHITE);
+                            let mut tip = if ready[n] {
+                                lang::trf("ui.hud.attack_with_party", &[format_args!("{}", party.name)])
+                            } else { format!("{} · {}", party.name, lang::tr("ui.hud.form_attack_party")) };
+                            let key = settings.command_label(MAP, Command::AttackSelected(party_idx));
+                            if !key.is_empty() { tip.push_str(&format!("  [{key}]")); }
+                            if !ui.interact(r, ui.id().with(("attack_party", n)), Sense::click())
+                                .on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { continue; }
+                            state.selected_party_idx = party_idx;
+                            if ready[n] {
                                 actions.player_commands.push(sh_sim::PlayerCommand::SetPartyOrder {
                                     party_idx, citizen_id: None, order_kind: 2, target_pos: enemy.pos, target_id: Some(id),
                                 });

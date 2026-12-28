@@ -60,9 +60,25 @@ impl WildCritter {
 }
 
 impl GameWorld {
+    //只统计猎场和林缘附近的活树。每轮诱捕重新取样，砍伐和补种会影响下一轮。
+    pub fn trapping_forest_level(&self, zone: &crate::TrappingZone) -> usize {
+        let rules = self.trapping_rules();
+        let margin = glam::IVec2::splat(rules.forest_margin);
+        let min = (zone.min_xz - margin).max(glam::IVec2::ZERO);
+        let max = (zone.max_xz + margin).min(glam::IVec2::new(self.terrain.size_x() - 1, self.terrain.size_z() - 1));
+        let size = max - min + glam::IVec2::ONE;
+        let radius = (zone.max_xz - zone.min_xz + 2 * margin).as_vec2().length() * 0.5 + 1.0;
+        let trees = self.nearby_harvest_nodes(zone.center_world(), radius).filter(|n| {
+            !n.depleted && n.kind.is_tree() && (n.cell.y - zone.floor_y).abs() <= rules.forest_margin
+                && (min.x..=max.x).contains(&n.cell.x) && (min.y..=max.y).contains(&n.cell.z)
+        }).count();
+        rules.trees_per_hundred.partition_point(|&t| trees * 100 >= usize::from(t) * (size.x * size.y) as usize)
+    }
+
     //在设置第一处和每次尝试后独立抽取下一个间隔。
-    pub(super) fn next_lure_interval(&mut self, rocky: bool) -> f32 {
-        let [min, max] = self.trapping_rules().interval(rocky);
+    pub(super) fn next_lure_interval(&mut self, zi: usize) -> f32 {
+        let zone = &self.trapping_zones[zi];
+        let [min, max] = self.trapping_rules().interval(zone.rocky, self.trapping_forest_level(zone));
         min + (max - min) * self.next_rand_f32()
     }
 
@@ -205,9 +221,8 @@ impl GameWorld {
             if zone.traps.is_empty() { continue; }
             zone.spawn_hours -= hours;
             if zone.spawn_hours > 0.0 { continue; }
-            let rocky = zone.rocky;
             if zone.armed_traps > 0 { self.lure_animal(zi); }
-            let gap = self.next_lure_interval(rocky);
+            let gap = self.next_lure_interval(zi);
             self.trapping_zones[zi].spawn_hours += gap;
         }
     }

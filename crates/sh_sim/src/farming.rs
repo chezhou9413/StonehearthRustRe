@@ -180,6 +180,17 @@ impl FarmZone {
     fn sowing_crop(&self, world: &GameWorld) -> Option<CropId> {
         self.crop.filter(|&id| world.crop_known(self.owner, &world.crops.get(id).key))
     }
+
+    //冬季只限制露天地块落种，保留已选作物和现有植株。
+    pub fn winter_exposed(&self, world: &GameWorld) -> bool {
+        !self.underground && world.resources.farming.winter_requires_shelter
+            && world.season == sh_assets::palette::Season::Winter
+    }
+
+    //按格检查屋顶，半覆盖农田只在棚下补种。
+    fn can_sow_at(&self, world: &GameWorld, cell: IVec3) -> bool {
+        !self.winter_exposed(world) || world.terrain.is_sheltered(cell.x, cell.y, cell.z)
+    }
 }
 
 //农田管理面板同时展示当前选种和田里仍在生长的作物。

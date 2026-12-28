@@ -39,6 +39,7 @@ pub(super) fn show_tooltip(
     });
     ui.label(RichText::new(lang::trf("ui.hud.quality_2", &[format_args!("{}", grade.label())])).color(color));
 
+    crate::ui_hud::item::equipment_stats(ui, def);
     if let Some(author) = world.maker_name(maker) {
         let line = match author {
             ItemAuthor::Crafter(name) => lang::trf("ui.hud.producer", &[format_args!("{name}")]),

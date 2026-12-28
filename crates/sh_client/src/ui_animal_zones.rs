@@ -94,12 +94,15 @@ impl Zone {
                     else { (lang::tr("ui.animal_zones.hunting_areas_other_towns").into(), None) };
                 let loss = (catches > 0).then(|| lang::trf("ui.animal_zones.will_lost_only_uncollected_prey", &[format_args!("{catches}")]));
                 let rules = world.trapping_rules();
+                let level = world.trapping_forest_level(z);
+                let woods = lang::tr(["ui.animal_zones.sparse", "ui.animal_zones.wooded", "ui.animal_zones.dense"][level]);
+                let title = lang::trf("ui.animal_zones.trapping_grounds", &[format_args!("{id}")]);
                 let status = lang::trf("ui.animal_zones.enabled_captured_minimum_space_blocks", &[format_args!("{}", z.armed_traps),
                     format_args!("{catches}"),
                     format_args!("{}", rules.min_distance_between_traps)]);
                 let size = z.max_xz - z.min_xz + glam::IVec2::ONE;
                 Some(Self {
-                    id, owner: z.owner, pasture: false, title: lang::trf("ui.animal_zones.trapping_grounds", &[format_args!("{id}")]),
+                    id, owner: z.owner, pasture: false, title: format!("{title} · {woods} {}%", rules.lure_speed_percent[level]),
                     current: z.target.map(|v| v as u16), status, detail, link, loss, slaughter: false,
                     summary: lang::trf("ui.animal_zones.blocks_emplaced", &[format_args!("{}", size.x),
                         format_args!("{}", size.y),
@@ -166,7 +169,7 @@ impl Zone {
         let rules = world.trapping_rules();
         let Some(zone) = world.trapping_zones.iter().find(|z| z.id == self.id) else { return Vec::new() };
         let terrain = if zone.rocky { lang::tr("ui.animal_zones.rock") } else { lang::tr("ui.animal_zones.grass") };
-        let [lo, hi] = rules.interval(zone.rocky).map(|h| (h * 60.0).round() as u32);
+        let [lo, hi] = rules.interval(zone.rocky, world.trapping_forest_level(zone)).map(|h| (h * 60.0).round() as u32);
         let mut targets = TrapTarget::ALL[..options.len()].to_vec();
         targets.sort_by_key(|&target| options[target as usize].ordinal);
         targets.into_iter().map(|target| {

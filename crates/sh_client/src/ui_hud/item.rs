@@ -5,6 +5,18 @@ use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{CraftOrder, GameWorld, ResolvedRecipe, storage::{ItemAuthor, ItemQuality}};
 
+//展示与穿戴结算相同的装备基础数值，不把物品品质当作伤害倍率。
+pub(crate) fn equipment_stats(ui: &mut Ui, def: &sh_assets::defs::ResourceDef) {
+    let Some(gear) = &def.meta.equipment else { return };
+    for (label, value) in [("ui.character_sheet.attack_2", gear.base_damage),
+        ("ui.character_sheet.defense_2", gear.base_armor)] {
+        if value > 0.0 { ui.colored_label(Color32::LIGHT_GREEN, format!("{} {value}", sh_assets::i18n::tr(label))); }
+    }
+    if gear.projectile.is_some() && gear.range > 0.0 {
+        ui.label(sh_assets::i18n::trf("ui.character_sheet.base_range", &[format_args!("{}", gear.range)]));
+    }
+}
+
 //装备、库存和选中框共用品质颜色。
 pub(crate) fn quality_color(quality: ItemQuality) -> Color32 {
     match quality {
