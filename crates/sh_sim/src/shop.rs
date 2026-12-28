@@ -63,7 +63,7 @@ impl GameWorld {
         self.player_gold(owner)
     }
 
-    //商店和试炼共用箱柜的公开属性，交易时另查预约与物品完整性。
+    //交易只接受公开货位，另查预约与物品完整性。
     pub(crate) fn public_stock_storage(&self, uri: &str) -> bool {
         self.resources.find(uri).and_then(|id| self.resources.get(id).meta.storage.as_ref())
             .is_none_or(|storage| storage.sale_storage)

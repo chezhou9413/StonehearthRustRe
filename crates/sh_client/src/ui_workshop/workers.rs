@@ -56,6 +56,7 @@ impl RecipeView<'_> {
             Disabled => lang::tr("ui.workshop.job_disabled"),
             Incapacitated => lang::tr("ui.workshop.i_t_work_now"),
             UnderLevel => lang::tr("ui.workshop.level_too_low"),
+            OtherCategory => lang::tr("ui.workshop.other_category"),
             Borrowed => lang::tr("ui.workshop.seconded_other_towns"),
             Departing => lang::tr("ui.workshop.prepare_expedition"),
         };

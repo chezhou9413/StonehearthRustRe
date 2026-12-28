@@ -38,6 +38,7 @@ pub struct PromotionPickup {
 //职业树、委任状和条件栏使用同一次库存统计。
 pub struct PromotionOption {
     pub can_reserve: bool,
+    pub waiting_level: bool,
     pub tools: u32,
     pub in_transit: u32,
     pub reason: Option<String>,
@@ -89,13 +90,18 @@ impl GameWorld {
         JobId::all(&self.resources).map(|job| {
             let (tools, in_transit) = stock.counts(self.physical_talisman_res(c.owner, job));
             let check = self.check_promotion(c, job);
-            let can_reserve = matches!(check, Ok(Some(_))) && tools == 0 && in_transit == 0;
+            let waiting_level = self.promotion_requirement(c, job).is_some_and(|rule| !rule.met());
+            let can_reserve = if waiting_level {
+                c.promotion_stage(job).is_none() && matches!(self.promotion_candidate(c, job), Ok(Some(_)))
+            } else {
+                matches!(check, Ok(Some(_))) && tools == 0 && in_transit == 0
+            };
             let reason = match check {
                 Ok(Some(id)) if can_reserve => Some(lang::trf("sim.promotion_rules.transfers_available_appointment",
                     &[format_args!("{}", self.resources.get(id).display_name)])),
                 other => other.err(),
             };
-            PromotionOption { tools, in_transit, reason, can_reserve }
+            PromotionOption { tools, in_transit, reason, can_reserve, waiting_level }
         }).collect()
     }
 

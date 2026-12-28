@@ -140,8 +140,10 @@ impl WorkshopStock {
     }
 
     //先保留同批其他行的用料，再从不影响专用配方的余量里选最近的可达货源。
-    pub(super) fn assign(&mut self, world: &GameWorld, start: glam::IVec3, ings: &[ResolvedIngredient],
+    pub(super) fn assign(&mut self, world: &GameWorld, start: glam::IVec3, recipe: &crate::ResolvedRecipe,
         mut batch: super::ingredients::Batch) -> Vec<IngredientClaim> {
+        let ings = &recipe.ingredients;
+        let preferences = world.town(self.owner).ingredient_preferences.get(&recipe.id);
         self.with_transit.take();
         let region = world.topology.region_of(start);
         if self.specific.is_none() && ings.iter().any(|ing| ing.choices().len() > 1) {
@@ -170,6 +172,7 @@ impl WorkshopStock {
             if left == 0 { continue; }
             candidates.clear();
             let options = ings[row].choices();
+            let preferred = preferences.and_then(|rows| rows.get(&row));
             let specific = self.specific.as_ref().filter(|_| options.len() > 1).unwrap_or(&unrestricted);
             let mut spare = 0u32;
             for &kind in options {
@@ -180,8 +183,9 @@ impl WorkshopStock {
                 spare = spare.saturating_add(surplus);
                 for (index, &offer) in self.offers[&kind].iter().enumerate() {
                     if offer.units > 0 && area.reachable(world, region, offer) {
-                        //同样近的货源先领临期原料，保留更耐存放的批次。
-                        candidates.push((surplus == 0, (offer.cell - origin).length_squared(), offer.expiry_order, offer.id(), kind, index));
+                        //保留专用原料后优先采用玩家指定品种，同品种再按距离和保质期选择。
+                        candidates.push((surplus == 0, preferred != Some(&kind), (offer.cell - origin).length_squared(),
+                            offer.expiry_order, offer.id(), kind, index));
                     }
                 }
             }
@@ -193,7 +197,7 @@ impl WorkshopStock {
             }
             //先留足其他工单指定的品种。替代品不足时只动用配齐本行仍差的件数。
             let mut needed = left.saturating_sub(spare);
-            for &(_, _, _, _, kind, index) in &candidates {
+            for &(_, _, _, _, _, kind, index) in &candidates {
                 let idx = kind.0 as usize;
                 let keep = batch.used.get(&kind).copied().unwrap_or(0);
                 let offer = &mut self.offers.get_mut(&kind).unwrap()[index];

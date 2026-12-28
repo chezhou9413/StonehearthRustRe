@@ -28,7 +28,9 @@ pub(super) fn draw(
     let at = |x, y, w, h| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
     skin::picture(ui, tex, assets, "stonehearth/ui/game/show_workshop/images/crafterDetailsBackground.png",
         at(0.0, 0.0, 415.0, 570.0));
-    ink(ui, at(25.0, 9.0, 350.0, 50.0), &rec.name, 30.0, INK);
+    let stock = view.sources.output(view.world, rec).available;
+    ink(ui, at(18.0, 9.0, 108.0, 50.0), &lang::trf("ui.workshop.in_stock", &[format_args!("{stock}")]), 17.0, INK);
+    ink(ui, at(128.0, 9.0, 249.0, 50.0), &rec.name, 28.0, INK);
     if !rec.icon_path.is_empty() && let Some(image) = tex.get_or_load_icon(ui.ctx(), assets, &rec.icon_path) {
         skin::icon(ui, &image, at(85.0, 70.0, 200.0, 200.0), Color32::WHITE);
     }

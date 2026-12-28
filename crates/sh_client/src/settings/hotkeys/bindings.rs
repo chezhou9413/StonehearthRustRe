@@ -49,7 +49,7 @@ pub(crate) const MAP: &[Binding] = &[
     ("loot", "ui.menu.loot_items", "Shift+L", Map(ToolMode::LootItem)),
     ("custom_mine", "ui.settings.custom_mining", "N", Map(ToolMode::MineCustom)),
     ("ladder", "ui.menu.build_ladder", "L", Map(ToolMode::BuildLadder)),
-    ("place", "ui.menu.place_item", "K", Map(ToolMode::Place)),
+    ("place", "ui.menu.place_item", "K", Panel(ManagementPanel::Furniture)),
     ("farm", "ui.menu.farm", "F", Map(ToolMode::Farm)),
     ("trap", "ui.menu.trapping_grounds", "T", Map(ToolMode::ZoneTrapping)),
     ("pasture", "ui.menu.pasture", "", Map(ToolMode::ZonePasture)),

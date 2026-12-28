@@ -13,7 +13,7 @@ use crate::ResourceId;
 use super::meal_thoughts;
 
 impl GameWorld {
-    //只在布局变化后第一次用餐或就寝时找出可用的床椅，保留原家具顺序。
+    //按布局变化登记已安装的床椅，牧场寝具与居民的床位分开使用。
     pub(crate) fn sync_rest_fixtures(&mut self) {
         let grid = &mut self.spatial;
         let revision = Some((grid.layout.furniture, self.furniture.len()));
@@ -24,11 +24,14 @@ impl GameWorld {
         }).collect();
         grid.chairs.clear();
         grid.beds.clear();
+        grid.pasture_beds.clear();
         grid.rest_fixtures.clear();
         for (idx, f) in self.furniture.iter().enumerate() {
             if !f.built || moving.contains(&f.id) { continue; }
             if f.is_bed { grid.beds.push(idx); }
-            if f.shape(&self.resources).is_some_and(|s| s.is_chair) { grid.chairs.push(idx); }
+            let spec = f.shape(&self.resources);
+            if spec.is_some_and(|s| s.pasture_bed.is_some()) { grid.pasture_beds.push(idx); }
+            if spec.is_some_and(|s| s.is_chair) { grid.chairs.push(idx); }
             else if !f.is_bed { continue; }
             grid.rest_fixtures.insert(f.id, idx);
         }

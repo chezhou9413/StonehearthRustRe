@@ -322,6 +322,7 @@ struct Occupancy {
     movement: u8,
     opaque: u8,
     harvest: u8,
+    steps: u8,
 }
 
 //岩层高度同时决定矿床候选点和地表材质，存档与联机必须共用同一规则。
@@ -894,8 +895,13 @@ impl VoxelWorld {
         self.update_collision(min, max_exclusive, false, false);
     }
 
-    //仅在格子从空闲变为占用或反向变化时通知寻路系统。
+    //普通实体只挡路，不作为居民的落脚点。
     pub(crate) fn update_collision(&mut self, min: IVec3, end: IVec3, present: bool, opaque: bool) {
+        self.update_collision_box(min, end, present, opaque, false);
+    }
+
+    //桶沿本身仍然占格，只有上表面可站立。重叠物件移除时分别更新支撑和阻挡。
+    pub(crate) fn update_collision_box(&mut self, min: IVec3, end: IVec3, present: bool, opaque: bool, step: bool) {
         let lo = min.max(IVec3::ZERO);
         let hi = end.min(IVec3::new(self.size_x(), self.size_y(), self.size_z()));
         for y in lo.y..hi.y {
@@ -906,15 +912,25 @@ impl VoxelWorld {
                         let count = self.entity_occupancy.entry(idx).or_default();
                         count.movement = count.movement.saturating_add(1);
                         if opaque { count.opaque = count.opaque.saturating_add(1); }
-                        if count.movement != 1 { continue; }
+                        if step { count.steps += 1; }
+                        if count.movement != 1 {
+                            if step { self.mark_nav_dirty_around(IVec3::new(x, y, z)); }
+                            continue;
+                        }
                     } else {
                         let Some(count) = self.entity_occupancy.get_mut(&idx) else { continue };
                         if opaque {
                             if count.opaque == 0 { continue; }
                             count.opaque -= 1;
-                        } else if count.movement == count.opaque { continue; }
+                        } else if step {
+                            if count.steps == 0 { continue; }
+                            count.steps -= 1;
+                        } else if count.movement == count.opaque + count.steps { continue; }
                         count.movement -= 1;
-                        if count.movement != 0 { continue; }
+                        if count.movement != 0 {
+                            if step { self.mark_nav_dirty_around(IVec3::new(x, y, z)); }
+                            continue;
+                        }
                         if count.harvest == 0 { self.entity_occupancy.remove(&idx); }
                     }
                     self.set_nav_flag(IVec3::new(x, y, z), NAV_ENTITY_BLOCKED, present);
@@ -1185,7 +1201,18 @@ impl VoxelWorld {
         if !self.in_bounds(x, y, z) {
             return false;
         }
-        (self.nav_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_SCAFFOLD)) != 0
+        self.support_flags(x, y, z) & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_SCAFFOLD) != 0
+    }
+
+    //仅在判断脚下支撑和净空时将可跨越的家具表面视作楼板。
+    #[inline]
+    fn support_flags(&self, x: i32, y: i32, z: i32) -> u8 {
+        let flags = self.nav_flags(x, y, z);
+        if flags & NAV_ENTITY_BLOCKED != 0 && self.entity_occupancy.get(&self.occupancy_idx(x, y, z))
+            .is_some_and(|count| count.steps > 0) {
+            return flags | NAV_BUILT_SOLID;
+        }
+        flags
     }
 
     //支撑消失时只沿当前列下落。没有基岩或楼板的列会落出世界。
@@ -1316,7 +1343,7 @@ impl VoxelWorld {
 
     //家具落成前按寻路实际使用的净空检查附近居民和已预约的工位。
     pub(crate) fn stand_clearance(&self, p: IVec3) -> i32 {
-        Self::clearance(self.nav_flags(p.x, p.y, p.z), self.nav_flags(p.x, p.y - 1, p.z), NAV_SCAFFOLD, NAV_LADDER)
+        Self::clearance(self.nav_flags(p.x, p.y, p.z), self.support_flags(p.x, p.y - 1, p.z), NAV_SCAFFOLD, NAV_LADDER)
     }
 
     //支撑与梯子分别影响落脚和头顶净空。
@@ -1329,7 +1356,7 @@ impl VoxelWorld {
         if foot_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | NAV_ENTITY_BLOCKED) != 0 {
             return false;
         }
-        let support_flags = self.nav_flags(x, y - 1, z);
+        let support_flags = self.support_flags(x, y - 1, z);
         //没有梯段和地面时，只有水柱的顶格能托住居民。
         if foot_flags & ladder == 0 && support_flags & (NAV_TERRAIN_SOLID | NAV_BUILT_SOLID | scaffold) == 0
             && !(self.get(x, y, z).is_water() && self.get(x, y + 1, z).is_air()) {

@@ -160,7 +160,7 @@ impl GameWorld {
     }
 
     //未落地的成品和已为工序扣除的材料按各自所在位置计一次。
-    fn visit_reserves(&self, mut add: impl FnMut(u8, &str, u32, bool)) {
+    pub(crate) fn visit_reserves(&self, mut add: impl FnMut(u8, &str, u32, bool)) {
         for (key, n) in &self.crafted_items { add(0, key, *n, true); }
         for p in self.players.iter().filter(|p| p.player_id != 0) {
             for (key, n) in &p.reserve_items { add(p.player_id, key, *n, true); }

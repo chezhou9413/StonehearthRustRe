@@ -97,6 +97,11 @@ fn draw_generic_story_bulletin_dialog(
     let mut local = b.clone();
     local.title = world.bulletin_text(b, &b.title);
     local.message = world.bulletin_text(b, &b.message);
+    if b.kind == BulletinKind::TradeOffer && b.ref_id.is_none()
+        && let Some((name, available, required)) = world.return_trade_stock(owner, b.id) {
+        let stock = sh_assets::i18n::trf("ui.workshop.in_stock", &[format_args!("{available} / {required}")]);
+        local.message.push_str(&format!("\n\n{name}　{stock}"));
+    }
     local.speaker_name = b.speaker_name.as_deref().map(|s| world.bulletin_text(b, s));
     local.choices = b.choices.iter().map(|s| world.bulletin_text(b, s)).collect();
     let b = &local;

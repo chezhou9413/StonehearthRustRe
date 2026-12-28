@@ -45,7 +45,7 @@ fn caption(req: &Need, p: &RequirementProgress) -> (String, String) {
 //只给可以跳转的需求留出箭头，滚出可见区域的行不能点击。
 fn row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     req: &QuestRequirement, p: &RequirementProgress, trial: bool, pending: bool) -> bool {
-    let action = if pending { None } else { links::hint(&req.kind, p.met) };
+    let action = if pending { None } else { links::hint(&req.kind, p.met, trial) };
     let sense = if action.is_some() { Sense::click() } else { Sense::hover() };
     let (mut area, response) = ui.allocate_exact_size(vec2(ui.available_width(), 57.0), sense);
     if !ui.is_rect_visible(area) { return false; }

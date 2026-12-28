@@ -87,6 +87,7 @@ pub(super) fn details(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
                                 (Color32::LIGHT_GREEN, lang::trf("ui.jobs.current_occupation_held", &[format_args!("{}", tool.display_name)]))
                             } else if let Some(stage) = stage {
                                 let state = match stage {
+                                    PromotionStage::Waiting if option.waiting_level => lang::tr("ui.jobs.waiting_level_title"),
                                     PromotionStage::Waiting => lang::tr("ui.jobs.waiting_receipt"),
                                     PromotionStage::Collecting => lang::tr("ui.jobs.going_collect"),
                                     PromotionStage::Changing => lang::tr("ui.jobs.received_transfer_ceremony_under_way"),

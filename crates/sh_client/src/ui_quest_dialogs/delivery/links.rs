@@ -5,10 +5,11 @@ use crate::ui_menu::{Command, activate};
 use crate::ui_workshop::WorkshopTarget;
 use sh_sim::{CitizenRace, ResourceId};
 
-//已达标的纪念碑仍允许定位，其他达标项只显示说明。
-pub(super) fn hint(kind: &Need, met: bool) -> Option<&'static str> {
+//达标的试炼物品可以核对库存，纪念碑仍允许定位。
+pub(super) fn hint(kind: &Need, met: bool, trial: bool) -> Option<&'static str> {
     Some(match kind {
         Need::Monument { .. } if met => lang::tr("ui.quest_dialogs.click_locate_city_monument"),
+        Need::CraftedItem { .. } if trial && met => lang::tr("ui.quest_dialogs.click_view_town_inventory"),
         _ if met => return None,
         Need::Wood(_) | Need::Stone(_) | Need::Clay(_) | Need::Fiber(_) | Need::Food(_) | Need::Vegetables(_) =>
             lang::tr("ui.quest_dialogs.click_find_available_raw_materials"),
@@ -60,8 +61,8 @@ pub(super) fn follow(ctx: &Context, world: &GameWorld, owner: u8, kind: &Need, p
                 panel(state, tool, actions, ManagementPanel::Furniture);
                 crate::ui_build::show_stock(ctx);
                 state.furniture_search.clone_from(&def.display_name);
-            } else if trial && !monument && world.physical_stock(owner)[id.0 as usize] >= p.target {
-                //货物已经做够，查看存放处，公共仓储才计入试炼。
+            } else if trial && !monument && p.met {
+                //跳转与提交共用试炼进度，避免为已备齐的物品重复开单。
                 panel(state, tool, actions, ManagementPanel::Town);
                 state.town_tab = 1;
                 state.town_inv_filter = 0;

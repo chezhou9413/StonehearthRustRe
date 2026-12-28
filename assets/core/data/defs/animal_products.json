@@ -1,4 +1,5 @@
 {
+  "wild_egg_interval_multiplier": 4,
   "sheep": "stonehearth:sheep",
   "poyo": "stonehearth:poyo",
   "rabbit": "stonehearth:rabbit",

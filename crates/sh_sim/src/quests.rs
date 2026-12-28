@@ -248,7 +248,7 @@ impl GameWorld {
             QuestRequirementKind::CraftedItem { key, label, count } => (
                 label.clone(),
                 available.unwrap_or_else(|| if matches!(objective, QuestObjective::TownUpgradeTrial { .. }) {
-                    self.trial_stored_item(owner, key)
+                    self.trial_owned_item(owner, key)
                 } else {
                     self.count_quest_item(owner, key)
                 }),

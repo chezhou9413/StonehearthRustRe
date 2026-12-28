@@ -37,6 +37,11 @@ pub struct TownState {
     pub preferences: crate::quests::TownPreferences,
     //全镇工作许可独立于每位居民的个人分工。
     pub work_enabled: crate::WorkOrderFlags,
+    //个人分工按职业和配方原始分类记录，语言切换不影响派工。
+    #[serde(default)]
+    pub craft_specialties: std::collections::BTreeMap<u32, (crate::JobId, String)>,
+    #[serde(default)]
+    pub ingredient_preferences: std::collections::BTreeMap<String, std::collections::BTreeMap<usize, crate::ResourceId>>,
     //已获接诊、正在前往病床或卧床等待送药的居民，按登记次序保存。
     pub medic_requests: Vec<u32>,
     pub town_progression: TownProgression,
@@ -103,6 +108,8 @@ impl TownState {
             auto_rescue: true,
             preferences: Default::default(),
             work_enabled: crate::WorkOrderFlags::default(),
+            craft_specialties: Default::default(),
+            ingredient_preferences: Default::default(),
             medic_requests: Vec::new(),
             town_progression: TownProgression::default(),
             story: Default::default(),

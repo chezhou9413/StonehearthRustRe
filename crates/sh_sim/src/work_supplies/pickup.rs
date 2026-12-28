@@ -73,6 +73,7 @@ pub enum CraftReadiness {
     Disabled,
     Incapacitated,
     UnderLevel,
+    OtherCategory,
     Borrowed,
     Departing,
 }
@@ -89,6 +90,7 @@ impl WorkshopStock {
                 else if c.working_for.is_some() { Borrowed }
                 else if c.job_level < rec.min_level { UnderLevel }
                 else if c.is_incapacitated() { Incapacitated }
+                else if !rec.accepts_worker(world, c) { OtherCategory }
                 else if !JobCapabilities::for_citizen(world, c).craft { Disabled }
                 else if let Some(start) = world.departure_cell(i)
                     && let region = world.topology.region_of(start) && region != 0 {
@@ -120,7 +122,7 @@ impl GameWorld {
             BenchLoad::Free => {}
         }
         let Some(stock) = stock else { return Access::Ready };
-        match self.local_inputs(stock, start, &rec.ingredients, order) {
+        match self.local_inputs(stock, start, rec, order) {
             Ok(_) => Access::Ready,
             Err(lack) if lack.offer.is_some() => Access::Blocked(lack),
             Err(_) => Access::NoSupply,
@@ -134,7 +136,7 @@ impl GameWorld {
         let mut regions = Vec::new();
         let mut result = Access::NoWorker;
         for (i, c) in self.citizens.iter().enumerate() {
-            if c.owner != owner || c.job != rec.job || (!collecting && c.job_level < rec.min_level)
+            if c.owner != owner || c.job != rec.job || !rec.accepts_worker(self, c) || (!collecting && c.job_level < rec.min_level)
                 || c.is_incapacitated() || !JobCapabilities::for_citizen(self, c).craft { continue; }
             if matches!(result, Access::NoWorker) { result = Access::NoBench; }
             let Some(start) = self.departure_cell(i) else { continue; };

@@ -1773,6 +1773,13 @@ pub(crate) fn place_owned_item(
     harvest_owner: Option<u8>,
 ) -> usize {
     let kind = item.resource_id();
+    //水下掉落沿同一水柱浮起，实体内的散货只在附近有合法落点时移出。
+    let cell = if stored_slot.is_none() {
+        let surface = world.terrain.water_stand(cell);
+        if world.terrain.get(surface.x, surface.y, surface.z).is_solid() {
+            drop_cells(world, surface, 1, harvest_owner).into_iter().next().unwrap_or(surface)
+        } else { surface }
+    } else { cell };
     let index = place_ground_item(world, item, cell, stored_slot, harvest_owner);
     if stored_slot.is_none() { world.stock_ground_item(index); }
     let owner = world.drop_owner(&world.dropped_items[index]).unwrap();

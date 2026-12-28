@@ -191,13 +191,17 @@ pub(super) fn draw(
 
     let tribute = b.collection_progress(world);
     let quest = linked_quest(world, b);
+    //备货期和到期交货共用任务结算口径，含已放入任务仓的物资。
+    let delivery = quest.filter(|q| q.owner == world.viewer && matches!(q.objective, sh_sim::QuestObjective::Deliver { .. }))
+        .map(|q| world.quest_progress(world.viewer, q).0).unwrap_or_default();
     let can_focus = bulletin_focus_pos(world, b).is_some();
     let body = paragraph(ctx, &segments, age, char_delay);
     let gift_header_h = if items.is_empty() { 0.0 } else { 26.0 };
     let tribute_height = tribute.as_ref().map_or(0.0, |p| {
         (if p.round.is_some() { 50.0 } else { 34.0 }) + 36.0 * p.items.len() as f32 + if p.due && !p.payable() { 24.0 } else { 0.0 }
     });
-    let needed_content_h = (body.size().y + gift_header_h + 36.0 * items.len() as f32 + tribute_height + 12.0).max(40.0);
+    let needed_content_h = (body.size().y + gift_header_h + 36.0 * items.len() as f32
+        + tribute_height + 28.0 * delivery.len() as f32 + 12.0).max(40.0);
 
     let default = [t("stonehearth.ui.game.common.ok")];
     let labels = if b.choices.is_empty() { &default[..] } else { &b.choices };
@@ -307,6 +311,11 @@ pub(super) fn draw(
                     skip_clicked = true;
                 }
                 ui.painter().galley(rect.min, body, Color32::WHITE);
+                for row in &delivery {
+                    let color = if row.met { Color32::LIGHT_GREEN } else { Color32::LIGHT_YELLOW };
+                    let stock = lang::trf("ui.workshop.in_stock", &[format_args!("{} / {}", row.current, row.target)]);
+                    ui.label(RichText::new(format!("{}　{stock}", row.label)).size(16.0).color(color));
+                }
                 if let Some(p) = &tribute {
                     ui.add_space(6.0);
                     ui.scope(|ui| {

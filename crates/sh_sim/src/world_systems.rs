@@ -498,6 +498,11 @@ impl GameWorld {
 
     //标记只记录请求方，实物离地时才交给工人。
     pub(crate) fn mark_loot(&mut self, owner: u8, index: usize) {
+        let cell = self.dropped_items[index].cell;
+        if self.terrain.get(cell.x, cell.y, cell.z).is_solid() { return; }
+        let stands = crate::scheduler::adjacent_or_self_cells(&self.terrain, cell);
+        if !self.citizens.iter().any(|c| c.work_player() == owner && !c.is_incapacitated()
+            && stands.iter().any(|&p| self.topology.are_connected(c.cell_pos(), p))) { return; }
         let item = &mut self.dropped_items[index];
         item.loot_requested_by = Some(owner);
         item.haul_retry_at = 0.0;

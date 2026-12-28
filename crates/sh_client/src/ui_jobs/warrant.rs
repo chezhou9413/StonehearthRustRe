@@ -156,6 +156,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
         (lang::tr("ui.jobs.mandate_failed"), Color32::from_rgba_unmultiplied(234, 194, 184, 185), ERR_INK, ERR_INK)
     } else if let Some(stage) = stage {
         let status = match stage {
+            PromotionStage::Waiting if option.waiting_level => lang::tr("ui.jobs.waiting_level_title"),
             PromotionStage::Waiting => lang::tr("ui.jobs.appointed_awaiting_receipt_tokens"),
             PromotionStage::Collecting => lang::tr("ui.jobs.i_m_my_way_get"),
             PromotionStage::Changing => lang::tr("ui.jobs.transfer_ceremony_under_way"),
@@ -268,7 +269,7 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, pa
                 ui.vertical_centered(|ui| {
                     let size = vec2(inner_w.min(228.0), 38.0);
                     if option.can_reserve && skin_button_variant(ui, tex, assets, lang::tr("ui.jobs.reserve_promotion"),
-                        size, SkinButtonStyle::Blue).on_hover_text(lang::tr("ui.jobs.appointment_reserved")).clicked() {
+                        size, SkinButtonStyle::Blue).on_hover_text(super::promotion::waiting_note(option)).clicked() {
                         actions.promote_citizen = Some((c.id, PromotionRequest::Appoint(job)));
                         state.promotion_error = None;
                         close = true;

@@ -84,7 +84,7 @@ impl CraftDispatch {
             None
         } else {
             let stock = self.materials.entry(owner).or_insert_with(|| world.workshop_stock(owner));
-            match world.local_inputs(stock, start, &recipe.ingredients, order) {
+            match world.local_inputs(stock, start, recipe, order) {
                 Ok(batch) => Some(batch),
                 Err(_) => {
                     if !parallel && root.parent_id.is_none() && match root.ingredient_wait {
@@ -121,12 +121,13 @@ fn choose<'a>(world: &'a GameWorld, worker: usize, stock: &mut CraftDispatch, st
         if batch.owner != owner || !batch.sealed || batch.assigned_to.is_some()
             || batch.unattended_period().is_some() || !ready(world, batch) { continue; }
         let Some(recipe) = world.workshop_recipe(owner, job, &batch.recipe_id) else { continue };
-        if level >= recipe.min_level
+        if level >= recipe.min_level && recipe.accepts_worker(world, c)
             && let Some(pick) = stock.consider(world, start, batch, false, recipe) { return Some(pick); }
     }
     let mut parallel = Vec::new();
     for root in queue.visible_orders(owner) {
         let Some(recipe) = world.workshop_recipe(owner, job, &root.recipe_id) else { continue };
+        if !recipe.accepts_worker(world, c) { continue; }
         //先接手停留在台面的物资，换人不丢进度，也不重复领料。
         for batch in queue.family(root.id) {
             if batch.assigned_to.is_some() || !batch.on_bench() || batch.sealed
@@ -158,7 +159,7 @@ fn allocate(world: &GameWorld, worker: usize, stock: &mut CraftDispatch)
     let claims = if let Some(batch) = picked.batch {
         let owner = world.citizens[worker].owner;
         let sources = stock.materials.get_mut(&owner).expect_text("sim.work_supplies.successful_cities_towns_should_have");
-        sources.assign(world, start, &picked.recipe.ingredients, batch)
+        sources.assign(world, start, picked.recipe, batch)
     } else { Vec::new() };
     Some((picked.order, picked.parallel, picked.bench, claims))
 }

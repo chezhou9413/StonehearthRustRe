@@ -13,6 +13,7 @@ use crate::GameWorld;
 //速度属性按居民基础速度换算为每秒移动的格数。
 pub(crate) const SPEED_UNIT: f32 = 2.95 / 77.0;
 
+mod bedding;
 mod care;
 mod dispatch;
 mod feed;
@@ -106,9 +107,9 @@ fn can_join_pasture(w: &crate::WildCritter, owner: u8, kind: LivestockKind) -> b
         && w.pasture_visit.is_none_or(|visit| visit.owner == owner)
 }
 
-//在寻路预算内规划返回牧场的路线；中心受阻时改找其他可达栏内格。
+//带队优先前往可达的空寝具，缺床时照常返回栏内。
 fn route_to_pasture(
-    world: &GameWorld,
+    world: &mut GameWorld,
     zone: &PastureZone,
     start: IVec3,
     companion: Option<IVec3>,
@@ -119,6 +120,7 @@ fn route_to_pasture(
         return None;
     }
     *budget -= 1;
+    let primary = world.shepherd_bed_destination(zone, start, primary).unwrap_or(primary);
     if let Some(path) = find_path(&world.terrain, start, primary) {
         return Some(path);
     }

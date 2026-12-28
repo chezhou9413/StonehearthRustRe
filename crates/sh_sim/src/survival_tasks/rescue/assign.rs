@@ -42,7 +42,7 @@ impl GameWorld {
 pub(crate) fn request(world: &mut GameWorld, owner: u8, id: u32, requested: bool, rescuer_id: Option<u32>) {
     let Some(j) = world.owned_citizen_index(owner, id) else { return };
     let p = &world.citizens[j];
-    if !p.is_incapacitated() || recovery_bed(world, j).is_some() { return; }
+    if p.golem.is_some() || !p.is_incapacitated() || recovery_bed(world, j).is_some() { return; }
     let rescuer = p.rescue_reserved_by;
     world.citizens[j].rescue_requested = requested;
     world.rev_world_state = world.rev_world_state.wrapping_add(1);

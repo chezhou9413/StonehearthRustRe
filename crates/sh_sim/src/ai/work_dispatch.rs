@@ -128,9 +128,9 @@ impl Citizen {
         self.golem_spec(world).map_or_else(|| world.job_work(self).groups, |spec| spec.groups)
     }
 
-    //只有职业任务组里包含城镇警戒的居民才接集结任务。
+    //傀儡与响应警戒的居民一起撤回安全点。
     pub(crate) fn responds_to_alert(&self, world: &GameWorld) -> bool {
-        self.work_groups(world).has(TaskGroupMask::TOWN_ALERT)
+        self.golem.is_some() || self.work_groups(world).has(TaskGroupMask::TOWN_ALERT)
     }
 
     //职业能力决定哪些分工可以勾选，不因全镇暂停而清空个人选择。

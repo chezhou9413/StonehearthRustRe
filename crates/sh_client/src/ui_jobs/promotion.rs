@@ -62,7 +62,9 @@ fn parent_requirement_met(world: &GameWorld, c: &Citizen, job: JobId) -> bool {
 
 //等候时按本城最新的实物去向给出下一步提示。
 pub(super) fn waiting_note(option: &PromotionOption) -> &'static str {
-    if option.tools > 0 {
+    if option.waiting_level {
+        lang::tr("ui.jobs.waiting_level")
+    } else if option.tools > 0 {
         lang::tr("ui.jobs.assignment_retained_goods_available_hearthlings")
     } else if option.in_transit > 0 {
         lang::tr("ui.jobs.mail_being_delivered_will_collected")
@@ -75,6 +77,7 @@ pub(super) fn waiting_note(option: &PromotionOption) -> &'static str {
 fn job_status_tag(world: &GameWorld, c: &Citizen, job: JobId, option: &PromotionOption) -> (&'static str, Color32) {
     if let Some(stage) = c.promotion_stage(job) {
         let label = match stage {
+            PromotionStage::Waiting if option.waiting_level => lang::tr("ui.jobs.waiting_level_title"),
             PromotionStage::Waiting => lang::tr("ui.jobs.appointed_awaiting_receipt"),
             PromotionStage::Collecting => lang::tr("ui.jobs.receipt_tokens"),
             PromotionStage::Changing => lang::tr("ui.jobs.during_transfer_ceremony"),

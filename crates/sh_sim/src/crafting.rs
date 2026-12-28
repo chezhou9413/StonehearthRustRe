@@ -297,6 +297,7 @@ pub struct ResolvedRecipe {
     pub source_id: RecipeId,
     pub job: JobId,
     pub category: RecipeCategory,
+    pub category_key: String,
     pub category_name: String,
     pub category_ordinal: i32,
     pub flavor: String,
@@ -320,6 +321,12 @@ pub struct ResolvedRecipe {
 }
 
 impl ResolvedRecipe {
+    //只限制本职业的接单范围，转职后仍能接其他职业的订单。
+    pub fn accepts_worker(&self, world: &crate::GameWorld, c: &crate::Citizen) -> bool {
+        world.town(c.owner).craft_specialties.get(&c.id)
+            .is_none_or(|(job, category)| *job != self.job || *category == self.category_key)
+    }
+
     //加载时已校验非空产物表，首件统一用于维持库存、蓝图与教学。
     pub fn primary_item(&self) -> ResourceId { self.produces[0].0 }
 
@@ -403,6 +410,7 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         source_id: rdef.id,
         job,
         category: map_category(&rdef.category_key),
+        category_key: rdef.category_key.clone(),
         category_name: rdef.category_name.clone(),
         category_ordinal: rdef.category_ordinal,
         flavor: rdef.flavor.clone(),

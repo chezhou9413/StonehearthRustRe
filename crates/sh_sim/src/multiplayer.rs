@@ -326,9 +326,6 @@ pub enum PlayerCommand {
         a: [i32; 2],
         b: [i32; 2],
     },
-    PlaceStoneVoxel {
-        cell: [i32; 3],
-    },
     PlaceFurniture {
         uri: String,
         cell: [i32; 3],
@@ -377,6 +374,8 @@ pub enum PlayerCommand {
         build: bool,
         job: bool,
     },
+    SetCraftSpecialty { citizen_id: u32, job_idx: usize, category: Option<String> },
+    SetIngredientPreference { job_idx: usize, recipe_id: String, row: usize, kind: Option<crate::ResourceId> },
     EnqueueCraft {
         front: bool,
         job_idx: usize,

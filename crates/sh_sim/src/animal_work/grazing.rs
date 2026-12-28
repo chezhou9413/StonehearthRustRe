@@ -170,6 +170,10 @@ impl GameWorld {
         }
         //本步开始时已统一解除失效的牧羊人预约。
         if a.activity == HerdAction::Waiting { return; }
+        if a.bed().is_some() && (a.slaughter_marked || a.calories <= stats.hungry || a.stray) {
+            a.stop_for(HerdAction::Roam);
+        }
+        if a.sleeping() { return; }
         if !check_stray && !a.stray && a.activity == HerdAction::Roam && a.path.is_empty()
             && a.calories > stats.hungry && a.idle_timer > dt {
             a.idle_timer -= dt;
@@ -192,7 +196,7 @@ impl GameWorld {
             let before = a.calories;
             a.graze(zone, &self.terrain, def, &self.resources, stats);
             if before != a.calories { self.rev_world_state = self.rev_world_state.wrapping_add(1); }
-        } else {
+        } else if !a.going_to_bed() {
             if matches!(a.activity, HerdAction::SeekFeed | HerdAction::Eating) {
                 a.stop_for(HerdAction::Roam);
             }

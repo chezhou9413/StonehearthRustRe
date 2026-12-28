@@ -59,13 +59,20 @@ impl GameWorld {
         Ok(())
     }
 
-    //在委任、取件和换装时都核对本人的资格。已预约的信物不再占用第二份库存。
-    pub(crate) fn promotion_qualification(&self, c: &Citizen, target: JobId) -> Result<Option<ResourceId>, String> {
+    //预约只允许延后满足前置等级，种族、职业开放情况和信物定义仍在下单时验证。
+    pub(crate) fn promotion_candidate(&self, c: &Citizen, target: JobId) -> Result<Option<ResourceId>, String> {
         self.job_change_allowed(c, target)?;
         if target == JobId::Worker { return Ok(None); }
         let def = self.job_definition(c.owner, target).filter(|d| d.display_order > 0)
             .ok_or(lang::tr("sim.promotion_rules.profession_open_kingdom"))?;
         let kind = def.talisman_resource.ok_or(lang::tr("sim.promotion_rules.lack_tool_definition_profession"))?;
+        self.promotion_parent(c, target).ok_or(lang::tr("sim.promotion_rules.career_s_path_invalid"))?;
+        Ok(Some(kind))
+    }
+
+    //领取和换装都需要满足实际等级。
+    pub(crate) fn promotion_qualification(&self, c: &Citizen, target: JobId) -> Result<Option<ResourceId>, String> {
+        let Some(kind) = self.promotion_candidate(c, target)? else { return Ok(None) };
         let rule = self.promotion_requirement(c, target).ok_or(lang::tr("sim.promotion_rules.career_s_path_invalid"))?;
         if !rule.met() {
             let name = self.job_display_name(c.owner, rule.parent);
@@ -112,9 +119,11 @@ impl GameWorld {
             }
             PromotionRequest::Appoint(job) => {
                 if JobId::from_index(&self.resources, job.index()) != Some(job) { return Err(lang::tr("sim.promotion_rules.occupational_number_does_match_current").into()); }
-                if let Some(id) = self.check_promotion(c, job)? {
+                if c.promotion_stage(job).is_some() { self.check_promotion(c, job)?; }
+                if let Some(id) = self.promotion_candidate(c, job)? {
                     let (ready, _) = PromotionStock::new(self, c).counts(Some(id));
-                    self.assign_promotion(i, job, id, ready > 0);
+                    let qualified = self.promotion_requirement(c, job).is_some_and(|r| r.met());
+                    self.assign_promotion(i, job, id, ready > 0 && qualified);
                 } else {
                     self.change_job_immediately(i, job)?;
                 }

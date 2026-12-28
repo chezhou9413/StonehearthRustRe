@@ -82,8 +82,10 @@ impl BuildingDraft {
             });
         }
         draft.assign_shared_cells();
-        let fixtures = if site.phase == ConstructionPhase::Completed { world.installed_fixtures(site) }
-            else { site.fixtures.iter().collect() };
+        let mut fixtures = world.installed_fixtures(site);
+        if site.phase != ConstructionPhase::Completed {
+            fixtures.extend(site.fixtures.iter().filter(|f| !f.placed));
+        }
         draft.fixtures = fixtures.into_iter().map(|f| BlueprintFixture {
             uri: f.uri.clone(), local_pos: f.cell, rotation_deg: (f.yaw.to_degrees().round() as i32).rem_euclid(360),
             wall_mounted: f.wall_mounted, quality: f.quality.map(|q| q as u8),

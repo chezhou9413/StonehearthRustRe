@@ -322,7 +322,7 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, p: &PastureZone, work: An
                 trailing::finish_one(world, i, work);
             }
         }
-        Action::Settle(_) => {
+        Action::Settle(id) => {
             if !p.contains(start) || !a_in_pasture {
                 trailing::finish_one(world, i, work);
                 return;
@@ -331,6 +331,7 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, p: &PastureZone, work: An
                 world.citizens[i].set_anim(AnimState::Fiddle, true);
             } else if anim_time >= world.citizens[i].fiddle_seconds(&world.resources) {
                 trailing::finish_one(world, i, work);
+                world.settle_at_bed(p, id);
             }
         }
         _ => {}

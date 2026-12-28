@@ -52,6 +52,13 @@ impl ReturnTrade {
 }
 
 impl GameWorld {
+    //商人到场后会先扣下整批，确认交易前仍将这批货计入已备数量。
+    pub fn return_trade_stock(&self, owner: u8, id: u32) -> Option<(&str, u32, u32)> {
+        let order = self.town(owner).caravans.offers.iter().find(|offer| offer.bulletin == id)?;
+        let available = self.owned_count(owner, order.want) + order.held.len() as u32;
+        Some((&self.resources.get(order.want).display_name, available, order.count))
+    }
+
     //回访时间和货物从本城同步的订单读取，不在房主端每小时重写整封通知。
     pub(crate) fn return_trade_text(&self, owner: u8, id: u32, mut text: String) -> String {
         let Some(trade) = self.town(owner).caravans.offers.iter().find(|t| t.bulletin == id) else {

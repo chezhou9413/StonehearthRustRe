@@ -41,6 +41,8 @@ pub(crate) enum HerdAction {
     Following(u32),
     AwaitingChange(u32),
     Chat { friend: u32, stage: crate::pets::ChatStage },
+    ToBed { bed: u32, cell: IVec3 },
+    Sleeping { bed: u32, cell: IVec3, warm: bool },
 }
 
 impl LivestockKind {
@@ -239,6 +241,10 @@ impl LivestockAnimal {
 
     //由接管者停止当前路径并重置本次动作时钟。
     pub(super) fn stop_for(&mut self, activity: HerdAction) {
+        //壁挂寝具离地，起身后要回到入寝时实际走到的栏内格。
+        if let HerdAction::Sleeping { cell, .. } = self.activity {
+            self.pos = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
+        }
         self.activity = activity;
         self.path.clear();
         self.moving = false;
@@ -262,7 +268,7 @@ impl LivestockAnimal {
             self.improved_care = false;
             self.care_pulse = 0.0;
             self.anim_time = 0.0;
-            if matches!(self.activity, HerdAction::Eating | HerdAction::SeekFeed | HerdAction::Chat { .. }) {
+            if matches!(self.activity, HerdAction::Eating | HerdAction::SeekFeed | HerdAction::Chat { .. }) || self.bed().is_some() {
                 self.stop_for(HerdAction::Roam);
                 self.idle_timer = 0.0;
             }

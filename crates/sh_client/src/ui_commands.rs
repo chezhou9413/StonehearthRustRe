@@ -78,7 +78,6 @@ pub enum ToolMode {
     PlaceFurniture,
     MoveFurniture(u32),
     MovePlant(u32),
-    Place,
     Cancel,
 }
 
@@ -147,7 +146,6 @@ impl ToolMode {
             Self::PlaceFurniture => (lang::tr("ui.commands.click_floor_wall_place_item"), lang::tr("ui.commands.wall_items_face_outward_right")),
             Self::MoveFurniture(_) => (lang::tr("ui.commands.choose_destination_worker_will_fetch"), lang::tr("ui.commands.right_click_cancel")),
             Self::MovePlant(_) => (lang::tr("ui.commands.choose_open_ground_workers_will"), lang::tr("ui.commands.right_click_cancel")),
-            Self::Place => (lang::tr("ui.commands.click_place_stone"), exit),
             Self::Cancel => (lang::tr("ui.commands.drag_over_orders_cancel"), exit),
         })
     }

@@ -139,7 +139,8 @@ impl GameWorld {
     pub(crate) fn craft_replacement(&self, job: JobId, order: &CraftOrder) -> bool {
         let Some(rec) = self.workshop_recipe(order.owner, job, &order.recipe_id) else { return false; };
         self.citizens.iter().enumerate().any(|(i, c)| {
-            c.owner == order.owner && c.job == job && (!order.products.is_empty() || c.job_level >= rec.min_level)
+            c.owner == order.owner && c.job == job && rec.accepts_worker(self, c)
+                && (!order.products.is_empty() || c.job_level >= rec.min_level)
                 && Some(c.id) != order.assigned_to && !c.is_incapacitated()
                 //个人或全城暂停只是暂时停工，不剥夺日后接手的资格。
                 && c.working_for.is_none() && !self.on_expedition(c)
@@ -306,6 +307,11 @@ impl GameWorld {
             reasons.push(lang::trf("sim.work_supplies.yes_highest_city_levels", &[format_args!("{}", rec.job.localized_label()),
                 format_args!("{}", rec.min_level),
                 format_args!("{level}")]));
+        }
+        if count > 0 && level >= rec.min_level && !self.town(owner).craft_specialties.is_empty()
+            && !self.citizens.iter().any(|c| c.owner == owner && c.job == rec.job
+                && c.job_level >= rec.min_level && rec.accepts_worker(self, c)) {
+            reasons.push(lang::tr("ui.workshop.no_specialist").to_owned());
         }
         //与派工共用可分配量，已备齐的份额及可替换材料不会重复报缺。
         let shortage = rec.ingredients.iter().zip(missing).filter(|(_, lack)| *lack > 0)

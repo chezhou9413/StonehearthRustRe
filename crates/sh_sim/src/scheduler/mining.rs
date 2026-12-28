@@ -40,15 +40,15 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
         super::interrupt_citizen_task(world, i, false);
         return;
     }
-    //两个工人从相反方向开挖时，后到的工人可能站在已预约的岩块上。
-    if remaining <= step && world.citizens.iter().any(|c| {
-        matches!(c.task, CitizenTask::MineWork { .. }) && c.path.is_empty() && c.cell_pos() == cell + IVec3::Y
-    }) {
+    let pos = worker.pos;
+    if remaining <= step && !clear_exit(world, zone_id, cell) {
         world.cooldowns.mark_failed(FailureCooldowns::pack_cell(4, cell), world.tick_count);
-        super::interrupt_citizen_task(world, i, false);
+        if matches!(world.citizens[i].task, CitizenTask::MineWork { .. }) {
+            super::interrupt_citizen_task(world, i, false);
+        }
         return;
     }
-    let diff = cell.as_vec3() + Vec3::splat(0.5) - worker.pos;
+    let diff = cell.as_vec3() + Vec3::splat(0.5) - pos;
     let worker = &mut world.citizens[i];
     worker.yaw = diff.x.atan2(diff.z);
     worker.held_tool = Some(HeldTool::Pickaxe);
@@ -70,6 +70,36 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
         worker.task = CitizenTask::Idle;
         worker.idle_timer = 0.04;
     }
+}
+
+//只在即将挖断台阶或悬空通道时检查退路。先让依赖这条路的矿工走到选区外。
+fn clear_exit(world: &mut GameWorld, zone_id: u32, cell: IVec3) -> bool {
+    let t = &world.terrain;
+    let top = cell + IVec3::Y;
+    if !t.is_walkable(top.x, top.y, top.z) { return true; }
+    if world.citizens.iter().any(|c| c.cell_pos() == top || c.path.front() == Some(&top)) { return false; }
+    if t.is_solid_support(cell.x, cell.y - 1, cell.z) && !t.is_ladder(top.x, top.y, top.z)
+        && MINE_SIDES.iter().all(|d| !t.is_walkable(top.x + d.x, top.y + 1, top.z + d.z)) {
+        return true;
+    }
+    let Some(zone) = world.mining_zones.iter().find(|z| z.id == zone_id) else { return false };
+    let (min, max) = (zone.min, zone.max);
+    let outside = |p: IVec3| p.x < min.x || p.z < min.z || p.x > max.x || p.z > max.z;
+    let nearby = |p: IVec3| p.y >= min.y - 2 && p.y <= max.y + 3;
+    for (i, c) in world.citizens.iter().enumerate() {
+        let start = c.cell_pos();
+        if outside(start) || !nearby(start) || !t.is_walkable(start.x, start.y, start.z) { continue; }
+        if crate::pathfinder::nearby_path(t, start, |_, p| p != top && nearby(p), outside).is_some() { continue; }
+        //原本就与出口隔绝的地下层不依赖此格，不阻止其他楼层施工。
+        let Some(path) = crate::pathfinder::nearby_path(t, start, |_, p| nearby(p), outside) else { continue };
+        if matches!(c.task, CitizenTask::MineWork { .. } | CitizenTask::Idle) && c.path.is_empty() {
+            super::interrupt_citizen_task(world, i, false);
+            world.citizens[i].path = path.into();
+            world.citizens[i].task = CitizenTask::MoveTo;
+        }
+        return false;
+    }
+    true
 }
 
 //从最高处向下查四根邻柱。只查询待挖格索引，工作量与矿区总体积无关。

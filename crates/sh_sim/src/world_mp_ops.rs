@@ -590,12 +590,6 @@ impl GameWorld {
             PlayerCommand::CancelAllTasksRect { a, b } => {
                 self.cancel_all_tasks_rect_owned(Some(sender), IVec2::from_array(a), IVec2::from_array(b));
             }
-            PlayerCommand::PlaceStoneVoxel { cell } => {
-                if sender == 0 || self.mp_settings.game_speed_anarchy {
-                    let c = IVec3::from_array(cell);
-                    self.set_terrain_voxel(c, VoxelMaterial::Rock4);
-                }
-            }
             PlayerCommand::PlaceFurniture { uri, cell, yaw, .. } => {
                 let _ = self.submit_placement(sender, uri, IVec3::from_array(cell), yaw, false, None);
             }
@@ -671,6 +665,33 @@ impl GameWorld {
                 if self.citizens.by_id(citizen_id).is_some_and(|c| c.owner == sender) {
                     self.set_citizen_work_orders(citizen_id, WorkOrderFlags { haul, mine, build, job });
                 }
+            }
+            PlayerCommand::SetCraftSpecialty { citizen_id, job_idx, category } => {
+                let Some(job) = JobId::from_index(&self.resources, job_idx) else { return };
+                if !self.citizens.by_id(citizen_id).is_some_and(|c| c.owner == sender && c.job == job && c.golem.is_none()) { return; }
+                if let Some(key) = category {
+                    if !self.workshop_recipes(sender, job).any(|r| r.category_key == key) { return; }
+                    self.town_mut(sender).craft_specialties.insert(citizen_id, (job, key));
+                } else {
+                    self.town_mut(sender).craft_specialties.remove(&citizen_id);
+                }
+                self.request_workshop(sender, job);
+                self.rev_world_state = self.rev_world_state.wrapping_add(1);
+            }
+            PlayerCommand::SetIngredientPreference { job_idx, recipe_id, row, kind } => {
+                let Some(job) = JobId::from_index(&self.resources, job_idx) else { return };
+                let Some(ing) = self.workshop_recipe(sender, job, &recipe_id).and_then(|r| r.ingredients.get(row)) else { return };
+                if ing.choices().len() < 2 || kind.is_some_and(|id| !ing.choices().contains(&id)) { return; }
+                let prefs = &mut self.town_mut(sender).ingredient_preferences;
+                if let Some(id) = kind {
+                    prefs.entry(recipe_id).or_default().insert(row, id);
+                } else if let Some(rows) = prefs.get_mut(&recipe_id) {
+                    rows.remove(&row);
+                    if rows.is_empty() { prefs.remove(&recipe_id); }
+                }
+                self.workshops[job.index()].reconsider(sender);
+                self.request_workshop(sender, job);
+                self.rev_world_state = self.rev_world_state.wrapping_add(1);
             }
             PlayerCommand::EnqueueCraft { job_idx, recipe_id, maintain, count, front } => {
                 if let Some(job) = JobId::from_index(&self.resources, job_idx) {

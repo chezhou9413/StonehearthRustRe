@@ -66,6 +66,7 @@ pub struct SpatialGrid {
     //床椅的预约和实际占用共用一个反向索引，交接时替换使用者。
     pub(crate) occupied_fixtures: super::FastIdMap<usize>,
     pub(crate) beds: Vec<usize>,
+    pub(crate) pasture_beds: Vec<usize>,
     pub(crate) chairs: Vec<usize>,
     pub(crate) conversation_ids: super::EntityIndex,
     //采集点以稳定的实体编号登记，交换删除不会让同一桶中的其他采集点失效。

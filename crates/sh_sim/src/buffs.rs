@@ -54,6 +54,9 @@ pub enum BuffKind {
     Weakening(u64),
     Rebuke(sh_assets::defs::ResourceId),
     MinorStench,
+    Hamstrung,
+    Bleeding,
+    Demoralized,
 }
 
 impl BuffKind {
@@ -71,6 +74,9 @@ impl BuffKind {
             Self::Guest(..) => lang::tr("sim.buffs.guests_pranks"),
             Self::Weakening(_) => lang::tr("sim.buffs.weak_halo"),
             Self::Rebuke(_) => lang::tr("sim.buffs.reprisal"),
+            Self::Hamstrung => lang::tr("sim.buffs.hamstrung"),
+            Self::Bleeding => lang::tr("sim.buffs.bleeding"),
+            Self::Demoralized => lang::tr("sim.buffs.demoralized"),
             Self::KnightCourageAura => lang::tr("sim.buffs.knight_courage"),
             Self::KnightTaunted => lang::tr("sim.buffs.knights"),
             Self::FireArrowDot => lang::tr("sim.buffs.fire_arrows_burning"),
@@ -129,6 +135,8 @@ impl ActiveBuff {
                             format_args!("{:.0}", effect.courage * 100.0),
                             format_args!("{:.0}", effect.healing * 100.0)])
             }
+            BuffKind::Hamstrung | BuffKind::Demoralized =>
+                format!("{} −{:.0}%", self.kind.label(), self.attribute_bonus * 100.0),
             BuffKind::Weakening(id) => {
                 let speed = resources.vanilla.as_ref().unwrap().jobs.weaknesses[&id].speed * self.stacks as f32;
                 lang::trf("sim.buffs.weakness_we_ve_got_spare", &[format_args!("{}", self.stacks),
@@ -429,6 +437,7 @@ impl BuffSet {
                 BuffKind::Cheer(CheerDay::Peasant) => m *= resources.town_bonuses().peasant_speed,
                 BuffKind::Cheer(CheerDay::Racing) => m *= resources.town_bonuses().racing_speed,
                 BuffKind::CrippledSlow | BuffKind::TrapSlow(_) => m *= b.slow_factor(resources),
+                BuffKind::Hamstrung => m *= 1.0 - b.attribute_bonus,
                 BuffKind::TitanWave | BuffKind::Sandstorm => m *= 0.60,
                 BuffKind::WeatherChill => m *= 0.85,
                 BuffKind::Groggy => m *= 0.75,

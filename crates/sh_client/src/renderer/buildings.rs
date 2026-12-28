@@ -134,7 +134,7 @@ impl Buildings {
             let i = if all { k } else { world.unfinished_building_indices()[k] };
             let site = &mut world.buildings[i];
             if !all && !site.mesh_dirty && site.changed_rows.is_empty() { continue; }
-            let view_changed = cut.update(site, mode, eye, ground, edited == Some(site.id) && site.phase == ConstructionPhase::Completed);
+            let view_changed = cut.update(site, mode, eye, ground, edited == Some(site.id) && site.phase != ConstructionPhase::Designing);
             let layers = self.layers.entry(site.id).or_default();
             let reshape = site.mesh_dirty || layers.is_empty();
             if reshape { partition(site, layers); }

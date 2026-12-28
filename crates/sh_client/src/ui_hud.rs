@@ -356,6 +356,10 @@ pub fn draw_original_unit_frame(
                 lang::tr("ui.hud.lost_waiting_shepherd_recover").to_owned()
             } else if a.eating() {
                 lang::tr("ui.hud.we_re_eating_feed").to_owned()
+            } else if a.going_to_bed() {
+                lang::tr("ui.hud.pasture_to_bed").to_owned()
+            } else if a.sleeping() {
+                lang::tr("ui.hud.pasture_sleeping").to_owned()
             } else if a.slaughter_marked {
                 lang::tr("ui.hud.waiting_shepherds_slaughter_cancel").to_owned()
             } else if a.malnourished(&world.resources) {

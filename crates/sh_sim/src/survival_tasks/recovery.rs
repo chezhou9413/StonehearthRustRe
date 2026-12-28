@@ -20,6 +20,13 @@ pub(super) fn rescue_message(requested: bool) -> String {
 //交战和受伤共用倒地流程，同一次倒地只扣一次意志并通知本城。
 pub(crate) fn collapse(world: &mut GameWorld, i: usize) {
     if world.citizens[i].is_incapacitated() { return; }
+    //伤害结算仍在使用居民下标，先停止活动，等本轮统一收回傀儡。
+    if world.citizens[i].golem.is_some() {
+        world.stop_work(i);
+        world.citizens[i].guts_ticks = 1;
+        world.citizens[i].rescue_requested = false;
+        return;
+    }
     world.record_stat(i, "buffs_gained/incapacitated", 1);
     world.clear_critical_alert(i);
     world.stop_work(i);

@@ -23,7 +23,7 @@ impl HerdRows {
     }
 
     //出生与死亡不会改变本步的遍历范围。
-    fn members(&self, pasture: u32) -> impl Iterator<Item = usize> + '_ {
+    fn members(&self, pasture: u32) -> impl Iterator<Item = usize> + Clone + '_ {
         std::iter::successors(self.first.get(&pasture).copied(), |&i| self.next[i])
     }
 }
@@ -46,12 +46,15 @@ impl GameWorld {
             let pasture_id = p.id;
             let owner = p.owner;
             let piles = p.feed_piles.len();
+            if self.tick_count % 10 == u64::from(pasture_id % 10) {
+                self.assign_pasture_beds(pi, rows.members(pasture_id));
+            }
             let mut notify = false;
             let mut count = 0;
             for i in rows.members(pasture_id) {
                 let a = &mut self.livestock[i];
-                //交谈或跟随时不能接手剪毛，恢复自由活动时重新通知牧羊人。
-                let ready = a.activity == HerdAction::Roam && a.wool_ready(&resources);
+                //交谈、跟随或就寝时不能接手剪毛，恢复自由活动时重新通知牧羊人。
+                let ready = a.activity == HerdAction::Roam && (a.wool_ready(&resources) || a.slaughter_marked);
                 let hungry = a.hungry(&resources);
                 let stray = a.stray;
                 a.grow(hours, &mut self.events, &resources, self.world_seed);
@@ -63,8 +66,8 @@ impl GameWorld {
                     continue;
                 }
                 count += 1;
-                if (!ready && a.activity == HerdAction::Roam && a.wool_ready(&resources)) || (!stray && a.stray)
-                    || (!hungry && a.hungry(&resources)) {
+                if (!ready && a.activity == HerdAction::Roam && (a.wool_ready(&resources) || a.slaughter_marked))
+                    || (!stray && a.stray) || (!hungry && a.hungry(&resources)) {
                     notify = true;
                 }
             }

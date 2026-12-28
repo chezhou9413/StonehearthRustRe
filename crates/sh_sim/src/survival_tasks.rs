@@ -269,6 +269,11 @@ pub(crate) enum DeathCause { Injury, Starvation, Forced, Void }
 pub(crate) fn settle_deaths(world: &mut GameWorld, indices: &[usize], cause: DeathCause) {
     let before = world.citizens.len();
     for &i in indices.iter().rev() {
+        let c = &world.citizens[i];
+        if c.golem.is_some() {
+            world.undeploy_golem(c.owner, c.id);
+            continue;
+        }
         if matches!(cause, DeathCause::Injury)
             && (!world.citizens[i].is_incapacitated() || world.citizens[i].guts > 0.0) { continue; }
         permanent_death(world, i, cause);

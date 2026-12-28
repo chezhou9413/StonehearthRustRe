@@ -7,9 +7,9 @@ use super::{TemplateFootprint, overlap::Area};
 use crate::{ConstructionPhase, ConstructionSite, GameWorld, SiteFixture};
 
 impl ConstructionSite {
-    //在建、暂停和拆除中的施工任务仍引用原来的体素下标。
+    //暂停会先释放工人与材料预约，之后才能安全替换图纸。
     pub fn editable(&self) -> bool {
-        self.design.is_some() && matches!(self.phase, ConstructionPhase::Designing | ConstructionPhase::Completed)
+        self.design.is_some() && matches!(self.phase, ConstructionPhase::Designing | ConstructionPhase::Paused | ConstructionPhase::Completed)
     }
 }
 
@@ -72,7 +72,7 @@ impl GameWorld {
         let i = self.building_index(id).filter(|&i| self.buildings[i].owner == owner)
             .ok_or(lang::tr("sim.blueprint_site.i_didn_t_find_my"))?;
         let original = &self.buildings[i];
-        if original.phase != ConstructionPhase::Completed || !original.editable() || original.remodels != revision
+        if original.phase == ConstructionPhase::Designing || !original.editable() || original.remodels != revision
             || self.ceremony_in_building(id) || bp.design.is_none() {
             return Err(lang::tr("sim.blueprint_site.remodel_stale"));
         }
@@ -82,9 +82,9 @@ impl GameWorld {
         site.owner = owner;
         site.remodels = revision.wrapping_add(1);
         site.free_build = original.free_build;
-        let mut remaining: HashMap<_, _> = original.voxels.iter().map(|v| (v.world_cell, v)).collect();
+        let mut remaining: HashMap<_, _> = original.voxels.iter().filter(|v| v.placed).map(|v| (v.world_cell, v)).collect();
         let old: HashSet<_> = remaining.keys().copied().collect();
-        let mut changed = false;
+        let mut changed = original.phase == ConstructionPhase::Paused;
         for v in &mut site.voxels {
             if let Some(prev) = remaining.get(&v.world_cell) && prev.mat == v.mat && prev.kind == v.kind {
                 changed |= prev.color != v.color || prev.wall != v.wall;
@@ -92,11 +92,11 @@ impl GameWorld {
                 remaining.remove(&v.world_cell);
             }
         }
-        if !site.voxels.iter().any(|v| old.contains(&v.world_cell)) {
+        if !old.is_empty() && !site.voxels.iter().any(|v| old.contains(&v.world_cell)) {
             return Err(lang::tr("sim.blueprint_site.remodel_origin"));
         }
         self.keep_installed(original, &mut site)?;
-        let work = site.voxels.iter().any(|v| !v.placed) || site.fixtures.iter().any(|f| !f.placed);
+        let work = original.has_supports() || site.voxels.iter().any(|v| !v.placed) || site.fixtures.iter().any(|f| !f.placed);
         if !changed && !work && remaining.is_empty() && site.name == original.name {
             return Err(lang::tr("sim.blueprint_site.remodel_unchanged"));
         }
@@ -104,6 +104,11 @@ impl GameWorld {
         self.check_removal(&removed)?;
         shape.check_remodel(self, bp, &site, &old)?;
         self.remove_remodel_cells(i, removed);
+        //保留已搭设的临时通道供工人撤离，新的施工计划负责最终拆除。
+        site.scaffolds = std::mem::take(&mut self.buildings[i].scaffolds);
+        site.scaffolds.retain(|s| s.built && !s.removed);
+        site.ladders = std::mem::take(&mut self.buildings[i].ladders);
+        site.ladders.retain(|l| l.built && !l.removed);
         site.original_ground = std::mem::take(&mut self.buildings[i].original_ground);
         if !work { site.phase = ConstructionPhase::Completed; }
         site.recount_structure(&self.resources);

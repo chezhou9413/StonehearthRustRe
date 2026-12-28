@@ -110,14 +110,6 @@ pub fn draw_command_bar(
             if response.clicked() {
                 activate(item.command, state, tool, actions);
             }
-            if item.command == Command::Menu(StartSubMenu::Place) {
-                response.context_menu(|ui| {
-                    if crate::ui_game_skin::skin_button(ui,tex,assets,lang::tr("ui.menu.place_stone_k"),egui::vec2(149.0,36.0),false).clicked() {
-                        activate(Command::Tool(ToolMode::Place), state, tool, actions);
-                        ui.close_menu();
-                    }
-                });
-            }
         });
         x += size.x + 4.0 * scale;
     }
@@ -243,7 +235,7 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
                         state.show_furniture_panel
                             || matches!(
                                 tool,
-                                ToolMode::Place | ToolMode::PlaceFurniture | ToolMode::BuildLadder
+                                ToolMode::PlaceFurniture | ToolMode::BuildLadder
                             )
                     }
                     StartSubMenu::Harvest => matches!(

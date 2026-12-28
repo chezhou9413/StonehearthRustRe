@@ -50,9 +50,9 @@ pub(super) fn edit_site(state: &mut RunningState, action: SiteEditAction, brushe
                         return;
                     }
                 };
-                let remodel = (site.phase == sh_sim::ConstructionPhase::Completed).then(|| crate::ui_build::Remodel {
+                let remodel = (site.phase != sh_sim::ConstructionPhase::Designing).then(|| crate::ui_build::Remodel {
                     revision: site.remodels,
-                    installed: draft.fixtures.iter().map(|f| (f.local_pos, f.uri.clone())).collect(),
+                    installed: state.world.installed_fixtures(site).into_iter().map(|f| (f.cell, f.uri.clone())).collect(),
                 });
                 let previous = Box::new(std::mem::replace(&mut state.ui_state.active_draft, draft));
                 state.ui_state.site_edit = Some(SiteEdit { id, remodel, previous });

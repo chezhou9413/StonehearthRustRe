@@ -14,11 +14,23 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 
 **[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
 
-运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包。可选模组包二选一，`Mods-win64.zip` 包含 ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族和[精心准备](mods/prepare_carefully/README.md)，`Mods-Plus-DragonRider-win64.zip` 还包含龙骑士和风栖群岛。直接解压到 `StonehearthRustRe.exe` 所在目录，压缩包已包含 `mods` 文件夹。
+运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包即可试玩。可选的六模组整合包包含 ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、[精心准备](mods/prepare_carefully/README.md)和龙骑士（含风栖群岛）。压缩包已包含 `mods` 文件夹，直接解压到 `StonehearthRustRe.exe` 所在目录，然后在模组管理中按需启用。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 在主菜单点「反馈」，或在游戏内按 Esc 选择「问题反馈」。填写复现步骤并预览，确认后即可提交，无需登录 GitHub。描述、版本和勾选的环境信息会公开，所选日志仅供开发者查阅，保留 30 天。重启后选「上次闪退」可附带上一次日志。无法联网时可以导出 ZIP，分享前请核对隐私信息。性能问题可另附同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
+
+### 试玩版 0.1.25 · 工坊分工、牧场寝具与城镇试炼
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.25/StonehearthRustRe-0.1.25-win64-Setup.exe) · [六模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.25/StonehearthRustRe-0.1.25-Mods-Plus-DragonRider-win64.zip)
+
+联机协议更新至 45。请同步更新房主、客户端和独立服务端，保持模组和加载顺序一致。已安装 0.1.22 六模组整合包的玩家可以沿用原包。
+
+- 在工坊的「分工与用料」中为工匠指定接单类别，为配方选择首选原料。首选原料不足时会用其他可用原料补齐。
+- 前置职业等级不足时也能预约转职。等待期间不占用信物，等级达标并备齐信物后自动转职。按 `K` 可直接打开家具库存。
+- 修复 ACE 酿酒师无法进入踩踏桶的问题。牧人带动物归栏时优先寻找合适的寝具，牲畜在夜间或恶劣天气会自行找床休息。
+- 荣耀之炉试炼按本城持有量核对厚绷带和小型治疗药剂，药柜、工坊暂存和搬运途中的成品都计入进度。点击已达标的药品可查看库存。
+- 改善矿工挖断台阶前的撤离安排，修复暂停施工后改建时临时通道过早消失的问题。武器命中可触发流血、断筋和士气低落等效果。
 
 ### 试玩版 0.1.24 · 预约转职、农场与巡逻
 

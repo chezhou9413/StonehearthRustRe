@@ -12,6 +12,25 @@ mod equipment;
 pub(crate) mod outfit;
 pub(crate) use equipment::{equipment_parts, weapons_drawn, work_parts};
 
+//只遍历两张体素矩阵的交集，空发丝格保留原有肤色。
+fn mask_hair(skin: &mut QbMatrix, hair: &QbMatrix) {
+    let start = skin.pos.max(hair.pos);
+    let end = (skin.pos + glam::UVec3::from_array(skin.size).as_ivec3())
+        .min(hair.pos + glam::UVec3::from_array(hair.size).as_ivec3());
+    for z in start.z..end.z {
+        for y in start.y..end.y {
+            for x in start.x..end.x {
+                let p = glam::IVec3::new(x, y, z);
+                let h = (p - hair.pos).as_uvec3();
+                if hair.get(h.x, h.y, h.z)[3] == 0 { continue; }
+                let s = (p - skin.pos).as_uvec3();
+                let index = s.x + skin.size[0] * (s.y + skin.size[1] * s.z);
+                skin.voxels[index as usize] = [0; 4];
+            }
+        }
+    }
+}
+
 //护甲改变身体网格，头饰仅在遮挡发型时影响身体模板，手持物不占用新模板。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CitizenVisualKey {
@@ -264,6 +283,14 @@ pub fn build_citizen_variant(
                 let b = map_citizen_bone_name(&m.name);
                 if !outfit_bones.contains(&b) {
                     push_mat(&mut grouped, m);
+                }
+            }
+            //发际线与皮肤使用同一骨骼坐标，重叠处只保留发型的表面。
+            if let Some(hair) = &hair {
+                for skin in &mut head.matrices {
+                    for layer in &hair.matrices {
+                        mask_hair(skin, layer);
+                    }
                 }
             }
             for m in head.matrices { push_mat(&mut grouped, m); }

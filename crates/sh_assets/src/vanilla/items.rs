@@ -14,7 +14,7 @@ use crate::vfs::ModVfs;
 mod golem;
 mod equipment;
 pub(in crate::vanilla) use equipment::bonuses as equipment_bonuses;
-pub use equipment::{EquipmentModels, GearBonuses, GearRecovery, Rebuke};
+pub use equipment::{EquipmentModels, GearBonuses, GearRecovery, HitEffect, Rebuke, WeaponHit};
 mod attachments;
 pub use attachments::{Attachments, Pavise, WorkTool};
 mod gizmo;
@@ -118,6 +118,7 @@ pub struct FurnitureSpec {
     pub safety_point: bool,
     pub is_bed: bool,
     pub is_pet_bed: bool,
+    pub pasture_bed: Option<super::pasture::PastureBed>,
     pub floor_decor: bool,
     pub priority_care: bool,
     pub sleeping_cover: u8,
@@ -142,6 +143,7 @@ pub struct FurnitureSpec {
 #[derive(Debug, Clone)]
 pub struct EquipmentSpec {
     pub rebuke: Option<Rebuke>,
+    pub on_hit: Option<WeaponHit>,
     pub melee: Vec<super::jobs::MeleeAction>,
     pub defenses: Vec<super::jobs::DefenseAction>,
     pub slot: String,
@@ -549,7 +551,7 @@ fn parse_item_alias(
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
     }
-    if let Some(spec) = &mut furniture && spec.is_bed {
+    if let Some(spec) = &mut furniture && (spec.is_bed || spec.pasture_bed.is_some()) {
         for value in root_doc["components"]["stonehearth:mount"]["applied_buffs"].as_array().into_iter().flatten() {
             let Some(uri) = value.as_str() else { continue };
             let buff = registry.load_merged_json(vfs, uri)
@@ -861,7 +863,8 @@ fn parse_furniture_spec(
         .or_else(|| ghost_doc.and_then(|g| extract_vec3(g.pointer("/components/mob/model_origin"))))
         .unwrap_or(Vec3::ZERO);
     let is_pet_bed = root_doc["entity_data"]["stonehearth:bed"]["pet"] == true;
-    let is_bed = !is_pet_bed && (root_doc.pointer("/entity_data/stonehearth:bed").is_some()
+    let pasture_bed = super::pasture::PastureBed::read(root_doc);
+    let is_bed = !is_pet_bed && pasture_bed.is_none() && (root_doc.pointer("/entity_data/stonehearth:bed").is_some()
         || root_doc.pointer("/components/stonehearth:ownable_object/ownership_type").and_then(Value::as_str) == Some("bed"));
     let bed_score = root_doc
         .pointer("/entity_data/stonehearth:bed/shelter/score")
@@ -874,7 +877,7 @@ fn parse_furniture_spec(
     let door = super::fixtures::DoorSpec::read(root_doc);
     let floor_decor = root_doc.pointer("/entity_data/stonehearth:floor_decor").is_some()
         || ghost_doc.is_some_and(|g| g.pointer("/entity_data/stonehearth:floor_decor").is_some());
-    let blocks_walk = !is_portal && !placeable_on_walls && !floor_decor && !is_pet_bed
+    let blocks_walk = !is_portal && !placeable_on_walls && !floor_decor && !is_pet_bed && pasture_bed.is_none()
         && root_doc.pointer("/components/region_collision_shape").is_some();
     let raw_regions = root_doc.pointer("/components/region_collision_shape/region")
         .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/region_collision_shape/region")));
@@ -922,6 +925,7 @@ fn parse_furniture_spec(
         safety_point: root_doc["entity_data"]["stonehearth:safety_point"] == true,
         is_bed,
         is_pet_bed,
+        pasture_bed,
         floor_decor,
         priority_care: root_doc.pointer("/entity_data/stonehearth:bed/priority_care").and_then(Value::as_bool).unwrap_or(false),
         sleeping_cover: 0,
@@ -984,6 +988,7 @@ fn parse_equipment_spec(vfs: &ModVfs, registry: &ModRegistry, alias: &str, root_
         .map(|_| super::jobs::FlightSpec::read(root_doc, root_path)).transpose()?;
     Ok(Some(EquipmentSpec {
         rebuke: Rebuke::read(vfs, registry, root_doc, root_path)?,
+        on_hit: WeaponHit::read(vfs, registry, root_doc, root_path)?,
         defenses: super::jobs::DefenseAction::read(root_doc)?,
         //可领用的主手靠职业标签识别。陷阱和怪物的内置部件使用各自骨架的动作。
         melee: if !roles.is_empty() && matches!(slot.as_str(), "mainhand" | "weapon") {
@@ -1076,16 +1081,6 @@ fn portal_cut_bounds(cutter: &Value) -> Option<(IVec2, IVec2)> {
         max = max.max(point(&rect["max"])?);
     }
     min.cmplt(max).all().then_some((min, max))
-}
-
-//读取碰撞区域的三维整数坐标。
-fn extract_ivec3(v: Option<&Value>) -> Option<IVec3> {
-    let obj = v?.as_object()?;
-    Some(IVec3::new(
-        obj.get("x").and_then(|x| x.as_i64())? as i32,
-        obj.get("y").and_then(|x| x.as_i64())? as i32,
-        obj.get("z").and_then(|x| x.as_i64())? as i32,
-    ))
 }
 
 //工位操作点需要整组碰撞盒的外边界。

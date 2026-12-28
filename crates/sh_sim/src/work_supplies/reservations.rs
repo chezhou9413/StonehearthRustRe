@@ -181,8 +181,8 @@ pub(super) fn begin_pickup(world: &mut GameWorld, i: usize, job: JobId, id: u32,
     if order.claims.is_empty() {
         let Some(recipe) = world.workshop_recipe(owner, job, &order.recipe_id) else { return false };
         let mut stock = WorkshopStock::for_batch(world, owner, &recipe.ingredients);
-        let Ok(batch) = world.local_inputs(&stock, start, &recipe.ingredients, Some(order)) else { return false };
-        let claims = stock.assign(world, start, &recipe.ingredients, batch);
+        let Ok(batch) = world.local_inputs(&stock, start, recipe, Some(order)) else { return false };
+        let claims = stock.assign(world, start, recipe, batch);
         if !reserve(world, owner, who, &claims) { return false; }
         world.workshops[job.index()].orders[idx].claims = claims;
         world.rev_world_state = world.rev_world_state.wrapping_add(1);

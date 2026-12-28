@@ -1,0 +1,5 @@
+{
+  "entity_data": {
+    "sh_core:on_hit": { "effect": "demoralize", "chance": 0.25, "minutes": 30, "fraction": 0.25 }
+  }
+}

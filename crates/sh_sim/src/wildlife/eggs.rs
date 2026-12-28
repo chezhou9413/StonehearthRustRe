@@ -101,6 +101,8 @@ impl GameWorld {
         for (id, point, rule, index, inactive, owner) in layers {
             let season_factor = match rule {
                 Output::Entity(p) => p.seasons[self.season as usize],
+                //野鸟按较长周期产蛋，入栏和放归时按剩余比例切换。
+                Output::Bird(_) if owner.is_none() && index.is_none() => products.wild_egg_interval_multiplier,
                 _ => 1.0,
             };
             if !self.wildlife.eggs.contains_key(&id) {

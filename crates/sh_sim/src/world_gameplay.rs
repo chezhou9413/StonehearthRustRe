@@ -636,7 +636,7 @@ impl GameWorld {
 
             //先完成本轮全体居民的治疗和恢复，再清理仍然耗尽意志的人。
             if self.citizens[i].is_incapacitated() {
-                if crate::survival_tasks::step_downed(self, i) { dead_indices.push(i); }
+                if self.citizens[i].golem.is_some() || crate::survival_tasks::step_downed(self, i) { dead_indices.push(i); }
                 continue;
             }
             if self.citizens[i].gear.deployed && self.citizens[i].pavise(self).is_none() {
@@ -662,7 +662,7 @@ impl GameWorld {
             //警戒时先赶往安全点，进入防区的平民留在旗帜附近自卫。
             let owner = c.owner;
             let town_safety = self.town(owner).safety.assigned(c.id);
-            let alert_militia = !is_soldier && town_safety.is_some_and(|center|
+            let alert_militia = !is_soldier && c.golem.is_none() && town_safety.is_some_and(|center|
                 in_order_area(center, safety_radius, true, c.pos, 0.0));
             //发怒的平民可就近迎敌，但不因此领到编队命令、攻城目标或值勤经验。
             let stance = if alert_militia { CombatStance::Aggressive } else { job_stance };
@@ -1327,8 +1327,9 @@ impl GameWorld {
                 continue;
             }
             let sand_damage = if m.buffs.sand_pulse_due(dt) { 0.025 * m.max_hp } else { 0.0 };
+            let bleeding = m.bleed_damage(dt);
             m.buffs.tick(dt, &self.resources);
-            m.hp -= sand_damage;
+            m.hp -= sand_damage + bleeding;
             if m.hp <= 0.0 { continue; }
             m.advance_gear_pulse(&self.resources, self.tick_count);
             let speed = m.tuning(data).map_or(0.0, |def| def.speed);

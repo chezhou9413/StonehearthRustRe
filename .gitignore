@@ -9,6 +9,7 @@
 /logs/
 /saves/
 /locales/*.json
+!/locales/sh_core-zh-CN.json
 *.shsave
 *.shsave.tmp
 *.smod

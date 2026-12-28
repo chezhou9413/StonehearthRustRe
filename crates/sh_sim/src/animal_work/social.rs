@@ -26,10 +26,11 @@ impl LivestockAnimal {
         })
     }
 
-    //进食需要循环，互动动作播放完后恢复待机。
+    //进食和睡眠使用动物骨架的持续动作，互动结束后恢复待机。
     pub fn animation(&self) -> Option<&'static str> {
         match self.activity {
             HerdAction::Eating => Some("eat"),
+            HerdAction::Sleeping { .. } => Some("sleep"),
             HerdAction::Chat { stage, .. } => stage.animation(),
             _ => None,
         }

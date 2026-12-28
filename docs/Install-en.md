@@ -1,24 +1,23 @@
-# Stonehearth Rust Playtest 0.1.24 for Windows x64
+# Stonehearth Rust Playtest 0.1.25 for Windows x64
 
-Use `StonehearthRustRe-0.1.24-win64-Setup.exe` to install or update the client and dedicated server. For mods, choose **one** of the following bundles. Check downloads against `SHA256SUMS.txt` with PowerShell's `Get-FileHash`.
+Use the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.25/StonehearthRustRe-0.1.25-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
 
-- `StonehearthRustRe-0.1.22-Mods-win64.zip` includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick and Prepare Carefully.
-- `StonehearthRustRe-0.1.22-Mods-Plus-DragonRider-win64.zip` includes all five mods plus Dragon Rider and its Windroost Isles map.
+The [six-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.25/StonehearthRustRe-0.1.25-Mods-Plus-DragonRider-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully and Dragon Rider with the Windroost Isles map. To verify a download, compare the SHA-256 from PowerShell's `Get-FileHash` with the digest for that file on the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.25).
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-To upgrade, run the 0.1.24 installer and choose **Update**. Update hosts, clients and dedicated servers together.
+To upgrade, run the 0.1.25 installer and choose **Update**. Update hosts, clients and dedicated servers together.
 
 1. Close the game and dedicated server. Back up the playtest's `saves` folder. **This build uses save format 14. Start a new town if upgrading from 0.1.21 or earlier. To continue a town saved in format 13 or earlier, use the matching older build and mods.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-For a portable installation without the setup wizard or ModSDK, extract `StonehearthRustRe-0.1.24-x86_64-pc-windows-gnullvm.zip` into a separate folder. If the game cannot locate Stonehearth, save [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.24/asset_paths.example.json) as `asset_paths.json` next to `StonehearthRustRe.exe` and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.25/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
-The Windows installer and portable build include [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
+The Windows installer includes [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
 ## Import Stonehearth blueprints
 
@@ -28,7 +27,7 @@ Find imported copies under **Custom**. They are saved in `saves/templates`. Dele
 
 ## Graphics and frame rate
 
-Windows defaults to Vulkan. Choose **Stonehearth Rust Playtest (DirectX 12)** in the Start menu to launch with DirectX 12. For a portable installation, run `.\StonehearthRustRe.exe --dx12` or `.\StonehearthRustRe.exe --vulkan` in PowerShell from the game folder. These flags apply only to the current launch.
+Windows defaults to Vulkan. Choose **Stonehearth Rust Playtest (DirectX 12)** in the Start menu to launch with DirectX 12. You can also run `.\StonehearthRustRe.exe --dx12` or `.\StonehearthRustRe.exe --vulkan` in PowerShell from the game folder. These flags apply only to the current launch.
 
 Save your preferred graphics API under **Settings → Graphics** and restart the game. The frame limit defaults to 120 FPS. Changes take effect when applied. **Uncapped** keeps VSync enabled.
 
@@ -44,7 +43,7 @@ If the connection times out, check your network and Windows manual proxy setting
 
 ## Optional mods
 
-**You can keep your 0.1.22 mod bundle.** Setup preserves installed mods. If you use an earlier version of ACE, choose one of the two bundles above and install it separately to update the data and DLL.
+**You can keep your 0.1.22 six-mod bundle.** Setup preserves installed mods. For a first installation or to update an older version of ACE, download the six-mod bundle and follow the steps below.
 
 1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully` and, for Dragon Rider, `windroost`.
 2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
@@ -54,6 +53,6 @@ If the connection times out, check your network and Windows manual proxy setting
 
 ## Multiplayer
 
-Use the same 0.1.24 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 44 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.25 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 45 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

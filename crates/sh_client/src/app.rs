@@ -42,7 +42,7 @@ use std::sync::{Arc, mpsc};
 use ironvoxel::loading::LoadTask;
 use std::time::{Duration, Instant};
 
-use glam::{IVec2, IVec3, Mat4, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use sh_assets::{AssetDatabase, AssetPaths};
 use sh_assets::building_template::{BrushCache, TowerLayout};
 use sh_net::{HostNetworkServer, RemoteClientSession};
@@ -974,18 +974,6 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
                 state.begin_furniture_drag(cursor, target);
             } else {
                 placement::submit(state, target);
-            }
-        }
-        ToolMode::Place => {
-            if let Some(hit) = state.hover_hit {
-                let target = hit.cell + hit.normal;
-                dispatch_player_command(
-                    state,
-                    PlayerCommand::PlaceStoneVoxel {
-                        cell: target.to_array(),
-                    },
-                );
-                state.audio.play_ui(SfxKind::DropWood);
             }
         }
     }
@@ -2823,11 +2811,6 @@ fn build_overlays(state: &RunningState, camp: Option<Result<crate::renderer::Cam
         let cell = hit.cell + hit.normal;
         if let Some(result) = camp {
             state.camp_overlays(cell, result, &mut overlays);
-        } else if state.tool == ToolMode::Place {
-            overlays.push(OverlayBox {
-                transform: Mat4::from_translation(cell.as_vec3()),
-                color: [0.35, 0.88, 1.0, 0.28],
-            });
         }
     }
 

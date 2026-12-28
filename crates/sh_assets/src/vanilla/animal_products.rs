@@ -21,6 +21,7 @@ pub use pasture::PastureProducts;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Sources {
+    wild_egg_interval_multiplier: f32,
     sheep: String,
     poyo: String,
     rabbit: String,
@@ -109,6 +110,7 @@ pub struct PetDiets {
 //同一只兔子在野外和牧场使用不同的产物表。
 #[derive(Debug, Clone, Serialize)]
 pub struct AnimalProducts {
+    pub wild_egg_interval_multiplier: f32,
     pub companions: Vec<Companion>,
     pub hunting: HuntCampaign,
     pub release_hours: f32,
@@ -206,6 +208,9 @@ impl AnimalProducts {
     //捕兽、狩猎和牧场共用合并后的动物实体，各自解析对应的收获组件。
     pub(super) fn load(reader: &TableReader<'_>, materials: &super::MaterialRegistry) -> Result<Self> {
         let src: Sources = reader.registry.definition(reader.vfs, "sh_core:animal_products")?;
+        if !src.wild_egg_interval_multiplier.is_finite() || src.wild_egg_interval_multiplier <= 0.0 {
+            return Err(AssetError::Definition("sh_core:animal_products 的野鸟产蛋周期倍率必须为正数".into()));
+        }
         let load = |uri: &str| reader.registry.load_merged_json(reader.vfs, uri);
         let pasture = |uri: &str, doc: &Value| product(reader, uri, &doc["components"]["stonehearth:resource_node"]);
         let hunt = |uri: &str, doc: &Value| HuntSpecies::read(reader, uri, doc);
@@ -235,6 +240,7 @@ impl AnimalProducts {
             (Species::Caribou, &src.caribou, &caribou),
         ];
         Ok(Self {
+            wild_egg_interval_multiplier: src.wild_egg_interval_multiplier,
             companions: companions(reader, &wild)?,
             hunting: HuntCampaign::load(reader, &src, &wild)?,
             release_hours: load("stonehearth:buffs:despawn:after_day")?["duration"].as_str()

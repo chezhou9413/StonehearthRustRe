@@ -53,8 +53,11 @@ impl RunningState {
         let b = match self.tool {
             ToolMode::Farm => {
                 let cell = start + IVec3::Y;
-                if self.ui_state.farm_underground && !self.world.farm_cell(cell)? { return None; }
-                self.world.farm_layout_endpoint(cell, b, self.ui_state.farm_layout, self.ui_state.farm_rotated)?
+                let underground = self.world.farm_cell(cell)?;
+                if self.ui_state.farm_underground && !underground { return None; }
+                //园林需要多格才能成片，起笔前先标出第一格。
+                if self.drag_start_cell.is_none() && !underground { a }
+                else { self.world.farm_layout_endpoint(cell, b, self.ui_state.farm_layout, self.ui_state.farm_rotated)? }
             }
             ToolMode::Stockpile => self.world.stockpile_endpoint(start + IVec3::Y, b)?,
             _ => b,

@@ -247,7 +247,7 @@ impl RunningState {
             ToolMode::BuildPaint | ToolMode::BuildEyedropper => "paint",
             ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_) | ToolMode::MoveCampProp(_)
             | ToolMode::BuildFixture | ToolMode::BuildPortal => "decor",
-            ToolMode::Place | ToolMode::BuildBlocks => "block",
+            ToolMode::BuildBlocks => "block",
         }
     }
 }

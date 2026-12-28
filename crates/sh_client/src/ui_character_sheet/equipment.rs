@@ -66,6 +66,7 @@ fn equipped_tooltip(ui: &mut Ui, world: &GameWorld, slot: GearSlot, it: &GearSlo
     ui.label(RichText::new(item::description(it.quality, world.maker_name(it.maker)))
         .size(12.5).color(q_color));
 
+    if let Some(gear) = &world.resources.get(it.resource).meta.equipment { item::weapon_effects(ui, gear); }
     let mut bonuses = Vec::new();
     let (stat, value) = if slot == GearSlot::MainHand { (lang::tr("ui.character_sheet.attack_2"), it.atk) } else { (lang::tr("ui.character_sheet.defense_2"), it.def) };
     if value > 0.0 {

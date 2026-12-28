@@ -133,14 +133,14 @@ impl GameWorld {
 
     //订单页、派工、取料共用这份分配结果，缺少量按配方原顺序返回。
     pub fn ingredient_shortages(&self, owner: u8, ings: &[ResolvedIngredient], order: Option<&CraftOrder>, stock: &[u32]) -> Vec<u32> {
-        self.distribute_inputs(owner, ings, order, stock, Scope::Batch, 1, &mut PlanInputs::default()).0
+        self.distribute_inputs(owner, ings, order, stock, Scope::Batch, 1, &mut PlanInputs::default(), None).0
     }
 
     //合并多批的需求再分配，已领和正在领取的物品只抵扣一次。
     pub fn batch_shortages(
         &self, owner: u8, ings: &[ResolvedIngredient], order: Option<&CraftOrder>, stock: &[u32], batches: u32,
     ) -> Vec<u32> {
-        self.distribute_inputs(owner, ings, order, stock, Scope::Order, batches, &mut PlanInputs::default()).0
+        self.distribute_inputs(owner, ings, order, stock, Scope::Order, batches, &mut PlanInputs::default(), None).0
     }
 
     //配方卡显示候选原料的合计库存，实际可做批数还需排除不同原料之间的重叠。
@@ -171,13 +171,14 @@ impl GameWorld {
 
     //从工匠实际能到达的货位配齐本批。
     pub(super) fn local_inputs(
-        &self, stock: &super::WorkshopStock, start: glam::IVec3, ings: &[ResolvedIngredient],
+        &self, stock: &super::WorkshopStock, start: glam::IVec3, recipe: &crate::ResolvedRecipe,
         order: Option<&CraftOrder>,
     ) -> Result<Batch, super::pickup::Shortage> {
+        let ings = &recipe.ingredients;
         let region = self.topology.region_of(start);
         let area = stock.area(self, region, ings);
         let (missing, allocation) = self.distribute_inputs(stock.owner, ings, order, &area.units,
-            Scope::Batch, 1, &mut PlanInputs::default());
+            Scope::Batch, 1, &mut PlanInputs::default(), Some(&recipe.id));
         if let Some(row) = missing.iter().position(|&n| n > 0) {
             let offer = allocation.blocked_source(ings, row, &area.blocked);
             return Err(super::pickup::Shortage { row, shortage: missing[row], offer });
@@ -191,7 +192,7 @@ impl GameWorld {
         stock: &mut [u32], reserves: &mut PlanInputs, batches: u32,
         mut claimed: impl FnMut(ResourceId, u32),
     ) -> Vec<u32> {
-        let (missing, allocation) = self.distribute_inputs(owner, ings, order, stock, Scope::Order, batches, reserves);
+        let (missing, allocation) = self.distribute_inputs(owner, ings, order, stock, Scope::Order, batches, reserves, None);
         for (kind, amount) in allocation.used {
             stock[kind.0 as usize] -= amount;
             claimed(kind, stock[kind.0 as usize]);
@@ -202,8 +203,10 @@ impl GameWorld {
     //派工、材料提示和多级备料使用相同的候选分配，已经备好和已预约的部分都不再重复占用库存。
     fn distribute_inputs<'s>(
         &self, owner: u8, ings: &[ResolvedIngredient], order: Option<&CraftOrder>, stock: &'s [u32],
-        scope: Scope, batches: u32, reserves: &mut PlanInputs,
+        scope: Scope, batches: u32, reserves: &mut PlanInputs, recipe: Option<&str>,
     ) -> (Vec<u32>, Allocation<'s>) {
+        let preferences = recipe.or_else(|| order.map(|o| o.recipe_id.as_str()))
+            .and_then(|id| self.town(owner).ingredient_preferences.get(id));
         let mut allocation = Allocation { stock, used: HashMap::new(), rows: vec![Vec::new(); ings.len()] };
         let mut missing: Vec<_> = ings.iter().map(|ing| ing.amount.saturating_mul(batches)).collect();
         if let Some(order) = order { self.credit_inputs(order, scope, &mut missing); }
@@ -230,7 +233,9 @@ impl GameWorld {
                     if needed == 0 { break; }
                 }
             }
-            for &kind in options {
+            //先取首选材料，余量不足时沿配方顺序补齐，仍为其他行保留唯一原料。
+            let first = preferences.and_then(|rows| rows.get(&row)).copied().filter(|id| options.contains(id));
+            for kind in first.into_iter().chain(options.iter().copied().filter(|&id| Some(id) != first)) {
                 let free = allocation.free(kind);
                 let n = if prefer { reserves.specific.pick(kind, free, *need, &mut needed) } else { free.min(*need) };
                 if n == 0 { continue; }

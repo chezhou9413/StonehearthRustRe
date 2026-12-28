@@ -1,0 +1,5 @@
+{
+  "entity_data": {
+    "sh_core:on_hit": { "effect": "bleed", "chance": 0.25, "minutes": 24, "fraction": 0.06 }
+  }
+}

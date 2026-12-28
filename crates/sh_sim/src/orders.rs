@@ -170,8 +170,13 @@ impl GameWorld {
                     target: Some(crate::combat::CombatTarget::Wildlife { id: current, .. }), ..
                 } if current == id) { return; }
         }
-        //换令只更新护送者归队后的目标，伤员交接前继续救援。
-        if matches!(c.task, CitizenTask::Rescue { .. }) { return; }
+        //明确的行军命令允许原地放下伤员，其他换令保留护送。
+        if matches!(c.task, CitizenTask::Rescue { .. }) {
+            if matches!(order, PartyOrder::Move(_)) {
+                crate::scheduler::interrupt_citizen_task(self, i, false);
+            }
+            return;
+        }
         //进攻和驻防不抢占战地治疗，新防区在选位时生效。强制行军和撤令仍会中断任务。
         if matches!(c.task, CitizenTask::ClericCare { .. } | CitizenTask::HealPatient { magic: true, .. })
             && !matches!(order, PartyOrder::Move(_) | PartyOrder::None) { return; }

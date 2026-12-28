@@ -150,7 +150,9 @@ impl GameWorld {
         let mut deaths = false;
         for a in &mut self.livestock {
             if (a.climate.is_none() && check.is_none()) || a.is_egg(&self.resources) { continue; }
-            if let Some(new) = check && !self.terrain.has_roof(Vec3::from_array(a.pos).floor().as_ivec3()) {
+            //牧场寝具提供保暖，其他天气仍按实际顶棚判定。
+            if let Some(new) = check && !(new.rank < 0 && a.has_warm_bed())
+                && !self.terrain.has_roof(Vec3::from_array(a.pos).floor().as_ivec3()) {
                 if a.climate.is_none_or(|old| old.rank != new.rank) {
                     a.climate_pulse = if new.immediate { 0.0 } else { new.pulse };
                 }

@@ -292,8 +292,7 @@ fn read_trial(campaign: &GmCampaignDef, scene: &str, tier: u64, upgrade: &Value,
         let valid = match need {
             TrialNeed::Happiness { min_citizens: Population::All(scope), .. } => scope == "all",
             TrialNeed::GiveMaterial { material, keep_items, .. } => *keep_items && material == "prepared_food",
-            TrialNeed::GiveItem { uri, keep_items, .. } => *keep_items && resources.find(uri)
-                .is_some_and(|id| resources.get(id).meta.shop_sellable),
+            TrialNeed::GiveItem { uri, count, keep_items } => *keep_items && *count > 0 && resources.find(uri).is_some(),
             TrialNeed::HaveItemQuality { quality, .. } => {
                 (1..=4).contains(quality) && minimum_quality.replace(*quality).is_none()
             }

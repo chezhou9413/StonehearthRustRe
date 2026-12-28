@@ -1,4 +1,4 @@
-use super::{extract_ivec3, collision_regions, region_bounds, extract_vec3};
+use super::{collision_regions, region_bounds, extract_vec3};
 use glam::{IVec3, Vec3};
 use serde_json::Value;
 
@@ -7,6 +7,7 @@ use serde_json::Value;
 pub struct WorkshopSpec {
     pub job_alias: String,
     pub work_from_back: bool,
+    pub step_over_rim: bool,
     //保留相邻区域的分组，只有恰好两格宽的区域需要居中。
     pub stands: Vec<Vec<IVec3>>,
     pub drop_offset: Option<Vec3>,
@@ -20,13 +21,17 @@ impl WorkshopSpec {
     pub(super) fn read(doc: &Value, collision: (IVec3, IVec3)) -> Option<Self> {
         let c = &doc["components"];
         let workshop = &c["stonehearth:workshop"];
+        let destination = &c["destination"];
+        let center = destination["adjacency_flags"].as_array().is_some_and(|s| s.iter().any(|v| v == "center"));
         let path = |v: &Value| v.as_str().map(|s| s.trim_start_matches('/').to_owned());
         Some(Self {
             job_alias: workshop["job_alias"].as_str()?.to_owned(),
             //只有背面开放而正面封闭的工位用工作侧标注朝向。
             work_from_back: c["destination"]["adjacency_flags"].as_array().is_some_and(|sides|
                 sides.iter().any(|v| v == "back") && !sides.iter().any(|v| v == "front")),
-            stands: work_positions(&c["destination"], collision),
+            //踩踏桶要跨过一格高的桶沿，普通工位的台面仍然禁止通行。
+            step_over_rim: center && collision.0.y == 0 && collision.1.y == 1,
+            stands: work_positions(destination, collision, center),
             drop_offset: extract_vec3(doc.pointer("/entity_data/stonehearth:table/drop_offset")),
             //燃料驱动的工位把待机动作放在消耗组件里，预览和实际摆放共用这条轨道。
             idle_effect: path(&c["effect_list"]["default"]).or_else(|| {
@@ -38,23 +43,18 @@ impl WorkshopSpec {
     }
 }
 
-//陶窑等设备直接指定站位，其余按允许的朝向沿操作区外缘取格。
-fn work_positions(destination: &Value, collision: (IVec3, IVec3)) -> Vec<Vec<IVec3>> {
+//明确指定的相邻区优先，中心站位只取实际操作区域，不填平区域之间的空隙。
+fn work_positions(destination: &Value, collision: (IVec3, IVec3), center: bool) -> Vec<Vec<IVec3>> {
     let mut cells = Vec::new();
-    if let Some(regions) = destination["adjacent"].as_array() {
-        for r in regions {
-            let (Some(min), Some(max)) = (extract_ivec3(r.get("min")), extract_ivec3(r.get("max"))) else { continue };
-            let mut region = Vec::new();
-            for x in min.x..max.x {
-                for z in min.z..max.z {
-                    region.push(IVec3::new(x, min.y, z));
-                }
-            }
-            cells.push(region);
+    let adjacent = destination["adjacent"].is_array();
+    let regions = collision_regions(destination.get(if adjacent { "adjacent" } else { "region" }));
+    if adjacent || center {
+        for &(min, max) in &regions {
+            cells.push((min.x..max.x).flat_map(|x| (min.z..max.z).map(move |z| IVec3::new(x, min.y, z))).collect());
         }
-        return cells;
+        if adjacent { return cells; }
     }
-    let (min, max) = region_bounds(&collision_regions(destination.get("region"))).unwrap_or(collision);
+    let (min, max) = region_bounds(&regions).unwrap_or(collision);
     let allows = |side: &str| destination["adjacency_flags"].as_array()
         .is_none_or(|sides| sides.iter().any(|v| v == side));
     for (side, z) in [("front", min.z - 1), ("back", max.z)] {

@@ -5,6 +5,43 @@ use crate::vanilla::{constants::parse_duration_minutes, jobs::parse_modifier};
 use crate::vfs::ModVfs;
 use serde_json::Value;
 
+//物品说明和实际命中共用强度与持续时间。流血强度指整个周期扣除的生命上限比例。
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HitEffect { Hamstring, Bleed, Demoralize }
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub struct WeaponHit {
+    pub effect: HitEffect,
+    pub chance: f32,
+    pub minutes: f32,
+    pub fraction: f32,
+}
+
+impl WeaponHit {
+    //优先采纳武器显式引用的断筋等级，本体武器从核心定义读取。
+    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Result<Option<Self>> {
+        let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.weapons_hit_deficit_field_invalid",
+            &[format_args!("{path}"), format_args!("{key}")]));
+        let hit = if let Some(entry) = doc.pointer("/entity_data/stonehearth:buffs/inflictable_debuffs/hamstrung") {
+            let name = entry["uri"].as_str().ok_or_else(|| invalid("hamstrung.uri"))?;
+            let buff = registry.load_merged_json(vfs, name)?;
+            let speed = parse_modifier(&buff["modifiers"], name, "speed", "multiply")?.ok_or_else(|| invalid("speed"))?;
+            Self {
+                effect: HitEffect::Hamstring,
+                chance: entry["chance"].as_f64().ok_or_else(|| invalid("chance"))? as f32,
+                minutes: buff["duration"].as_str().and_then(parse_duration_minutes).ok_or_else(|| invalid("duration"))?,
+                fraction: 1.0 - speed,
+            }
+        } else if let Some(rule) = doc.pointer("/entity_data/sh_core:on_hit") {
+            serde_json::from_value(rule.clone()).map_err(|e| invalid(&e.to_string()))?
+        } else { return Ok(None) };
+        if !(0.0..=1.0).contains(&hit.chance) || !(0.0..=1.0).contains(&hit.fraction)
+            || !hit.minutes.is_finite() || hit.minutes <= 0.0 { return Err(invalid("on_hit")); }
+        Ok(Some(hit))
+    }
+}
+
 //主手命中时施加的勇气和受治疗倍率，按实际物品保留各等级的图标和适用对象。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Rebuke {

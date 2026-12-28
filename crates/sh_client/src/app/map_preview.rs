@@ -158,7 +158,7 @@ impl RunningState {
             }
         }
         let options = self.settings.zone_visibility;
-        let overview = self.ui_state.open_submenu == Some(StartSubMenu::Zone)
+        let overview = mining_view || self.ui_state.open_submenu == Some(StartSubMenu::Zone)
             || matches!(self.tool, ToolMode::Stockpile | ToolMode::Farm | ToolMode::ZonePasture | ToolMode::ZoneTrapping
                 | ToolMode::MineTunnel | ToolMode::MineCustom)
             || self.tool == ToolMode::Select && matches!(self.selected, Some(SelectedTarget::StockpileZone(_)
@@ -233,7 +233,7 @@ impl RunningState {
             for request in &self.pending_placements { request.draw(&mut marks, &self.world); }
         }
         //搭梯和划区只透显矿道轮廓，保留墙面供梯子拾取。
-        let show_mines = overview || mining_view || self.tool == ToolMode::BuildLadder;
+        let show_mines = overview || self.tool == ToolMode::BuildLadder;
         scene.mining_shells.draw(&mut marks, &self.world.mining_zones, &frustum, clip, show_mines,
             |id| options.mining || show_mines || highlighted(SelectedTarget::MiningZone(id)));
 
@@ -335,7 +335,8 @@ impl RunningState {
                     Paint::designation(map_marks::FARM, 255),
                     |_, _| Some(area.min.y + 1),
                 );
-                if let Some(shape) = self.world.crops.layouts.get(self.ui_state.farm_layout as usize)
+                if self.drag_start_cell.is_some()
+                    && let Some(shape) = self.world.crops.layouts.get(self.ui_state.farm_layout as usize)
                     && self.world.terrain.surface_y(min.x, min.y) == Some(area.min.y) {
                     let size = max - min + IVec2::ONE;
                     map_marks::zone_preview(&mut marks, min, max, Paint::new([196, 255, 116], 95, 218, 0.1),

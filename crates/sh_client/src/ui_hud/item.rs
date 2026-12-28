@@ -15,6 +15,27 @@ pub(crate) fn equipment_stats(ui: &mut Ui, def: &sh_assets::defs::ResourceDef) {
     if gear.projectile.is_some() && gear.range > 0.0 {
         ui.label(sh_assets::i18n::trf("ui.character_sheet.base_range", &[format_args!("{}", gear.range)]));
     }
+    weapon_effects(ui, gear);
+}
+
+//装备栏和库存共用主手命中说明，百分比按实际生效幅度显示。
+pub(crate) fn weapon_effects(ui: &mut Ui, gear: &sh_assets::vanilla::items::EquipmentSpec) {
+    use sh_assets::vanilla::items::HitEffect;
+    use sh_assets::i18n::trf;
+    if let Some(hit) = gear.on_hit {
+        let key = match hit.effect {
+            HitEffect::Hamstring => "sim.buffs.hamstring_hit",
+            HitEffect::Bleed => "sim.buffs.bleeding_hit",
+            HitEffect::Demoralize => "sim.buffs.morale_hit",
+        };
+        ui.colored_label(Color32::LIGHT_YELLOW, trf(key, &[format_args!("{:.0}", 100.0 * hit.chance),
+            format_args!("{}", hit.minutes), format_args!("{:.0}", hit.fraction * 100.0)]));
+    }
+    if let Some(hit) = &gear.rebuke {
+        ui.colored_label(Color32::LIGHT_YELLOW, trf("sim.buffs.rebuke_hit", &[format_args!("{:.0}", 100.0 * hit.chance),
+            format_args!("{}", hit.minutes), format_args!("{:.0}", 100.0 * (1.0 - hit.courage)),
+            format_args!("{:.0}", 100.0 * (1.0 - hit.healing))]));
+    }
 }
 
 //装备、库存和选中框共用品质颜色。

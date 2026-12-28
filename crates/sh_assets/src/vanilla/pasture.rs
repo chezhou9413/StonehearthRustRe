@@ -8,6 +8,47 @@ use crate::manifest::ModRegistry;
 use crate::palette::BiomeKind;
 use crate::vfs::ModVfs;
 
+//牧场寝具和各成长阶段使用相同的体型标记。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum PastureSize {
+    Small,
+    Large,
+}
+
+impl PastureSize {
+    //未标记体型的动物不参与寝具分配。
+    pub(super) fn read(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "small" => Some(Self::Small),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+}
+
+//落地寝具可直接走入，挂在墙上的小型寝具还允许从下方的操作区进入。
+#[derive(Debug, Clone)]
+pub struct PastureBed {
+    pub size: PastureSize,
+    pub access: Vec<glam::IVec3>,
+}
+
+impl PastureBed {
+    //按实体定义预先展开所有可接近寝具的格子，摆放后再随家具旋转。
+    pub(super) fn read(doc: &Value) -> Option<Self> {
+        let size = PastureSize::read(&doc["entity_data"]["stonehearth_ace:pasture_bed"]["size"])?;
+        let mut access = Vec::new();
+        for (lo, hi) in items::collision_regions(doc.pointer("/components/destination/region")) {
+            for y in lo.y..hi.y {
+                for z in lo.z..hi.z {
+                    access.extend((lo.x..hi.x).map(|x| glam::IVec3::new(x, y, z)));
+                }
+            }
+        }
+        Some(Self { size, access })
+    }
+}
+
 //牧场从繁育实体开始，按进化顺序走到本栏的成畜。
 #[derive(Debug, Clone, Serialize)]
 pub struct Stages {
@@ -58,6 +99,7 @@ impl Model {
 //移动、取食、受饿和繁育读取当前成长阶段的属性。
 #[derive(Debug, Clone, Serialize)]
 pub struct AnimalStats {
+    pub size: Option<PastureSize>,
     pub health: u8,
     pub speed: f32,
     pub reproduction_rate: Option<f32>,
@@ -203,6 +245,7 @@ impl AnimalStats {
             None => full,
         };
         let stats = Self {
+            size: PastureSize::read(&doc["entity_data"]["stonehearth:pasture_animal"]["size"]),
             health: attr["max_health"]["value"].as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(invalid)?,
             speed: number(&attr["speed"]["value"])?,
             reproduction_rate: attr.get("reproduction_rate_multiplier").map(|a| {

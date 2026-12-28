@@ -71,11 +71,9 @@ impl PlacedFurniture {
             }
         } else if spec.is_some_and(|s| s.is_portal) {
             self.sync_door(terrain, catalog, present);
-        } else if self.blocks_walk {
-            let mut apply = |lo, hi| {
-                if present { terrain.add_collision_box(self.cell + lo, self.cell + hi); }
-                else { terrain.remove_collision_box(self.cell + lo, self.cell + hi); }
-            };
+        } else if self.blocks_walk && spec.is_none_or(|s| s.pasture_bed.is_none()) {
+            let step = spec.and_then(|s| s.workshop.as_ref()).is_some_and(|w| w.step_over_rim);
+            let mut apply = |lo, hi| terrain.update_collision_box(self.cell + lo, self.cell + hi, present, false, step);
             if let Some(s) = spec {
                 for (lo, hi) in s.rotated_regions(degrees(self.yaw)) { apply(lo, hi); }
             } else {
@@ -86,7 +84,7 @@ impl PlacedFurniture {
 
     //原位转向或短距离搬迁只扣除该实体已登记的阻挡次数。
     fn occupied_count(&self, spec: &FurnitureSpec, p: IVec3) -> usize {
-        if !self.built || !(if spec.is_portal { spec.door.is_some() && self.locked } else { self.blocks_walk }) {
+        if !self.built || !(if spec.is_portal { spec.door.is_some() && self.locked } else { self.blocks_walk && spec.pasture_bed.is_none() }) {
             return 0;
         }
         let q = p - self.cell;

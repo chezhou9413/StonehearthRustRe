@@ -6,6 +6,7 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u
     let c = &world.citizens[i];
     if c.is_incapacitated()
         || c.hp <= 0.0 || c.golem.is_some() || world.is_child(c)
+        || matches!(world.current_order(c).0, crate::PartyOrder::Move(_))
         || !emergency && (c.conversation.is_some() || c.carrying.is_some()
             || c.carrying_reserve.is_some() || !c.backpack.is_empty() || c.placing_fixture()
             || world.current_order(c).0 != crate::PartyOrder::None)
@@ -35,7 +36,7 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u
         | CitizenTask::Planter(_) | CitizenTask::Activity(_) | CitizenTask::Alter(_) | CitizenTask::AnimalWork(_)
         | CitizenTask::Fertilize(_) | CitizenTask::ModWork { .. } | CitizenTask::LightFire(_)
         | CitizenTask::TrapPatrol { .. } | CitizenTask::RepairSiege { .. } | CitizenTask::TendPasture { .. }
-        | CitizenTask::MoveTo | CitizenTask::Dance { .. } | CitizenTask::PetChat { .. }
+        | CitizenTask::Dance { .. } | CitizenTask::PetChat { .. }
         | CitizenTask::Pray { .. } | CitizenTask::Celebrate { .. } | CitizenTask::VictoryParty { .. }
             if emergency => Some(2),
         CitizenTask::ConsumeNeed(_) | CitizenTask::SeekFood { .. } | CitizenTask::Eat { .. } if emergency => Some(3),
@@ -52,7 +53,7 @@ pub(crate) fn dispatch_care(world: &mut GameWorld, medical: bool) {
     let mut transfers = Vec::new();
     let resting = if medical { medicine::bedside_patients(world) } else { Vec::new() };
     for (j, p) in world.citizens.iter().enumerate() {
-        if !p.is_incapacitated() || p.rescue_reserved_by.is_some() || !p.rescue_requested { continue; }
+        if p.golem.is_some() || !p.is_incapacitated() || p.rescue_reserved_by.is_some() || !p.rescue_requested { continue; }
         if p.recuperating_on_ground {
             if medical { transfers.push((j, p.guts, p.id)); }
         } else if recovery_bed(world, j).is_none() {

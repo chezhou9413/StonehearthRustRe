@@ -122,6 +122,7 @@ impl GameWorld {
             let Some(order) = &mut self.citizens[i].promotion_order else { continue };
             order.retry_at = retry_at;
             let job = order.job;
+            if self.promotion_requirement(&self.citizens[i], job).is_some_and(|rule| !rule.met()) { continue; }
             match self.promotion_qualification(&self.citizens[i], job) {
                 Ok(Some(kind)) => {
                     *budget -= 1;

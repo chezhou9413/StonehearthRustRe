@@ -240,11 +240,17 @@ impl GameWorld {
         let damage = self.damage_after_armor(base * hit.damage, self.hostiles[j].armor * (1.0 - pierce), hit.minimum);
         let taunt = hit.taunt_chance >= 1.0 || (hit.taunt_chance > 0.0 && self.next_rand_f32() < hit.taunt_chance);
         let damage = self.monster_hit(j, attacker, sh_assets::native::abi::HIT_MELEE, damage);
-        if hit.damage > 0.0 && self.hostiles[j].hp > 0.0
+        if damage > 0.0 && self.hostiles[j].hp > 0.0
             && let Some(weapon) = self.citizens[i].gear.slot(GearSlot::MainHand).map(|item| item.resource)
-            && self.resources.get(weapon).meta.equipment.as_ref().is_some_and(|item| item.rebuke.is_some()) {
-            let roll = self.next_rand_f32();
-            self.hostiles[j].rebuke_on_hit(&self.resources, attacker, weapon, roll);
+            && let Some(item) = &self.resources.get(weapon).meta.equipment {
+            let effect = item.on_hit;
+            if item.rebuke.is_some() {
+                let roll = self.next_rand_f32();
+                self.hostiles[j].rebuke_on_hit(&self.resources, attacker, weapon, roll);
+            }
+            if let Some(rule) = effect && self.next_rand_f32() < rule.chance {
+                self.hostiles[j].weapon_hit_effect(&self.resources, attacker, rule);
+            }
         }
         let m = &mut self.hostiles[j];
         if m.hp > 0.0 && taunt {
