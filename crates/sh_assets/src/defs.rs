@@ -15,6 +15,8 @@ use crate::vanilla::treasure::{LootTable, TableReader};
 use crate::vfs::ModVfs;
 
 mod fields;
+mod continuity;
+pub(crate) use continuity::Identities;
 mod pollination;
 mod fertilizer;
 pub use fertilizer::Fertilizer;
@@ -93,7 +95,9 @@ pub struct ResourceCatalog {
     pub habitats: crate::habitats::Catalog,
     pub abilities: crate::abilities::Catalog,
     pub creatures: crate::vanilla::monsters_gm::Creatures,
+    pub modifiers: crate::modifiers::Modifiers,
     pub definition_stamp: u64,
+    pub(crate) identities: Identities,
     pub active_mods: Vec<crate::mod_manager::ModVersion>,
     pub event_rules: crate::event_rules::RuleBook,
     pub settlement_events: Vec<crate::settlement_events::EventNode>,
@@ -121,7 +125,7 @@ impl ResourceCatalog {
         registry: &ModRegistry,
         materials: &mut MaterialRegistry,
     ) -> crate::error::Result<Self> {
-        build_unified_resources(vfs, registry, materials)
+        build_unified_resources(vfs, registry, materials, &[])
     }
 
     //合并编译后的实物目录与派工规则，供模拟和客户端共用。
@@ -174,7 +178,9 @@ impl ResourceCatalog {
             habitats: Default::default(),
             abilities: Default::default(),
             creatures: Default::default(),
+            modifiers: Default::default(),
             definition_stamp: 0,
+            identities: Identities::default(),
             active_mods: Vec::new(),
             settlement_events: Vec::new(),
             event_rules: Default::default(),
@@ -191,6 +197,26 @@ impl ResourceCatalog {
             .get(key_or_uri)
             .or_else(|| self.uri_to_id.get(key_or_uri))
             .copied()
+    }
+
+    //物品顺序仅随档案和本次连接传递，不写入用户的模组配置。
+    pub fn item_order(&self) -> Vec<String> {
+        self.items.iter().map(|d| d.uri.clone()).collect()
+    }
+
+    //联机对端只允许提供本地物品集合的排列，不能添加路径或启用模组。
+    pub fn verify_peer_order(&self, order: &[String]) -> Result<(), String> {
+        if order.len() != self.len() {
+            return Err(format!("联机物品数不同，本地 {}，房主 {}", self.len(), order.len()));
+        }
+        let mut seen = vec![false; self.len()];
+        for uri in order {
+            let id = self.uri_to_id.get(uri).ok_or_else(|| format!("本地缺少房主物品 {uri}"))?;
+            if std::mem::replace(&mut seen[id.0 as usize], true) {
+                return Err(format!("房主物品目录重复，{uri}"));
+            }
+        }
+        Ok(())
     }
 
     pub fn ids(&self) -> impl Iterator<Item = ResourceId> {
@@ -313,6 +339,7 @@ pub struct Underfarm {
 //存档和联机共用目录身份检查，已生成的宝箱还引用营地和财富门槛。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CatalogKeys {
+    identities: Identities,
     building_materials: Vec<(String, ResourceId, u32, Vec<ResourceId>)>,
     storage_filters: Vec<Vec<String>>,
     mechanical: crate::mechanical::Catalog,
@@ -371,6 +398,7 @@ impl CatalogKeys {
     //同时保留短键和完整 URI，防止同名物品被另一个模组替换。
     pub fn capture(resources: &ResourceCatalog, crops: &CropCatalog) -> Self {
         Self {
+            identities: resources.identities.clone(),
             building_materials: resources.vanilla.iter().flat_map(|v| &v.construction.rules)
                 .map(|r| (r.tag.clone(), r.id, r.stacks, r.candidates.clone())).collect(),
             storage_filters: storage_filters(resources).map(|list| list.cloned().collect()).collect(),
@@ -409,15 +437,27 @@ impl CatalogKeys {
 
     //只为第一个差异拼接说明，目录一致时不分配字符串。
     pub fn check(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<(), String> {
-        let building = resources.vanilla.iter().flat_map(|v| &v.construction.rules)
-            .map(|r| (&r.tag, r.id, r.stacks, &r.candidates));
-        if !self.building_materials.iter().map(|(tag, id, n, ids)| (tag, *id, *n, ids)).eq(building) {
+        self.compare(resources, crops, false)
+    }
+
+    //只有本地新格式存档允许在末尾追加项目，联机和热重载继续严格匹配。
+    pub fn check_save(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<(), String> {
+        self.compare(resources, crops, self.resources.len() < resources.len())
+    }
+
+    fn compare(&self, resources: &ResourceCatalog, crops: &CropCatalog, append: bool) -> Result<(), String> {
+        self.check_identities(resources)?;
+        let old = |id: ResourceId| !append || usize::from(id.0) < self.resources.len();
+        let mut building = resources.vanilla.iter().flat_map(|v| &v.construction.rules);
+        if self.building_materials.iter().any(|(tag, id, n, ids)| building.next().is_none_or(|r| {
+            *tag != r.tag || *id != r.id || *n != r.stacks || ids.iter().ne(r.candidates.iter().filter(|id| old(**id)))
+        })) || building.next().is_some() {
             return Err(lang::tr("assets.defs.inconsistencies_labels_sequences_number_cells").into());
         }
         if self.mechanical != resources.mechanical {
             return Err(lang::tr("assets.defs.mechanical_port_power_automatic_production").into());
         }
-        if self.encounters != resources.encounters {
+        if self.encounters != resources.encounters && !(append && self.compatible_shops(resources)) {
             return Err(lang::tr("assets.defs.model_merchants_commissioning_changed_please").into());
         }
         if !self.biomes.iter().map(|(id, c)| (id, c)).eq(resources.biomes.iter().map(|b| (&b.id, &b.kind.climate))) {
@@ -434,7 +474,7 @@ impl CatalogKeys {
         if self.map_stamp != resources.native.map_stamp(&resources.map_options) {
             return Err(lang::tr("assets.defs.map_options_generators_have_changed").into());
         }
-        if self.fuels != resources.fuels { return Err(lang::tr("assets.defs.inconsistencies_definition_post_fuel_restore").into()); }
+        if self.fuels != resources.fuels && !(append && self.compatible_fuels(resources)) { return Err(lang::tr("assets.defs.inconsistencies_definition_post_fuel_restore").into()); }
         let mut lists = storage_filters(resources);
         if self.storage_filters.iter().any(|tags| lists.next().is_none_or(|list| list.ne(tags))) || lists.next().is_some() {
             return Err(lang::tr("assets.defs.storage_filter_order").into());
@@ -476,8 +516,11 @@ impl CatalogKeys {
         if self.occupations.iter().ne(resources.vanilla.iter().flat_map(|v| &v.jobs.extensions)) {
             return Err(lang::tr("assets.defs.please_restore_same_definition_occupation").to_owned());
         }
-        check_order(lang::tr("assets.defs.items"), &self.resources, resources.items.iter().map(|r| (&r.key, &r.uri)))?;
-        if self.treasures.iter().copied().ne(resources.items.iter().filter(|r| r.meta.open_loot).map(|r| r.id))
+        if !append {
+            check_order(lang::tr("assets.defs.items"), &self.resources, resources.items.iter().map(|r| (&r.key, &r.uri)))?;
+            if self.identities != resources.identities { return Err("扩展单位目录不一致".into()); }
+        }
+        if self.treasures.iter().copied().ne(resources.items.iter().filter(|r| old(r.id) && r.meta.open_loot).map(|r| r.id))
             || self.camp_tiers.iter().map(|(key, n, uri)| (key.as_str(), *n, uri.as_str())).ne(camp_tiers(resources))
         {
             return Err(lang::tr("assets.defs.retrievable_treasure_camp_reward_slot").to_owned());
@@ -486,7 +529,7 @@ impl CatalogKeys {
             return Err(lang::tr("assets.defs.change_species_order_grounding_plant").to_owned());
         }
         //工种决定已部署实体的骨架和可执行任务，重载时不能沿用旧工种的进行中任务。
-        if self.golems.iter().copied().ne(resources.items.iter().filter_map(|r| Some((r.id, r.meta.golem?.job)))) {
+        if self.golems.iter().copied().ne(resources.items.iter().filter(|r| old(r.id)).filter_map(|r| Some((r.id, r.meta.golem?.job)))) {
             return Err(lang::tr("assets.defs.changes_object_identification_type_work").to_owned());
         }
         check_order(lang::tr("assets.defs.crops"), &self.crops, crops.items.iter().map(|c| (&c.key, &c.uri)))?;

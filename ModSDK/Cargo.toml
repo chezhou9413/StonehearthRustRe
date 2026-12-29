@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["gunner", "sh_mod_api"]
+members = ["gunner", "sh_mod_api", "sh_inspector", "api13_probe", "sh_caves", "sh_dragon_call", "sh_banter"]
 
 [workspace.package]
-version = "0.1.25"
+version = "0.1.26"
 edition = "2024"
 license = "MIT"
 

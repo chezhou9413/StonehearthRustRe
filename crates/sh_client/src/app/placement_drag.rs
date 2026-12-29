@@ -9,6 +9,7 @@ pub(super) struct Gesture {
     pub target: FurniturePreview,
     normal: IVec3,
     end: Option<IVec3>,
+    rotation: i32,
     limit: usize,
     dragged: bool,
 }
@@ -44,7 +45,7 @@ impl RunningState {
         let Some(kind) = self.world.resources.find(uri) else { return 0 };
         let owner = self.world.viewer;
         let count = match self.ui_state.selected_furniture_source {
-            Some(StockSelection::Exact(_)) => 1,
+            Some(StockSelection::Exact(_) | StockSelection::Craft { .. }) => 1,
             Some(StockSelection::Quality(q)) => self.world.available_fixture_counts(owner)[kind.0 as usize][q as usize - 1],
             None if self.ui_state.dev_god_mode => return usize::MAX,
             None if self.world.resources.get(kind).meta.furniture.as_ref().is_some_and(|s| s.build_on_site) => 1,
@@ -58,22 +59,50 @@ impl RunningState {
         available.saturating_sub(placement::pending_count(self))
     }
 
-    //按主轴和各段实际占地排布，立柱与横栏的连接端使用 ACE 声明的重合长度。
+    //沿拖动的长边先铺一排，短边从最后一段的末格转向。两排共用组合顺序和库存。
     fn fence_line(&self, f: &mut FurniturePreview, to: IVec3, normal: IVec3) {
         let pattern = &self.ui_state.fence_pattern;
         let delta = to - f.cell;
-        let axis = if delta.x.abs() >= delta.z.abs() { IVec3::X } else { IVec3::Z };
-        let limit = delta.dot(axis).abs();
-        if limit == 0 || pattern.first() != Some(&f.uri) { return; }
-        let direction = axis * delta.dot(axis).signum();
-        let angle = (f.yaw.to_degrees().round() as i32).rem_euclid(360);
+        let axes = if delta.x.abs() >= delta.z.abs() { [IVec3::X, IVec3::Z] } else { [IVec3::Z, IVec3::X] };
         let mut stock = std::collections::HashMap::new();
+        let mut origin = f.cell;
+        let mut leg = 0;
         let mut end = 0;
         let mut last_end = false;
         for (i, uri) in pattern.iter().cycle().enumerate() {
             let Some(kind) = self.world.resources.find(uri) else { break };
             let Some(spec) = &self.world.resources.get(kind).meta.furniture else { break };
             let Some((length, post)) = spec.fence else { break };
+            let (lo, hi) = spec.exact_bounds(0);
+            let along_z = hi.z - lo.z > hi.x - lo.x;
+            let (cell, angle) = loop {
+                let axis = axes[leg];
+                let distance = delta.dot(axis);
+                let direction = axis * distance.signum();
+                //横栏的长边沿线排列，旋转键可以翻转门和非对称栏杆的朝向。
+                let turn = i32::from(along_z != (axis == IVec3::Z));
+                let angle = (turn + 2 * (self.ui_state.placement_rot_steps + i32::from(distance < 0))).rem_euclid(4) * 90;
+                let (lo, hi) = spec.fixture_bounds(angle);
+                let (start, stop) = if distance >= 0 { (lo.dot(axis), hi.dot(axis)) }
+                    else { (1 - hi.dot(axis), 1 - lo.dot(axis)) };
+                let offset = if i == 0 { 0 } else { end - start };
+                if offset <= distance.abs() {
+                    let span = (length - i32::from(!post && last_end)).max(stop - start).max(1);
+                    end = offset + start + span;
+                    break (origin + direction * offset, angle);
+                }
+                if leg == 1 || delta.dot(axes[1]) == 0 { return; }
+                origin += direction * (end - 1);
+                leg = 1;
+                end = 1;
+            };
+            let yaw = (angle as f32).to_radians();
+            let problem = self.world.installation_problem(kind, cell, yaw, None, Some(normal), None);
+            if i == 0 {
+                f.yaw = yaw;
+                f.problem = problem;
+            }
+            if problem.is_some() { break; }
             let left = stock.entry(kind).or_insert_with(|| {
                 if self.ui_state.dev_god_mode { return usize::MAX; }
                 let reserved: usize = self.pending_placements.iter().map(|p| p.for_uri(uri)).sum();
@@ -81,20 +110,9 @@ impl RunningState {
             });
             if *left == 0 { break; }
             *left -= 1;
-            let (lo, hi) = spec.fixture_bounds(angle);
-            let (start, stop) = if direction.dot(axis) > 0 { (lo.dot(axis), hi.dot(axis)) }
-                else { (1 - hi.dot(axis), 1 - lo.dot(axis)) };
-            let span = (length - i32::from(!post && last_end)).max(stop - start).max(1);
-            if i == 0 {
-                end = start + span;
-            } else {
-                let offset = end - start;
-                if offset > limit { break; }
-                let cell = f.cell + direction * offset;
-                if self.world.installation_problem(kind, cell, f.yaw, None, Some(normal), None).is_some() { break; }
+            if i != 0 {
                 f.extra.push(cell);
-                f.variants.push(uri.clone());
-                end += span;
+                f.variants.push((uri.clone(), yaw));
             }
             last_end = post;
         }
@@ -118,7 +136,8 @@ impl RunningState {
         let normal = self.hover_hit.map_or(IVec3::Y, |h| h.normal);
         let limit = self.line_stock(&target.uri);
         if limit == 0 { target.problem = Some(PlacementError::Unavailable.message()); }
-        self.furniture_drag = Some(Gesture { start, target, normal, end: None, limit, dragged: false });
+        let rotation = self.ui_state.placement_rot_steps;
+        self.furniture_drag = Some(Gesture { start, target, normal, end: None, rotation, limit, dragged: false });
     }
 
     //贴墙家具沿起点所在墙面水平延伸，其余家具沿起点高度投影。
@@ -138,12 +157,26 @@ impl RunningState {
     pub(super) fn update_furniture_drag(&mut self) {
         let Some(mut gesture) = self.furniture_drag.take() else { return };
         let Some(cursor) = self.cursor_pixels() else { return };
-        let Gesture { start, target: f, normal, end, limit, dragged } = &mut gesture;
+        let Gesture { start, target: f, normal, end, rotation, limit, dragged } = &mut gesture;
         *dragged |= start.distance(cursor) >= self.drag_threshold();
         if self.tool != ToolMode::PlaceFurniture || self.ui_state.selected_furniture_uri.as_ref() != Some(&f.uri) { return; }
         let Some(kind) = self.world.resources.find(&f.uri) else { return };
         let Some(spec) = &self.world.resources.get(kind).meta.furniture else { return };
         let yaw = self.ui_state.placement_rot_steps.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2;
+        let fence = self.ui_state.placing_fence && self.ui_state.fence_pattern.first() == Some(&f.uri)
+            && self.ui_state.selected_furniture_source.is_none();
+        if fence && *dragged && *limit > 0 && let Some(to) = self.line_end(f.cell, *normal)
+            && to != f.cell {
+            if *end != Some(to) || *rotation != self.ui_state.placement_rot_steps {
+                *end = Some(to);
+                *rotation = self.ui_state.placement_rot_steps;
+                f.extra.clear();
+                f.variants.clear();
+                self.fence_line(f, to, *normal);
+            }
+            self.furniture_drag = Some(gesture);
+            return;
+        }
         if f.yaw != yaw && normal.y != 0 && *limit > 0 {
             f.yaw = yaw;
             f.extra.clear();
@@ -156,10 +189,7 @@ impl RunningState {
             *end = next;
             f.extra.clear();
             f.variants.clear();
-            if let Some(to) = next && self.ui_state.placing_fence
-                && self.ui_state.fence_pattern.first() == Some(&f.uri) && self.ui_state.selected_furniture_source.is_none() {
-                self.fence_line(f, to, *normal);
-            } else if let Some(to) = next {
+            if let Some(to) = next {
                 for cell in line_cells(spec, f.cell, to, f.yaw).take(*limit).skip(1) {
                     if self.world.installation_problem(kind, cell, f.yaw, None, Some(*normal), None).is_some() { break; }
                     f.extra.push(cell);

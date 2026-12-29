@@ -312,6 +312,7 @@ pub enum PlayerCommand {
         normal_xz: [i32; 2],
     },
     HaulTownItems,
+    HuntRect { a: [i32; 2], b: [i32; 2] },
     LootItemsRect {
         a: [i32; 2],
         b: [i32; 2],
@@ -383,6 +384,7 @@ pub enum PlayerCommand {
         maintain: bool,
         count: u32,
     },
+    SetCraftGroupPaused { job_idx: usize, maintain: bool, paused: bool },
     //设置单张工单的暂停状态，不影响同城其他订单或已接手的批次。
     SetCraftOrderPaused {
         job_idx: usize,
@@ -619,4 +621,6 @@ pub enum PlayerCommand {
     LinkStorage { anchor: u32, members: Vec<u32> },
     //单独拾取只作用于点选的实物。
     LootItem { id: u32 },
+    //在点选的设备上安排一次装填和加工。
+    FillStation { id: u32, recipe_id: String },
 }

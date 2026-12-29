@@ -79,7 +79,7 @@ impl Labor {
     //空城、无物资或没有在建项目时跳过相应的候选查询。
     pub fn collect(world: &GameWorld, haul: bool, mut build_search: BuildSearch) -> Self {
         let mine = world.mining_zones.iter().any(|z| !z.paused
-            && z.active.len() < world.resources.construction_rules().miners_per_zone
+            && z.active.len() < z.worker_limit(world.resources.construction_rules())
             && z.exposed_indices.iter().any(|&i| z.column_free(z.cells[i].cell)));
         let mut hauling = [false; crate::MAX_TOWNS];
         if haul && mine {

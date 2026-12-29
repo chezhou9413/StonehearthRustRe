@@ -34,7 +34,8 @@ impl GameWorld {
             if cells.is_empty() { return None; }
             if !zone.paused { adjacent.push(i); }
         }
-        self.labor_requests[owner as usize].mine += cells.len().min(self.resources.construction_rules().miners_per_zone);
+        let limit = MiningZone::face_limit(max - min + IVec3::ONE, self.resources.construction_rules());
+        self.labor_requests[owner as usize].mine += cells.len().min(limit);
         adjacent.retain(|&i| {
             let zone = &self.mining_zones[i];
             cells.iter().any(|c| SIDES.iter().any(|&d| zone.index.contains_key(&(c.cell + d))))

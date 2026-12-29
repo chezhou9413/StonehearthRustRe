@@ -1,4 +1,11 @@
 {
+  "mod_units": [
+    {"kind": "monster", "entity": "reedfolk:monsters:razorfin", "base": "alligator", "tuning": "reedfolk:tuning:razorfin"},
+    {"kind": "monster", "entity": "reedfolk:monsters:mire_hound", "base": "wolf", "tuning": "reedfolk:tuning:mire_hound"},
+    {"kind": "monster", "entity": "reedfolk:monsters:sporeling", "base": "entling", "tuning": "reedfolk:tuning:sporeling"},
+    {"kind": "monster", "entity": "reedfolk:monsters:geode_imp", "base": "little_stone_golem", "tuning": "reedfolk:tuning:geode_imp"},
+    {"kind": "monster", "entity": "reedfolk:monsters:basalt_warden", "base": "stone_golem", "tuning": "reedfolk:tuning:basalt_warden"}
+  ],
   "spawns": {
     "reedfolk:monsters:razorfin": {
       "role": "alligator",

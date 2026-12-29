@@ -1,4 +1,4 @@
-use sh_assets::i18n::ExpectText as _;
+use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::HashMap;
 
 use crate::calendar::TICKS_PER_HOUR;
@@ -15,6 +15,32 @@ enum Handoff {
 }
 
 impl GameWorld {
+    //空桶按原始装填动作查职业，实际原料和时长由本王国已解锁的配方决定。
+    pub fn filling_job(&self, uri: &str) -> Option<JobId> {
+        let meta = &self.resources.get(self.resources.find(uri)?).meta;
+        let alias = meta.furniture.as_ref()?.fill_job.as_deref()?;
+        JobId::by_alias(&self.resources, alias).filter(|j| j.is_crafter(&self.resources))
+    }
+
+    //房主复核设备和配方，前置单走普通工坊，只有最后这批使用点选的设备。
+    pub(crate) fn fill_station(&mut self, owner: u8, id: u32, recipe_id: String) -> Result<(), String> {
+        let unavailable = lang::tr("sim.crafting.station_unavailable");
+        let fixture = self.furniture.iter().find(|f| f.id == id && f.owner == owner).ok_or(unavailable)?;
+        let job = self.filling_job(&fixture.uri).ok_or(unavailable)?;
+        if !self.workshop_recipe(owner, job, &recipe_id).is_some_and(|r| r.processes_at(&fixture.uri)) {
+            return Err(lang::tr("sim.crafting.recipe_longer_available").into());
+        }
+        if !self.workshop_fixtures(owner, &fixture.uri).any(|f| f.id == id)
+            || super::BenchPlan::collect(self).load(fixture) != super::dispatch::BenchLoad::Free {
+            return Err(unavailable.into());
+        }
+        self.queue_with_supplies(owner, job, recipe_id, crate::CraftOrderMode::Make(1), false)?;
+        let orders = &mut self.workshops[job.index()].orders;
+        let index = orders.len() - 1;
+        orders[index].requested_bench = Some(id);
+        Ok(())
+    }
+
     //每段开始时独立抽取一次时长，交接和读档沿用同一到期时刻。
     fn processing_clock(&mut self, stage: usize, started: u64, [base, jitter]: [f32; 2], factor: f32) -> IngredientWait {
         let hours = if jitter == 0.0 { base } else { base + self.next_rand_f32() * jitter };
@@ -62,7 +88,7 @@ impl GameWorld {
         } else { None };
         match self.craft_access(owner, recipe, Some(order), materials) {
             Access::Ready | Access::NoWorker => Handoff::Keep,
-            Access::NoBench | Access::NoSupply | Access::Blocked(_) if overdue => Handoff::Release,
+            Access::NoBench | Access::NoFuel | Access::NoSupply | Access::Blocked(_) if overdue => Handoff::Release,
             _ => Handoff::Wait,
         }
     }

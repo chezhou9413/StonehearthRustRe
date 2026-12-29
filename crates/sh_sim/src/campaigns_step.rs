@@ -58,7 +58,7 @@ impl GameWorld {
 
     //在营地外围生成驻军。
     pub fn spawn_enemy_camp(&mut self, owner: u8, kind: CampKind, custom_name: &str, dist: f32) -> Option<u32> {
-        if matches!(kind, CampKind::Ruin(_)) { return None; }
+        if matches!(kind, CampKind::Ruin(_) | CampKind::PlacedScenery) { return None; }
         if kind == CampKind::UndeadCrypt { return self.place_crypt(owner, custom_name); }
         let range = [dist as u32, (dist * 1.24).ceil() as u32];
         if kind == CampKind::GoblinWolfOutpost {
@@ -76,7 +76,7 @@ impl GameWorld {
         let camp_id = self.alloc_entity_id();
         let props = kind.build_props();
         let reward_gold = match kind {
-            CampKind::Ruin(_) => unreachable!("{}", lang::tr("sim.campaigns_step.monuments_t_created_enemy_camps")),
+            CampKind::Ruin(_) | CampKind::PlacedScenery => unreachable!("{}", lang::tr("sim.campaigns_step.monuments_t_created_enemy_camps")),
             CampKind::GoblinRaidCamp => 280,
             CampKind::GoblinWolfOutpost => 320,
             CampKind::OgoInvasionCamp => 950,
@@ -193,7 +193,7 @@ impl GameWorld {
         }
         let next_raid = self.next_raid_tick();
         for camp in &mut self.enemy_camps {
-            if matches!(camp.kind, CampKind::Ruin(_)) { continue; }
+            if matches!(camp.kind, CampKind::Ruin(_) | CampKind::PlacedScenery) { continue; }
             if camp.kind == CampKind::UndeadCrypt {
                 if camp.crypt.is_none() {
                     cleared_camps.push((camp.id, camp.kind, camp.name.clone(), camp.center, camp.reward_gold));
@@ -319,7 +319,7 @@ impl GameWorld {
     //敌方营地被剿灭后的剧情推进与奖励发放。
     fn on_camp_cleared(&mut self, owner: u8, kind: CampKind, name: &str, reward_gold: u32) {
         match kind {
-            CampKind::Ruin(_) => {}
+            CampKind::Ruin(_) | CampKind::PlacedScenery => {}
             CampKind::Wild(kind) => {
                 let message = match kind {
                     Kind::Thieves | Kind::Raiders => "i18n(sim.campaigns_step.fire_extinguished_camp_longer_sends)",

@@ -22,7 +22,8 @@ pub(super) fn hunt_hint(world: &GameWorld, owner: u8, id: u32) -> String {
         has_hunter = true;
         available = available || world.can_direct_hunter(c);
     }
-    if available { lang::tr("ui.hud.hunt_right_click") }
+    if available && town.orders.marked_prey.contains(&id) { lang::tr("ui.hud.hunt_marked") }
+    else if available { lang::tr("ui.hud.hunt_right_click") }
     else if has_hunter { lang::tr("ui.hud.hunt_unavailable") }
     else { lang::tr("ui.hud.hunt_need_archer") }.into()
 }

@@ -9,7 +9,7 @@ use sh_sim::{GameWorld, PlayerCommand, WeatherKind};
 use crate::renderer::RenderStats;
 use crate::ui::{ToolMode, UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{WindowPosition, control_font, game_modal, skin_button};
+use crate::ui_game_skin::{SkinButtonStyle, WindowPosition, control_font, game_modal, skin_button, skin_icon_button};
 use crate::ui_shell_kit::paint_outlined_text;
 
 const ALERT_WIDTH: f32 = 470.0;
@@ -199,6 +199,23 @@ pub fn draw_status_bar(
                             format_args!("{}", stats.draw_calls)]));
                 }
             });
+        });
+
+    //反馈入口贴齐天气栏右缘，只有快捷键会同时请求截图。
+    let size = Vec2::splat(42.0);
+    Area::new(Id::new("calendar_feedback"))
+        .fixed_pos(corner + Vec2::new(-11.0 - size.x, 196.0))
+        .movable(false)
+        .constrain(false)
+        .fade_in(false)
+        .order(Order::Background)
+        .show(ctx, |ui| {
+            let button = skin_icon_button(ui, tex, assets, crate::feedback::ICON, size, SkinButtonStyle::Blue,
+                true, lang::tr("ui.feedback.center"));
+            if button.clicked() {
+                state.feedback.open = true;
+                actions.opened_menu = true;
+            }
         });
 
     //警戒尽量与血条并排，宽度不足时排在下方，保持解除按钮始终可点。

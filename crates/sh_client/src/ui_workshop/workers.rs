@@ -52,6 +52,7 @@ impl RecipeView<'_> {
             Preparing => lang::tr("ui.workshop.s_supply_craftsmen_point_where"),
             Busy => lang::tr("ui.workshop.workspace_occupied"),
             NoSupply => lang::tr("ui.workshop.less_than_batch_raw_materials"),
+            NoFuel => lang::tr("ui.hud.fuel_shortage"),
             NoBench => lang::tr("ui.workshop.i_t_get_job"),
             Disabled => lang::tr("ui.workshop.job_disabled"),
             Incapacitated => lang::tr("ui.workshop.i_t_work_now"),
@@ -68,7 +69,7 @@ impl RecipeView<'_> {
         ui.colored_label(color, lang::trf("ui.workshop.levels", &[format_args!("{}", c.name), format_args!("{}", c.job_level), format_args!("{reason}")]));
         if matches!(state, UnderLevel | Borrowed | Departing | Incapacitated) { return; }
         let world = self.world;
-        let minutes = recipe.duration_for(c, world) * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
+        let minutes = recipe.duration_at(c, world, self.station_id) * 60.0 / sh_sim::calendar::SIM_SECONDS_PER_HOUR;
         let xp = if world.job_can_level(c) {
             let gain = world.craft_item_experience(c, recipe);
             let level_up = c.job_xp + gain >= c.xp_to_next_level(&world.resources) as f32;

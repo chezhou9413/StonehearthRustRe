@@ -23,7 +23,7 @@ use crate::world::GameWorld;
 
 //主存档头记录版本和校验值，主体提交当前使用的区域版本。
 pub const SAVE_MAGIC: [u8; 4] = *b"SHSV";
-pub const SAVE_FORMAT_VERSION: u32 = 14;
+pub const SAVE_FORMAT_VERSION: u32 = 15;
 const FORMAT: Archive = Archive { magic: SAVE_MAGIC, version: SAVE_FORMAT_VERSION };
 
 //存档列表只读取文件头部的元数据区，载入时才解压世界载荷。
@@ -169,6 +169,17 @@ fn read_save_header(path: &Path) -> Result<(SaveSlotMeta, u32, fs::File), String
     FORMAT.read_header(path).map_err(archive_error)
 }
 
+//反馈包只选择主文件索引引用的区域，排除旧版本和目录中的其他文件。
+pub fn feedback_regions(path: &Path) -> Result<Vec<String>, String> {
+    let (_, crc, file) = read_save_header(path)?;
+    let (_, regions): (SavedWorldBlob, Vec<ironvoxel_io::regions::Revision>) =
+        FORMAT.read_payload(file, crc).map_err(archive_error)?;
+    Ok(regions.into_iter().map(|(key, revision)| {
+        let [x, y, z] = key.0;
+        format!("map-{}/r.{x}.{y}.{z}.{revision:016x}.ivregion", ironvoxel::MapId::HOME.0)
+    }).collect())
+}
+
 //主线程只采集自有数据，序列化和压缩由写入线程执行。
 pub fn prepare_save_payload(
     world: &GameWorld,
@@ -306,6 +317,19 @@ pub fn load_world_from_slot(
     resources: Arc<ResourceCatalog>,
     crops: Arc<CropCatalog>,
 ) -> Result<GameWorld, String> {
+    load_world_with_catalog(project_root, slot_id, resources, crops, |_| {
+        Err("需要按存档中的物品目录重新编译资源".into())
+    })
+}
+
+//只解压和校验一次存档。在旧编号已偏移时，交由加载方从当前内容包重建有序目录。
+pub fn load_world_with_catalog(
+    project_root: &Path,
+    slot_id: &str,
+    mut resources: Arc<ResourceCatalog>,
+    mut crops: Arc<CropCatalog>,
+    recompile: impl FnOnce(&[String]) -> Result<(Arc<ResourceCatalog>, Arc<CropCatalog>), String>,
+) -> Result<GameWorld, String> {
     validate_slot(slot_id)?;
     let path = saves_dir(project_root).join(format!("{slot_id}.shsave"));
     let (meta, expected_crc, file) = read_save_header(&path)?;
@@ -318,8 +342,11 @@ pub fn load_world_from_slot(
         return Err(lang::tr("sim.save.archiving_main_metadata_failed").into());
     }
     //物品和作物在多个子系统中以数字编号保存，不能用重排后的模组目录解释。
+    if let Some(order) = blob.catalog.saved_item_order(&resources) {
+        (resources, crops) = recompile(&order)?;
+    }
     blob.catalog
-        .check(&resources, &crops)
+        .check_save(&resources, &crops)
         .map_err(|e| lang::trf("sim.save.compared_archive_please_check_archived", &[format_args!("{}", e.trim_end_matches('。'))]))?;
     if !GameWorld::valid_town_slots(&blob.towns, &blob.players)
         || blob.job_requests.len() != blob.towns.len() || blob.farm_requests.len() != blob.towns.len() {

@@ -100,7 +100,7 @@ fn carry(world: &mut GameWorld, i: usize, j: usize, old: Option<u32>) -> bool {
     }
     world.citizens[i].path = path.into();
     world.citizens[i].task = CitizenTask::Rescue {
-        target_citizen_id, stage: 1, bed_id, dest_cell,
+        target_citizen_id, stage: 1, manual: matches!(world.citizens[i].task, CitizenTask::Rescue { manual: true, .. }), bed_id, dest_cell,
         remaining: world.resources.sleep_rules().rescue.lowering_seconds(bed_id.is_some()),
     };
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
@@ -109,7 +109,7 @@ fn carry(world: &mut GameWorld, i: usize, j: usize, old: Option<u32>) -> bool {
 
 //封路时仍然尝试到原伤员身边，已接到伤员则从当前站位改送其他落点。
 pub(crate) fn reroute_rescue(world: &mut GameWorld, i: usize) {
-    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, .. } = world.citizens[i].task else { return };
+    let CitizenTask::Rescue { target_citizen_id, stage, manual, bed_id, .. } = world.citizens[i].task else { return };
     world.topology.ensure_fresh(&mut world.terrain);
     if let Some(j) = patient(world, i, target_citizen_id) {
         if stage == 1 {
@@ -128,7 +128,7 @@ pub(crate) fn reroute_rescue(world: &mut GameWorld, i: usize) {
                 let remaining = world.resources.sleep_rules().rescue.pickup_seconds;
                 if world.citizens[i].anim_state.is_pickup() { world.citizens[i].set_anim(AnimState::Idle, true); }
                 world.citizens[i].path = path.into();
-                world.citizens[i].task = CitizenTask::Rescue { target_citizen_id, stage, bed_id, dest_cell, remaining };
+                world.citizens[i].task = CitizenTask::Rescue { target_citizen_id, stage, manual, bed_id, dest_cell, remaining };
                 world.rev_world_state = world.rev_world_state.wrapping_add(1);
                 return;
             }
@@ -156,7 +156,7 @@ fn ground_drop(world: &GameWorld, i: usize, j: usize, start: IVec3) -> IVec3 {
 
 //接人和放下各自等待动作完成，抵达后重新检查伤员和安置点。
 pub(crate) fn step_citizen_rescue(world: &mut GameWorld, i: usize, dt: f32) {
-    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, mut dest_cell, remaining } = world.citizens[i].task
+    let CitizenTask::Rescue { target_citizen_id, stage, bed_id, mut dest_cell, remaining, .. } = world.citizens[i].task
         else { return };
     let Some(j) = patient(world, i, target_citizen_id) else {
         interrupt_citizen_task(world, i, false);

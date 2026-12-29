@@ -37,12 +37,24 @@ pub struct StatusArea {
     pub target_limit: Option<usize>,
 }
 
+//齐射：一轮动作同时抛出多枚抛物线弹药，落点散布在目标点周围。
+//仰角和重力写在武器数据里，箭矢像投石机一样先冲向高空再砸向目标地点。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct VolleySpec {
+    pub count: u32,
+    pub spread: f32,
+    pub angle_deg: f32,
+    pub gravity: f32,
+}
+
 //机关持有自己的弹药外观和命中特效，出膛后仍按同一物品编号绘制。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GizmoProjectile {
     pub flight: FlightSpec,
     pub entity: String,
     pub impact: Option<String>,
+    //单发最多命中的敌人数，1 为命中即停，3 表示可穿过 3 个敌人。
+    pub pierce_targets: u32,
 }
 
 impl GizmoProjectile {
@@ -64,7 +76,9 @@ impl GizmoProjectile {
             if let Some(effect) = &impact { registry.load_merged_json(vfs, effect)?; }
             ProjectileKind::Gizmo(id)
         };
-        Ok(Self { flight: FlightSpec::with_kind(stats, item, kind)?, entity, impact })
+        let flight = FlightSpec::with_kind(stats, item, kind)?;
+        let pierce_targets = flight.rules.pierce_targets;
+        Ok(Self { flight, entity, impact, pierce_targets })
     }
 }
 
@@ -108,6 +122,8 @@ pub struct SiegeGizmoSpec {
     pub rotating: Vec<String>,
     pub attachment: Option<String>,
     pub release_offset: Option<[f32; 3]>,
+    pub volley: Option<VolleySpec>,
+    pub ammo_per_round: u32,
 }
 
 impl SiegeGizmoSpec {
@@ -140,7 +156,10 @@ impl SiegeGizmoSpec {
                 || spec.reload_base.is_some_and(|other| other != base) {
                 return Err(invalid());
             }
-            resources.items[usize::from(base.0)].meta.turret_base = true;
+            let base_meta = &mut resources.items[usize::from(base.0)].meta;
+            base_meta.turret_base = true;
+            //绑定表里第一个装填目标当作空炮座预览用的默认炮台（普通弹药→枪塔）。
+            if base_meta.turret_base_target.is_none() { base_meta.turret_base_target = Some(loaded); }
             resources.items[usize::from(loaded.0)].meta.siege_gizmo.as_mut().unwrap().reload_base = Some(base);
         }
         Ok(())
@@ -237,13 +256,42 @@ impl SiegeGizmoSpec {
             .map(|v| serde_json::from_value(v.clone())).transpose().map_err(|_| invalid("status_area"))?;
         if status_area.is_some_and(|a| !a.radius.is_finite() || a.radius <= 0.0 || a.target_limit == Some(0)
             || trap.is_none() && hit_statuses.is_empty()) { return Err(invalid("status_area")); }
+        //齐射只对炮台生效：一轮动作抛出多枚抛物线弹药，落点散布在目标点周围。
+        let volley = if is_turret {
+            stats.get("volley").map(|v| -> Result<VolleySpec> {
+                let count = v["count"].as_u64().filter(|n| (1..=64).contains(n))
+                    .ok_or_else(|| invalid("volley.count"))? as u32;
+                let spread = number(v, "spread")?;
+                let angle_deg = number(v, "angle_deg")?;
+                let gravity = number(v, "gravity")?;
+                if !(5.0..=85.0).contains(&angle_deg) || gravity <= 0.0 || spread < 0.0 {
+                    return Err(invalid("volley.angle_deg"));
+                }
+                Ok(VolleySpec { count, spread, angle_deg, gravity })
+            }).transpose()?
+        } else { None };
         Ok(Some(Self {
             max_uses: units(siege, "max_uses", 10)?, max_health,
+            ammo_per_round: if stats.get("ammo_per_round").is_some() || volley.is_some() ||
+                projectile.as_ref().is_some_and(|p| p.pierce_targets > 1) { units(stats, "ammo_per_round", 1)? } else { 0 },
             work_units: units(&data["stonehearth:siege_object"], "repair_work_units", 1)?,
             slot: SiegeSlot { is_turret, disposable_limit }, reload_base: None, projectile, range, trap_reach,
             damage: number(stats, if is_turret { "base_ranged_damage" } else { "base_damage" })?,
             trigger, duration, cooldown: number(action, "cooldown")? / 1000.0,
-            trap, hit_statuses, status_area, rig, idle, effect, spent, rotating, attachment, release_offset,
+            trap, hit_statuses, status_area, rig, idle, effect, spent, rotating, attachment, release_offset, volley,
         }))
+    }
+}
+
+impl ResourceCatalog {
+    //面板展示用的机关数值：炮台/陷阱直接取自身定义，空炮座借用默认装填炮台的数值。
+    pub fn siege_spec(&self, id: ResourceId) -> Option<&SiegeGizmoSpec> {
+        let meta = &self.get(id).meta;
+        if let Some(spec) = meta.siege_gizmo.as_deref() { return Some(spec); }
+        if meta.turret_base {
+            let target = meta.turret_base_target?;
+            return self.get(target).meta.siege_gizmo.as_deref();
+        }
+        None
     }
 }

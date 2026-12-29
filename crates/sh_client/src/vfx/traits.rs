@@ -8,6 +8,7 @@ use super::ParticleSystem;
 //常驻状态挂在头部，施法轨道分别跟随主手、副手和怀中的召唤石。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum CitizenEffect {
+    Unit(usize),
     Beard,
     Furious,
     Guest(u16),
@@ -214,6 +215,18 @@ impl ParticleSystem {
             }
             if truce { continue; }
             let Some((state, _)) = m.melee_pose else { continue };
+            if let Some(&slot) = m.template_key().and_then(|id| self.effects.enemy_fx.get(id)).and_then(|map| map.get(&state))
+                && let Some(pose) = pose.filter(|p| p.anim_state == state) {
+                let base = Mat4::from_translation(pose.pos) * Mat4::from_rotation_y(pose.yaw);
+                let anchor = if let Some(bone) = self.effects.unit_fx[slot].0.as_deref() {
+                    let Some(rig) = models.rigged_creature(world.hostile_model(m)) else { continue; };
+                    let Some(clip) = rig.melee.get(&state) else { continue; };
+                    let root = base * Mat4::from_scale(Vec3::splat(world.hostile_scale(m)));
+                    rig.sample_clip(root, bone, clip, pose.anim_time, false)
+                } else { base };
+                bind(m.id, CitizenEffect::Unit(slot), anchor * Mat4::from_rotation_y(std::f32::consts::PI), pose.anim_time);
+                continue;
+            }
             let corrupt = m.kind == sh_sim::MonsterKind::CorruptHearthling
                 && matches!(state, sh_sim::AnimState::MeleeSwing | sh_sim::AnimState::MeleeBackhand);
             let flame = entling_mage
@@ -272,6 +285,24 @@ impl ParticleSystem {
             }
         }
         //召唤物在同一个挂点播放入场粒子和持续的灵光。
+        if !self.effects.pet_fx.is_empty() {
+            for w in &world.wild_critters {
+                let sh_sim::CritterKind::Modded(index) = w.kind else { continue };
+                let Some(&slot) = self.effects.pet_fx.get(&index) else { continue };
+                let Some(a) = w.pet_combat().and_then(|p| p.attack_anim.as_ref()) else { continue };
+                if !world.terrain_visible(Vec3::from_array(w.pos)) { continue; }
+                let pose = motion.sample(w.id, Pose::moving(w.pos, w.yaw, w.anim_time, w.moving));
+                let base = Mat4::from_translation(pose.pos) * Mat4::from_rotation_y(pose.yaw);
+                let elapsed = (a.duration - a.remaining).max(0.0);
+                let anchor = if let Some(bone) = self.effects.unit_fx[slot].0.as_deref() {
+                    let Some(rig) = models.rigged_creature(w.qb_path(world)) else { continue };
+                    let Some(clip) = rig.melee.get(&a.state).or(rig.anim_attack.as_ref()) else { continue };
+                    let root = base * Mat4::from_scale(Vec3::splat(w.kind.render_scale(&world.resources, w.growth_left)));
+                    rig.sample_clip(root, bone, clip, elapsed / a.duration * clip.duration_sec(), false)
+                } else { base };
+                bind(w.id, CitizenEffect::Unit(slot), anchor * Mat4::from_rotation_y(std::f32::consts::PI), elapsed);
+            }
+        }
         if !self.effects.summons.is_empty() {
             for w in &world.wild_critters {
                 let Some((slot, elapsed)) = w.summon_effect(world) else { continue };
@@ -315,6 +346,7 @@ impl ParticleSystem {
                 CitizenEffect::Beard => &self.effects.beard,
                 CitizenEffect::Furious => &self.effects.furious,
                 CitizenEffect::Guest(index) => &self.effects.guest_effects[&index],
+                CitizenEffect::Unit(slot) => &self.effects.unit_fx[slot].1,
                 CitizenEffect::Summon(slot) => &self.effects.summons[&slot],
                 CitizenEffect::Burning => &self.effects.burning,
                 CitizenEffect::Weapon(resource) => &self.effects.held_effects[&resource],

@@ -415,6 +415,10 @@ pub fn draw_build_window(
         state.custom_build.expanded_drawer = None;
         return None;
     }
+    if let Some(open) = crate::ui_mods::panels::takeover(ctx, tex, assets, world, "stonehearth:ui:build", 0, "", actions) {
+        if !open { state.activate_tool(tool, ToolMode::Select); }
+        return None;
+    }
 
     let kingdom = if owner == 0 {
         world.kingdom

@@ -47,7 +47,15 @@ pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
 //宿主提供的接口等级，对应模组清单中的 native.min_api。
-pub const API_LEVEL: u32 = 11;
+pub const API_LEVEL: u32 = 13;
+//发送给执行城镇的短公告，持续时间为模拟秒，填零表示五秒。
+pub const SHORT_BULLETIN: u32 = 370;
+//动作回调中的受控创建、编辑和世界字幕。
+pub const DEV_CREATE: u32 = 371;
+pub const DEV_EDIT: u32 = 372;
+pub const DEV_RULE: u32 = 373;
+pub const SPAWN_UNIT: u32 = 374;
+pub const WORLD_TEXT: u32 = 375;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;
@@ -153,6 +161,7 @@ pub const HIT_PROJECTILE: u32 = 2;
 pub const HIT_SKILL: u32 = 3;
 pub const HIT_PERIODIC: u32 = 4;
 pub const HIT_OTHER: u32 = 5;
+pub const HIT_REFLECT: u32 = 6;
 pub const SKILL_READY: i64 = 1;
 pub const SKILL_UNAVAILABLE: i64 = 2;
 pub const SKILL_ROLE: i64 = 3;
@@ -186,6 +195,50 @@ pub const MAP_CELLS: u32 = 341;
 pub const MAP_DEPART: u32 = 342;
 pub const MAP_RETURN: u32 = 343;
 pub const MAP_COLUMNS: u32 = 344;
+pub const MAP_SPANS: u32 = 345;
+
+//空腔包含地板之上的格子，不包含顶板。水面为最高水格，零表示无水。
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapSpan {
+    pub x: u16,
+    pub z: u16,
+    pub floor: i16,
+    pub ceiling: i16,
+    pub water: i16,
+    pub floor_material: u8,
+    pub roof_material: u8,
+    pub habitat: u8,
+    pub reserved: u8,
+}
+
+//只在一次建图回调期间有效，列索引为 z * width + x。
+#[repr(C)]
+pub struct SpanMap {
+    pub width: u32,
+    pub depth: u32,
+    pub origin_x: i32,
+    pub origin_z: i32,
+    pub surface: *const i32,
+    pub water: *const i32,
+    pub bottom: *const i32,
+    pub context: *mut c_void,
+    pub submit: unsafe extern "C" fn(*mut c_void, *const MapSpan, usize) -> i32,
+}
+
+impl SpanMap {
+    //将区间批量复制到宿主，返回后可释放插件自己的缓冲区。
+    pub unsafe fn append(&self, spans: &[MapSpan]) -> bool {
+        unsafe { (self.submit)(self.context, spans.as_ptr(), spans.len()) == 1 }
+    }
+
+    //同时借用基岩上界、实体表面与水面数组。
+    pub unsafe fn columns(&self) -> (&[i32], &[i32], &[i32]) {
+        let len = self.width as usize * self.depth as usize;
+        unsafe { (std::slice::from_raw_parts(self.bottom, len), std::slice::from_raw_parts(self.surface, len),
+            std::slice::from_raw_parts(self.water, len)) }
+    }
+}
 
 //地图图层以 64 × 64 列成批生成。距离为零的列属于原地图，不会被覆盖。
 #[repr(C)]
@@ -274,7 +327,17 @@ pub const UI_RESET: u32 = 118;
 pub const UI_MAP_PICK: u32 = 119;
 pub const UI_SCENE: u32 = 120;
 pub const UI_BUTTONS: u32 = 121;
+//网格每行依次为资源键、图像、标题、品质与拖放角色，以制表符分隔。
+pub const UI_GRID: u32 = 122;
+pub const UI_PAGE: u32 = 123;
+pub const UI_PLACEMENT: u32 = 124;
+pub const UI_GRID_DROP: i64 = 256;
+pub const UI_DEBUG: u32 = 128;
 pub const UI_REMOTE: u32 = 8;
+//面板事件只通知客户端，不向模拟端提交命令。
+pub const UI_PANEL_OPENED: u32 = 16;
+pub const UI_PANEL_CLOSED: u32 = 32;
+pub const UI_WIDGET_CLICKED: u32 = 64;
 
 //长度按 UTF-8 字节数计算，指针只在当前回调内有效。
 #[derive(Clone, Copy)]
@@ -354,6 +417,13 @@ impl<'a> Call<'a> {
         let ptr = unsafe { self.send(MAP_COLUMNS, "", "", 0) };
         if ptr == INVALID { return None; }
         Some(unsafe { std::slice::from_raw_parts_mut(ptr as *mut MapColumn, 64 * 64) })
+    }
+
+    //主地图实际高度与可写的空腔区间批次。
+    pub unsafe fn map_spans(&self) -> Option<&SpanMap> {
+        let ptr = unsafe { self.send(MAP_SPANS, "", "", 0) };
+        if ptr == INVALID { return None; }
+        Some(unsafe { &*(ptr as *const SpanMap) })
     }
 
     //正交相机的角度用弧度表示。点击返回拾取编号，悬停返回其负值。

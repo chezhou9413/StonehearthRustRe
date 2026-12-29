@@ -56,6 +56,11 @@ pub enum CraftOrderMode {
     Maintain(u32),
 }
 
+impl CraftOrderMode {
+    //并行批次和主单的归类以主单模式为准。
+    pub fn is_maintain(self) -> bool { matches!(self, Self::Maintain(_)) }
+}
+
 //缺料或找不到通路时先保留已领材料，超时退料后再定时重新派工。
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum IngredientWait {
@@ -88,10 +93,19 @@ pub struct CraftOrder {
     pub batch_seconds: Option<f32>,
     //投料完成至实际收尾前原料封存在设备里，取消时按原有到期日退料。
     pub(crate) sealed: bool,
+    //免料仅在尚未领取原料时确定，暂停或转交工作不改变这一批。
+    #[serde(default)]
+    pub materials_waived: bool,
     pub assigned_to: Option<u32>,
     pub(crate) ingredient_wait: Option<IngredientWait>,
     //备齐原料后才预约工位，同一台面上已有的批次保留工位编号。
     pub bench_id: Option<u32>,
+    //直接在设备上安排的单批订单，领料中断时也保留玩家选择的设备。
+    #[serde(default)]
+    pub requested_bench: Option<u32>,
+    //单批制作并放置的目的蓝图，出货时锁定其中一件成品。
+    #[serde(default)]
+    pub installation: Option<u32>,
     //尚未领走的原料按批次保留货源，领取后才进入备料包。
     pub(crate) claims: Vec<crate::work_supplies::IngredientClaim>,
     //按配方行保管备料。开工前由工匠携带，开工后留在工作台。
@@ -109,12 +123,26 @@ impl ironvoxel::maps::Entity for CraftOrder {
 }
 
 impl CraftOrder {
+    //已落料的工位和投料前的指定设备都不能让其他订单占用。
+    pub fn station(&self) -> Option<u32> {
+        self.bench_id.or(self.requested_bench)
+    }
+
     //实际占用工位的起止时刻，供派工、倒计时和进度展示使用。
     pub fn unattended_period(&self) -> Option<(u64, u64)> {
         match self.ingredient_wait {
             Some(IngredientWait::Processing { started, until, .. }) => Some((started, until)),
             _ => None,
         }
+    }
+
+    //自动加工时按设备时钟显示进度，季节停产时保持暂停那一刻的读数。
+    pub fn station_progress(&self, now: u64) -> f32 {
+        if let Some(IngredientWait::Processing { started, until, frozen, .. }) = self.ingredient_wait {
+            let elapsed = frozen.unwrap_or(now).saturating_sub(started);
+            return (elapsed as f32 / (until - started) as f32).min(1.0);
+        }
+        self.progress
     }
 
     //工位面板显示当前阶段，序号从一开始。
@@ -175,6 +203,9 @@ impl CraftOrder {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorkshopQueue {
     pub paused_owners: Vec<u8>,
+    //两列分别保存暂停直接制作和维持库存的城镇，独立于工坊总开关。
+    #[serde(default)]
+    pub paused_groups: [Vec<u8>; 2],
     pub orders: ironvoxel::ecs::Dense<CraftOrder>,
 }
 
@@ -188,6 +219,23 @@ impl WorkshopQueue {
     //读取当前城镇的开工状态。
     pub fn paused(&self, owner: u8) -> bool {
         self.paused_owners.contains(&owner)
+    }
+
+    //工坊总开关保留每列原来的状态。
+    pub fn paused_for(&self, owner: u8, maintain: bool) -> bool {
+        self.paused(owner) || self.paused_groups[maintain as usize].contains(&owner)
+    }
+
+    //只拦截新批次，恢复时重新检查缺料订单。
+    pub(crate) fn set_group_paused(&mut self, owner: u8, maintain: bool, paused: bool) {
+        let owners = &mut self.paused_groups[maintain as usize];
+        if owners.contains(&owner) == paused { return; }
+        if paused {
+            owners.push(owner);
+        } else {
+            owners.retain(|&id| id != owner);
+            self.reconsider(owner);
+        }
     }
 
     //补货、升级或调整队列时可提前重新检查，尚未扫完队列的失败单继续让位。
@@ -308,6 +356,7 @@ pub struct ResolvedRecipe {
     pub icon_path: String,
     pub min_level: u8,
     pub manual_unlock: bool,
+    pub required_kingdom: Option<String>,
     pub ignore_recycling: bool,
     pub(crate) gold_cost: u32,
     pub workshop_uri: Option<String>,
@@ -321,6 +370,11 @@ pub struct ResolvedRecipe {
 }
 
 impl ResolvedRecipe {
+    //只有在这种设备上自行加工的配方能从装填菜单发起。
+    pub fn processes_at(&self, uri: &str) -> bool {
+        !self.unattended_times.is_empty() && self.workshop_uri.as_deref() == Some(uri)
+    }
+
     //只限制本职业的接单范围，转职后仍能接其他职业的订单。
     pub fn accepts_worker(&self, world: &crate::GameWorld, c: &crate::Citizen) -> bool {
         world.town(c.owner).craft_specialties.get(&c.id)
@@ -332,17 +386,32 @@ impl ResolvedRecipe {
 
     //新批次按开工者当时的心情和困倦计算，固定动作配方沿用动作时长。
     pub fn duration_for(&self, worker: &crate::Citizen, world: &crate::GameWorld) -> f32 {
+        self.duration_at(worker, world, None)
+    }
+
+    //预览优先使用已选工位，开工时传入调度器实际分配的编号。
+    pub fn duration_at(&self, worker: &crate::Citizen, world: &crate::GameWorld, station: Option<u32>) -> f32 {
         let resources = &world.resources;
-        let call = worker.mod_call(&self.id, f64::from(self.effort.unwrap_or(self.work_secs)));
+        let bench = self.workshop_uri.as_deref().and_then(|uri| {
+            world.workshop_fixtures(worker.owner, uri)
+                .filter(|f| station.is_none_or(|id| id == f.id))
+                .min_by_key(|f| (!f.has_fuel(resources), f.reserved_by.is_some(), f.pos.distance_squared(worker.pos) as u32, f.id))
+        });
+        let time = bench.and_then(|f| f.workshop_spec(resources)).map_or(1.0, |(_, w)| w.crafting_time_modifier);
+        let body = f32::from(worker.condition_body(resources));
+        let bonus = worker.preference_work_bonus(resources);
+        let speed = (1.0 + body * resources.modifiers.body_work_rate + bonus).max(0.05);
+        let mut call = worker.mod_call(&self.id, f64::from(self.effort.unwrap_or(self.work_secs)));
+        call.args = [bench.map_or(0, |f| f.id).into(), time.into(), body.into(), bonus.into()];
         resources.native.numeric(sh_assets::native::Point::CraftTime, call, &self.id, |input| {
-            if self.effort.is_none() { return input; }
+            if self.effort.is_none() { return input * f64::from(time / speed); }
             let rules = resources.workshop_rules();
             let mut rate = worker.mood_band(resources).work_speed_mult(resources);
             rate *= world.mod_state.resident_effects(resources, worker).work_rate() * worker.gear.bonuses.work;
             if worker.buffs.has(crate::buffs::BuffKind::Groggy) {
                 rate *= rules.settings.groggy_speed_multiplier;
             }
-            f64::from((rules.effort_seconds * input as f32 / rate).round().max(1.0) * crate::calendar::SIM_SECONDS_PER_HOUR / 3600.0)
+            f64::from((rules.effort_seconds * input as f32 * time / (rate * speed)).round().max(1.0) * crate::calendar::SIM_SECONDS_PER_HOUR / 3600.0)
         }).clamp(0.0, f64::from(f32::MAX)) as f32
     }
 }
@@ -421,6 +490,7 @@ fn from_vanilla_def(resources: &ResourceCatalog, rdef: &VanillaRecipeDef) -> Opt
         icon_path: rdef.icon_path.clone().unwrap_or_default(),
         min_level: rdef.level_requirement,
         manual_unlock: rdef.manual_unlock,
+        required_kingdom: rdef.required_kingdom.clone(),
         ignore_recycling: rdef.ignore_recycling,
         gold_cost: ings.iter().filter(|i| i.currency).map(|i| i.amount).sum(),
         workshop_uri: rdef.workshop_uri.clone(),

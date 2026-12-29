@@ -50,7 +50,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     send(Order::ReleaseAquatic);
                     actions.clear_selection = true;
                 }
-            } else if let Some(t) = f.fish_trap() {
+            } else if let Some(t) = f.fishery() {
                 let [min, low, high] = d.fishing[&f.uri].volumes;
                 let state = if t.volume >= high { lang::tr("ui.hud.rich") } else if t.volume >= low { lang::tr("ui.hud.medium") } else { lang::tr("ui.hud.less") };
                 ui.label(lang::trf("ui.hud.effective_quantity_water", &[format_args!("{}", t.volume), format_args!("{state}")]));
@@ -62,14 +62,29 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     Some(n) => { ui.label(lang::trf("ui.hud.s_expected_necessary_hours", &[format_args!("{:.1}", left(n))])); }
                 }
                 ui.separator();
-                let mut capture = t.capture;
-                if ui.add_enabled(own && !ready, egui::Checkbox::new(&mut capture, lang::tr("ui.hud.alive_fish"))).changed() {
-                    send(Order::Capture(capture));
+                let choices = &d.fishing[&f.uri].lures;
+                if choices.is_empty() {
+                    let mut capture = t.capture;
+                    if ui.add_enabled(own && !ready, egui::Checkbox::new(&mut capture, lang::tr("ui.hud.alive_fish"))).changed() {
+                        send(Order::Capture(capture));
+                    }
+                } else {
+                    ui.add_enabled_ui(own && f.reserved_by.is_none(), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (index, name) in choices.iter().enumerate() {
+                                if ui.selectable_label(usize::from(t.lure) == index, resolve_text(name)).clicked() {
+                                    send(Order::Lure(index as u8));
+                                }
+                            }
+                        });
+                    });
                 }
-                if ui.add_enabled(own, egui::Button::new(lang::tr("ui.hud.pull_out_fish_cage"))).clicked() {
+                if !t.installed && ui.add_enabled(own, egui::Button::new(lang::tr("ui.hud.pull_out_fish_cage"))).clicked() {
                     send(Order::Remove);
                     actions.clear_selection = true;
                 }
+            } else if let Some(def) = d.fishing.get(&f.uri) {
+                ui.label(lang::trf("ui.hud.bank_water", &[format_args!("{}", def.bank_radius)]));
             } else if let Some(sh_sim::activities::Activity::Recover { ready, .. }) = f.activity.as_deref() {
                 ui.label(lang::trf("ui.hud.recovery_under_way_projected_surplus", &[format_args!("{:.1}", left(*ready))]));
             } else if let Some(rows) = d.refits.get(&f.uri) {

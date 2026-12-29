@@ -35,6 +35,8 @@ pub enum CritterKind {
     TownOstrich(u8),
     //保留野外亚种，驯养和捕猎仍沿用基础物种。
     Cavern { biome: u8, index: u8, base: Species },
+    //模组扩展的中立活体（如螃蟹、海龟），外观与速度来自模组定义。
+    Modded(u16),
     Game(u16),
 }
 
@@ -132,6 +134,7 @@ impl CritterKind {
             Self::Aquatic { .. } => lang::tr("sim.ecology.fish"),
             Self::Grazing(kind) => kind.label(),
             Self::Cavern { base, .. } => Self::from(base).label(),
+            Self::Modded(_) => "模组生物",
             Self::Game(_) => lang::tr("ui.hud.wildlife"),
         }
     }
@@ -155,6 +158,9 @@ impl CritterKind {
             Self::Aquatic { species, fry, .. } => &resources.activities.aquatic[species as usize].stages[fry as usize].model,
             Self::Grazing(kind) => kind.pasture_definition(resources).stages.adult.default_model(),
             Self::Cavern { biome, index, .. } => &resources.biomes[biome as usize].cavern.as_ref().unwrap().wildlife[index as usize].model,
+            Self::Modded(index) => resources.vanilla.as_deref()
+                .and_then(|v| v.monsters_gm.mod_critters.get(index as usize))
+                .map_or("", |d| d.model.as_str()),
         }
     }
     //野生和被捕的动物按同一群系和季节选取外观。
@@ -188,6 +194,9 @@ impl CritterKind {
             Self::Aquatic { species, fry, .. } =>
                 f32::from(resources.activities.aquatic[species as usize].stages[fry as usize].scale) * 0.0001,
             Self::Grazing(kind) => kind.pasture_definition(resources).stages.stage(growth_left).scale,
+            Self::Modded(index) => resources.vanilla.as_deref()
+                .and_then(|v| v.monsters_gm.mod_critters.get(index as usize))
+                .map_or(0.15, |d| d.scale),
         }
     }
 }
@@ -216,6 +225,76 @@ impl PastureVisit {
     }
 }
 
+//战斗宠物出手时播放的骨架动作：吐息、爆炸或普通攻击，按剩余时间倒计时。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PetAttackAnim {
+    pub state: crate::AnimState,
+    pub remaining: f32,
+    pub duration: f32,
+}
+
+//一次出手要等动作真正打到目标的那一帧才结算伤害：记下锁定的目标、命中时刻和出手瞬间目标位置。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PetPendingHit {
+    pub target_id: u32,
+    pub at_tick: u64,
+    //龙息按这个位置判定范围；主目标中途倒下，吐息仍落在原地波及旁边的敌人。
+    pub center: [f32; 3],
+}
+
+//战宠的归属与独立成长记录。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PetCombat {
+    pub owner: u8,
+    pub level: u8,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub power: f32,
+    pub armor: f32,
+    pub speed_mult: f32,
+    pub attack_speed: f32,
+    //升级使用的一级基础属性。
+    #[serde(default)]
+    pub base_hp: f32,
+    #[serde(default)]
+    pub base_power: f32,
+    #[serde(default)]
+    pub base_armor: f32,
+    //当前这一级已经攒到的经验，满了就自动升级并扣掉所需经验。
+    #[serde(default)]
+    pub exp: u32,
+    //出手动作只影响画面，不写进存档。
+    #[serde(skip)]
+    pub attack_anim: Option<PetAttackAnim>,
+    //等着在命中帧结算的这一下，不写进存档。
+    #[serde(skip)]
+    pub pending_hit: Option<PetPendingHit>,
+    #[serde(skip)]
+    pub next_hit: u64,
+    //上一次锁定/追击的目标编号（0=当前空闲），用于丢失目标后的持续追击与日志，不写进存档。
+    #[serde(skip)]
+    pub last_target: u32,
+}
+
+impl PetCombat {
+    //战斗能力的变化仅在升级时计算。
+    pub fn gain_exp(&mut self, rules: &sh_assets::modifiers::companion::Companion, amount: u32) {
+        self.exp = self.exp.saturating_add(amount);
+        while let Some(&need) = rules.levels.get(usize::from(self.level - 1)) {
+            if self.exp < need { return; }
+            self.exp -= need;
+            self.level += 1;
+            let steps = f32::from(self.level - 1);
+            let old = self.max_hp;
+            self.max_hp = self.base_hp * (1.0 + rules.health_growth * steps);
+            self.hp = (self.hp + self.max_hp - old).min(self.max_hp);
+            self.power = self.base_power * (1.0 + rules.power_growth * steps);
+            self.armor = self.base_armor * (1.0 + rules.armor_growth * steps);
+        }
+        self.exp = 0;
+    }
+}
+
 //野外动物共享移动数据，收养、牧场和节日任务各自保留状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WildCritter {
@@ -228,6 +307,8 @@ pub struct WildCritter {
     pub wander_target: [f32; 3],
     #[serde(default)]
     pub pet_of: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summoned_by: Option<u8>,
     pub pet: Option<crate::PetState>,
     pub(crate) identity: Option<Box<crate::pets::PetIdentity>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +323,9 @@ pub struct WildCritter {
     pub(crate) hunt: Option<Box<HuntState>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) summon: Option<crate::mod_combat::BoundBeast>,
+    //只有战宠携带等级与三围。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pet_combat: Option<PetCombat>,
     //逃跑路线与普通游荡共用路径队列，抵达前不再挑选威胁。
     #[serde(skip)]
     pub(crate) escaping: bool,
@@ -255,6 +339,22 @@ pub struct WildCritter {
 }
 
 impl WildCritter {
+    //生物定义按目录序号直接查表，无需检查名称或资源路径。
+    pub fn mod_critter<'a>(&self, resources: &'a ResourceCatalog) -> Option<&'a sh_assets::vanilla::ModCritterDef> {
+        let CritterKind::Modded(index) = self.kind else { return None };
+        resources.vanilla.as_ref()?.monsters_gm.mod_critters.get(usize::from(index))
+    }
+
+    //寻路落点和弹丸命中共享身体半径。
+    pub fn body_radius(&self, resources: &ResourceCatalog) -> f32 {
+        self.mod_critter(resources).map_or(0.5, |def| def.profile.body_radius)
+    }
+
+    //战宠实例的当前等级与经验。
+    pub fn pet_combat(&self) -> Option<&PetCombat> {
+        self.pet_combat.as_ref()
+    }
+
     //读取召唤技能的外观定义，寻路和战斗状态只由模拟端写入。
     pub fn summon_spec<'a>(&self, resources: &'a ResourceCatalog) -> Option<&'a sh_assets::abilities::Summon> {
         resources.abilities.skills.get(self.summon?.slot)?.summon.as_ref()
@@ -272,6 +372,9 @@ impl WildCritter {
                 lang::label(&resources.activities.aquatic[species as usize].stages[fry as usize].label),
             CritterKind::TownOstrich(_) if self.growth_left > 0.0 => &ostriches(resources).young_name,
             CritterKind::Ostrich | CritterKind::TownOstrich(_) => &resources.get(ostriches(resources).pet).display_name,
+            CritterKind::Modded(index) => resources.vanilla.as_deref()
+                .and_then(|v| v.monsters_gm.mod_critters.get(index as usize))
+                .map_or("模组生物", |d| d.display_name.as_str()),
             kind => crate::survival::TalkSubject::Animal(kind).label(resources),
         }
     }

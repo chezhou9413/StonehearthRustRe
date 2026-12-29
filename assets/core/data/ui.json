@@ -1,0 +1,138 @@
+{
+  "theme": {
+    "frame": "stonehearth/ui/root/css/images/gui/panel.png",
+    "title_bar": "stonehearth/ui/root/css/images/gui/title.png",
+    "title_color": [
+      255,
+      192,
+      0,
+      255
+    ],
+    "title_size": 20
+  },
+  "panels": [
+    {
+      "id": "stonehearth:ui:menu:root",
+      "kind": "menu",
+      "widgets": [
+        {"id":"town","command":"town","icon":"stonehearth/ui/game/start_menu/images/town.png"},
+        {"id":"citizens","command":"citizens","icon":"stonehearth/ui/game/start_menu/images/citizens.png"},
+        {"id":"build","command":"build","icon":"stonehearth/ui/game/start_menu/images/build.png"},
+        {"id":"place_item","command":"place","icon":"stonehearth/ui/game/start_menu/images/place_item.png"},
+        {"id":"harvest","command":"harvest","icon":"stonehearth/ui/game/start_menu/images/harvest.png"},
+        {"id":"zone","command":"zone","icon":"stonehearth/ui/game/start_menu/images/zone.png"},
+        {"id":"dock_crafters","command":"crafter","icon":"stonehearth/ui/game/start_menu/images/dock_crafters.png"},
+        {"id":"fight","command":"fight","icon":"stonehearth/ui/game/start_menu/images/fight.png"},
+        {"id":"multiplayer_menu","command":"multiplayer","icon":"stonehearth/ui/game/start_menu/images/multiplayer_menu.png","width":40},
+        {"id":"manage_bulletins","command":"bulletins","icon":"stonehearth/ui/game/start_menu/images/manage_bulletins.png","width":40},
+        {"id":"manage_tasks","command":"assignments","icon":"stonehearth/ui/game/start_menu/images/manage_tasks.png","width":36}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:menu:place",
+      "kind": "menu",
+      "widgets": [
+        {"id":"place_item","command":"furniture","icon":"stonehearth/ui/game/start_menu/images/place_item.png"},
+        {"id":"build_ladder","command":"ladder","icon":"stonehearth/ui/game/start_menu/images/build_ladder.png"},
+        {"id":"build_fence","command":"fence","icon":"stonehearth/ui/game/start_menu/images/build_fence.png"},
+        {"id":"loot","command":"loot","icon":"stonehearth/ui/game/start_menu/images/loot.png"},
+        {"id":"cancel","command":"cancel","icon":"stonehearth/ui/game/start_menu/images/cancel.png"}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:menu:harvest",
+      "kind": "menu",
+      "widgets": [
+        {"id":"harvest_cmd","command":"gather","icon":"stonehearth/ui/game/start_menu/images/harvest_cmd.png"},
+        {"id":"mine","command":"mine_tunnel","icon":"stonehearth/ui/game/start_menu/images/mine.png"},
+        {"id":"mine_block","command":"mine_custom","icon":"stonehearth/ui/game/start_menu/images/mine_block.png"},
+        {"id":"cancel","command":"cancel","icon":"stonehearth/ui/game/start_menu/images/cancel.png"},
+        {"id":"loot","command":"loot","icon":"stonehearth/ui/game/start_menu/images/loot.png"},
+        {"id":"clear","command":"clear","icon":"stonehearth/ui/game/start_menu/images/clear.png"},
+        {"id":"forage","command":"forage"},
+        {"id":"box_hunt","command":"hunt"}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:menu:zone",
+      "kind": "menu",
+      "widgets": [
+        {"id":"zone_stockpile","command":"stockpile","icon":"stonehearth/ui/game/start_menu/images/zone_stockpile.png"},
+        {"id":"zone_farm","command":"farm","icon":"stonehearth/ui/game/start_menu/images/zone_farm.png"},
+        {"id":"zone_trap","command":"trapping","icon":"stonehearth/ui/game/start_menu/images/zone_trap.png"},
+        {"id":"zone_pasture","command":"pasture","icon":"stonehearth/ui/game/start_menu/images/zone_pasture.png"}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:menu:crafter",
+      "kind": "menu",
+      "widgets": [
+        {"id":"carpenter","command":"carpenter","icon":"stonehearth/jobs/carpenter/images/carpenter_menu_icon.png"},
+        {"id":"weaver","command":"weaver","icon":"stonehearth/jobs/weaver/images/weaver_menu_icon.png"},
+        {"id":"mason","command":"mason","icon":"stonehearth/jobs/mason/images/mason_menu_icon.png"},
+        {"id":"blacksmith","command":"blacksmith","icon":"stonehearth/jobs/blacksmith/images/blacksmith_menu_icon.png"},
+        {"id":"cook","command":"cook","icon":"stonehearth/jobs/cook/images/cook_menu_icon.png"},
+        {"id":"potter","command":"potter","icon":"stonehearth/jobs/potter/images/potter_menu_icon.png"},
+        {"id":"herbalist","command":"herbalist","icon":"stonehearth/jobs/herbalist/images/herbalist_menu_icon.png"},
+        {"id":"engineer","command":"engineer","icon":"stonehearth/jobs/engineer/images/engineer_menu_icon.png"},
+        {"id":"geomancer","command":"geomancer","icon":"stonehearth/jobs/geomancer/images/geomancer_menu_icon.png"}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:menu:fight",
+      "kind": "menu",
+      "widgets": [
+        {"id":"town_defense","command":"alert","icon":"stonehearth/ui/game/start_menu/images/town_defense.png","width":56},
+        {"id":"party_1","command":"red","icon":"stonehearth/ui/game/start_menu/images/party_1.png","width":36},
+        {"id":"party_2","command":"blue","icon":"stonehearth/ui/game/start_menu/images/party_2.png","width":36},
+        {"id":"party_3","command":"green","icon":"stonehearth/ui/game/start_menu/images/party_3.png","width":36},
+        {"id":"party_4","command":"yellow","icon":"stonehearth/ui/game/start_menu/images/party_4.png","width":36}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:citizen",
+      "kind": "tabs",
+      "widgets": [
+        {"id":"morale","type":"tab","native":0},
+        {"id":"attributes","type":"tab","native":1},
+        {"id":"equipment","type":"tab","native":2},
+        {"id":"backpack","type":"tab","native":3},
+        {"id":"abilities","type":"tab","native":4},
+        {"id":"appeal","type":"tab","native":5},
+        {"id":"titles","type":"tab","native":6}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:workshop",
+      "kind": "tabs",
+      "widgets": [
+        {"id":"recipes","type":"tab","native":0},
+        {"id":"orders","type":"tab","native":1}
+      ]
+    },
+    {
+      "id": "stonehearth:ui:town",
+      "kind": "tabs",
+      "widgets": [
+        {"id":"overview","type":"tab","native":0},
+        {"id":"inventory","type":"tab","native":1},
+        {"id":"journal","type":"tab","native":2},
+        {"id":"bonuses","type":"tab","native":3},
+        {"id":"campaigns","type":"tab","native":4},
+        {"id":"market","type":"tab","native":5}
+      ]
+    },
+    {"id":"stonehearth:ui:furniture","kind":"unit"},
+    {"id":"stonehearth:ui:building","kind":"unit"},
+    {"id":"stonehearth:ui:unit","kind":"unit"},
+    {"id":"stonehearth:ui:hostile","kind":"unit"},
+    {"id":"stonehearth:ui:object","kind":"unit"},
+    {"id":"stonehearth:ui:citizens","kind":"native"},
+    {"id":"stonehearth:ui:placement","kind":"native"},
+    {"id":"stonehearth:ui:build","kind":"native"},
+    {"id":"stonehearth:ui:stockpile","kind":"native"},
+    {"id":"stonehearth:ui:farm","kind":"native"},
+    {"id":"stonehearth:ui:pasture","kind":"native"},
+    {"id":"stonehearth:ui:filling","kind":"native"}
+  ]
+}

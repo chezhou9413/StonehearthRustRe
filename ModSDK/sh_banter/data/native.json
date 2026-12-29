@@ -1,0 +1,17 @@
+[
+  {
+    "id": "sh_banter:resident",
+    "method": "resident",
+    "target": "citizen_activity"
+  },
+  {
+    "id": "sh_banter:enemy",
+    "method": "enemy",
+    "target": "hostile_activity"
+  },
+  {
+    "id": "sh_banter:progress",
+    "method": "progress",
+    "target": "citizen_level_up"
+  }
+]

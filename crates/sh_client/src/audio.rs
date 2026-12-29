@@ -970,7 +970,7 @@ impl AudioEngine {
             | SimEvent::TownTonicResult { .. } | SimEvent::AnimalZoneCreated { .. }
             | SimEvent::FarmSoilTilled { .. } | SimEvent::FarmCropPlanted { .. }
             | SimEvent::FarmWaterChanged { .. } | SimEvent::FarmCropGrown { .. }
-            | SimEvent::BuildingPlaced { .. } | SimEvent::SeasonChanged { .. } | SimEvent::WeatherChanged { .. } => return,
+            | SimEvent::BuildingPlaced { .. } | SimEvent::SeasonChanged { .. } | SimEvent::DamageNumber { .. } | SimEvent::WeatherChanged { .. } => return,
         };
 
         self.play_internal(kind, base_vol, cooldown, Some(pos), Scope::World);

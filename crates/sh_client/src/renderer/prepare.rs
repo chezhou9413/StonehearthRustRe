@@ -241,8 +241,14 @@ impl VulkanRenderer {
             self.scene.doors.visible_gates.push((gate.gate_id, pos));
         }
         if let Some(p) = preview {
-            request(models, &p.uri);
-            for uri in &p.variants { if !request(models, uri) { break; } }
+            use crate::ui_mods::placement::Model;
+            match p.model {
+                Model::Fixture => { request(models, &p.uri); }
+                Model::Item(id) => { models.ensure_resource_mesh(device, assets, id); }
+                Model::Qb(_) => { models.ensure_qb_mesh(device, assets, &p.uri); }
+                Model::Landmark => { models.ensure_landmark_mesh(device, assets, &p.uri); }
+            }
+            for (uri, _) in &p.variants { if !request(models, uri) { break; } }
         }
         if let Some(t) = template {
             for fx in &t.bp.fixtures {
@@ -309,14 +315,14 @@ impl VulkanRenderer {
             for &i in &self.scene.furniture.visible {
                 if furnishings == 0 { break; }
                 let f = &world.furniture[i];
-                if f.fish_trap().is_some() {
+                if f.fishery().is_some() {
                     for path in &world.resources.activities.fishing[&f.uri].models {
                         if models.ensure_equipment_mesh(device, assets, path, 0) {
                             furnishings -= 1;
                             if furnishings == 0 { break; }
                         }
                     }
-                    continue;
+                    if f.fish_trap().is_some() || furnishings == 0 { continue; }
                 }
                 if let Some(egg) = world.egg_model(f) && models.ensure_equipment_mesh(device, assets, egg, 0) {
                     furnishings -= 1;

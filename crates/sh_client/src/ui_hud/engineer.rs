@@ -73,7 +73,7 @@ impl<'a> Service<'a> {
                 ui.label(lang::trf("ui.hud.pulse_interval_every_time_caught", &[format_args!("{interval}"),
                     format_args!("{:.0}", spec.radius),
                     format_args!("{:.0}", spec.damage)]));
-            } else if let Some(units) = f.door_work_units {
+            } else if let Some(units) = f.barrier_work_units {
                 ui.label(lang::trf("ui.hud.long_time_per_round_maintenance", &[format_args!("{:.0}", f.hp), format_args!("{:.0}", f.max_hp), format_args!("{units}")]));
             } else if let Some(gizmo) = f.gizmo {
                 let spec = world.resources.get(gizmo.kind).meta.siege_gizmo.as_ref().expect_text("ui.hud.lack_definition_deployed_organ");

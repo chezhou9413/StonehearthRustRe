@@ -42,7 +42,7 @@ impl GameWorld {
                 }
                 self.ledger.mark_dirty();
             } else {
-                let mut food = crate::scheduler::fresh_food(self, res.find(&f.uri).unwrap());
+                let mut food = crate::scheduler::fresh_food(self, res.find(&f.uri).unwrap(), f.quality);
                 food.portions = d.count;
                 self.furniture[idx].activity = Some(Box::new(Activity::Servings(food)));
             }

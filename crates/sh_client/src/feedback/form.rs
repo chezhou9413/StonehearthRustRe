@@ -1,0 +1,183 @@
+use super::*;
+use crate::{ui_assets::UiTextures, ui_game_skin::{checkbox, skin_button}};
+use egui::{Align, Color32, ComboBox, Layout, RichText, ScrollArea, TextEdit, Ui, vec2};
+
+//公开内容与私密材料各自滚动，标题始终标明可见范围。
+fn section(ui: &mut Ui, key: &'static str, color: Color32, contents: impl FnOnce(&mut Ui)) {
+    egui::Frame::new().fill(Color32::from_black_alpha(52))
+        .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(46, 33, 27))).inner_margin(16)
+        .show(ui, |ui| {
+            ui.heading(RichText::new(tr(key)).color(color));
+            ui.spacing_mut().item_spacing = vec2(10., 9.);
+            ScrollArea::vertical().id_salt(key).auto_shrink([false, false]).show(ui, contents);
+        });
+}
+
+impl Feedback {
+    //左栏编辑报告和公开附件，右栏核对联系方式与诊断资料。
+    pub(super) fn form(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, source: &Source) {
+        ui.columns(2, |cols| {
+            section(&mut cols[0], "ui.feedback.public", Color32::from_rgb(255, 213, 102), |ui| {
+                self.details(ui, tex, assets, source.playing);
+            });
+            section(&mut cols[1], "ui.feedback.private", Color32::from_rgb(170, 218, 244), |ui| {
+                self.diagnostics(ui, tex, assets, source);
+            });
+        });
+    }
+
+    //问题和建议各占一行，按钮平分栏宽，不随中英文标签长度换行。
+    fn details(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, playing: bool) {
+        let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
+        for row in Kind::ALL.chunks(3) {
+            ui.horizontal(|ui| {
+                for &kind in row {
+                    if skin_button(ui, tex, assets, kind.label(), vec2(width, 38.), self.preset.kind == kind).clicked() {
+                        self.preset.kind = kind;
+                    }
+                }
+            });
+        }
+        if self.preset.kind == Kind::Mod {
+            let selected = if self.preset.related.is_empty() { tr("ui.feedback.related") } else { &self.preset.related };
+            ComboBox::from_id_salt("related_mod").width(ui.available_width()).truncate().selected_text(selected).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.preset.related, String::new(), tr("ui.feedback.related"));
+                for m in &assets.resources.active_mods {
+                    ui.selectable_value(&mut self.preset.related, m.namespace.clone(), format!("{}  {}", m.namespace, m.version));
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.strong(tr("ui.feedback.description"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.small(format!("{} / 2800", self.description.chars().count()));
+            });
+        });
+        ui.add(TextEdit::multiline(&mut self.description).hint_text(tr("ui.feedback.hint"))
+            .char_limit(2800).desired_rows(6).margin(10).desired_width(f32::INFINITY));
+        ui.horizontal_wrapped(|ui| {
+            #[cfg(windows)]
+            if skin_button(ui, tex, assets, tr("ui.feedback.add"), vec2(162., 37.), false).clicked() {
+                self.picker = Some(thread::spawn(materials::choose));
+            }
+            if playing {
+                ui.add_enabled_ui(self.media.len() < 12, |ui| {
+                    if skin_button(ui, tex, assets, tr("ui.feedback.frame"), vec2(159., 37.), false).clicked() {
+                        self.capture = true;
+                    }
+                });
+            }
+            ui.small(tr("ui.feedback.drag"));
+        });
+        if ui.is_enabled() {
+            let dropped = ui.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+            self.attach(dropped);
+        }
+        self.media(ui, true);
+        ui.small(tr("ui.feedback.formats"));
+    }
+
+    //联系方式单独一行，性能分类优先展示可选报告。
+    fn diagnostics(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, source: &Source) {
+        ui.horizontal(|ui| {
+            ui.strong(tr("ui.feedback.contact"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if skin_button(ui, tex, assets, tr("ui.feedback.forget"), vec2(116., 33.), false).clicked() {
+                    let cleared = Preset { ids: self.preset.ids.clone(), ..Default::default() };
+                    match cleared.write() {
+                        Err(e) => self.notice = e.to_string(),
+                        Ok(()) => {
+                            self.preset = cleared;
+                            self.notice = tr("ui.feedback.forgotten").into();
+                        }
+                    }
+                }
+            });
+        });
+        ui.add(TextEdit::singleline(&mut self.preset.contact).desired_width(f32::INFINITY)
+            .margin(9).char_limit(254).hint_text(tr("ui.feedback.contact_hint")));
+        ui.small(tr("ui.feedback.remember"));
+        ui.separator();
+        ui.label(tr("ui.feedback.auto"));
+        if self.preset.kind == Kind::Performance { self.reports(ui, tex, assets); }
+        if checkbox(ui, tex, assets, tr("ui.feedback.previous"), &mut self.previous).changed() { self.load_log(); }
+        if self.log.is_empty() { ui.colored_label(Color32::GOLD, tr("ui.feedback.missing_log")); }
+        ui.horizontal(|ui| {
+            ui.label(tr("ui.feedback.save"));
+            let selected = if self.slot.is_empty() { tr("ui.feedback.no_save") } else { &self.slot };
+            ComboBox::from_id_salt("feedback_slot").width(ui.available_width()).truncate().selected_text(selected).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.slot, String::new(), tr("ui.feedback.no_save"));
+                for name in &self.slots {
+                    if ui.selectable_value(&mut self.slot, name.clone(), name).clicked() { self.live = false; }
+                }
+            });
+        });
+        if let Some(world) = source.world {
+            ui.horizontal_wrapped(|ui| {
+                if checkbox(ui, tex, assets, tr("ui.feedback.live"), &mut self.live).changed() { self.slot.clear(); }
+                ui.small(format!("{} · {} {}", world.town_name, tr("ui.feedback.day"), world.calendar.total_day()));
+            });
+        } else if source.playing { ui.small(tr("ui.feedback.no_live")); }
+        if self.preset.kind != Kind::Performance { self.reports(ui, tex, assets); }
+    }
+
+    //两项材料独立选择，缺失时显示具体原因。
+    fn reports(&mut self, ui:&mut Ui, tex:&mut UiTextures, assets:&AssetDatabase) {
+        for (i,item) in self.available.iter().enumerate() {
+            ui.horizontal_wrapped(|ui|{
+                ui.add_enabled_ui(item.is_ok(),|ui|{
+                    let label = if i==0 { "ui.feedback.stress" } else { "ui.feedback.profile" };
+                    checkbox(ui,tex,assets,tr(label),&mut self.checked[i]);
+                });
+                ui.small(match item { Ok(m)=>&m.label, Err(e)=>e });
+            });
+        }
+    }
+
+    //只在确认后公开媒体，缩略图点击即可放大检查。
+    fn media(&mut self, ui:&mut Ui, edit:bool) {
+        if let Some(frame) = &self.frame {
+            let tex = &frame.preview;
+            let size = tex.size_vec2();
+            let mut remove = false;
+            ui.horizontal_wrapped(|ui|{
+                let fit = if edit { size*(86./size.y).min(150./size.x) } else {size};
+                if ui.add(egui::ImageButton::new((tex.id(),fit))).clicked() { self.preview = edit; }
+                if edit {
+                    ui.vertical(|ui| {
+                        ui.label(format!("{} · {:.1} MiB",tr("ui.feedback.scene"),frame.data.len() as f64/materials::MIB as f64));
+                        remove = ui.button(tr("ui.feedback.remove")).clicked();
+                    });
+                }
+            });
+            if remove { self.frame=None; self.nonce=None; }
+        }
+        self.media.retain(|path|{
+            let mut keep = true;
+            ui.horizontal_wrapped(|ui|{
+                ui.label(path.file_name().unwrap().to_string_lossy());
+                if edit { keep = !ui.link(tr("ui.feedback.remove")).clicked(); }
+            });
+            keep
+        });
+    }
+
+    //按公开范围分组展示本次实际选中的材料。
+    pub(super) fn review(&mut self, ui:&mut Ui) {
+        ui.strong(tr("ui.feedback.public"));
+        ui.label(self.summary());
+        self.media(ui,false);
+        ui.separator();
+        ui.strong(tr("ui.feedback.private"));
+        ui.label(&self.preset.contact);
+        if self.live { ui.label(tr("ui.feedback.live")); }
+        if !self.slot.is_empty() { ui.label(&self.slot); }
+        for (item,on) in self.available.iter().zip(self.checked) {
+            if on && let Ok(m) = item {
+                for (_,p) in &m.paths { ui.label(p.file_name().unwrap().to_string_lossy()); }
+            }
+        }
+        ui.label(self.environment.as_deref().unwrap());
+        ui.monospace(&self.log);
+    }
+}

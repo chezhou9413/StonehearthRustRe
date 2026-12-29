@@ -51,6 +51,18 @@ impl PartialEq for MiningZone {
 }
 
 impl MiningZone {
+    //已划出的矿区按完整水平范围计算工位。
+    pub(crate) fn worker_limit(&self, rules: &sh_assets::vanilla::construction::ConstructionRules) -> usize {
+        Self::face_limit(self.max - self.min + IVec3::ONE, rules)
+    }
+
+    //按挖掘单元的水平面积分配矿工，竖井加深不会增加可同时站人的位置。
+    fn face_limit(size: IVec3, rules: &sh_assets::vanilla::construction::ConstructionRules) -> usize {
+        let width = rules.mine_cell_width as usize;
+        let faces = (size.x as usize).div_ceil(width) * (size.z as usize).div_ceil(width);
+        rules.miners_per_zone.min(faces)
+    }
+
     //只拷贝开挖状态和预约，矿区的反向索引在地图就绪后重建。
     pub(crate) fn snapshot(&self) -> Self {
         Self {

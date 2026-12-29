@@ -7,6 +7,7 @@ mod devices;
 use sh_assets::encounters::devices::Device;
 mod engineer;
 mod field;
+mod filling;
 mod guide;
 mod meal;
 pub(crate) mod planters;
@@ -75,6 +76,13 @@ pub fn draw_original_unit_frame(
     let mut arrow_command = None;
     let player = target.command_owner(world);
     let remote = player.is_some_and(|p| p.player_id != owner);
+    use crate::ui_mods::panels;
+    let extension = if remote { None } else { panels::selection(assets, world, target) };
+    if let Some((panel, id, subject)) = extension
+        && let Some(open) = panels::takeover(ctx, tex, assets, world, &panel.id, id, subject, actions) {
+        if !open { actions.clear_selection = true; }
+        return;
+    }
     let (name, details, activity, portrait, buttons) = match target {
         SelectedTarget::Citizen(id) => {
             let Some(c) = world.citizens.by_id(id) else {
@@ -490,6 +498,8 @@ pub fn draw_original_unit_frame(
                 lang::trf("ui.hud.food_items_remaining_grandpa", &[format_args!("{}", d.food.portions)])
             } else if def.meta.equipment.is_some() {
                 lang::tr("ui.hud.equipment_items_self_replacement_hearthlings").to_owned()
+            } else if let Some(labels) = &def.meta.herb_properties {
+                labels.to_string()
             } else {
                 lang::trf("ui.hud.ground_materiel_value_g", &[format_args!("{}", def.meta.net_worth_gold)])
             };
@@ -665,10 +675,14 @@ pub fn draw_original_unit_frame(
                 && let Some(recipe) = world.workshop_recipe(b.owner, job, &order.recipe_id) {
                 production = Some((order, recipe));
             }
-            if b.built && (world.resources.activities.training.contains_key(&b.uri)
+            if b.built && !b.should_restock && let Some(job) = world.filling_job(&b.uri)
+                && world.workshop_recipes(b.owner, job).any(|r| r.processes_at(&b.uri)) {
+                filling::draw(ctx, tex, assets, world, b, job, !remote && b.owner == owner, actions);
+            } else if b.built && (world.resources.activities.training.contains_key(&b.uri)
                 || world.resources.activities.aquatic.iter().any(|species| species.captive == b.uri)
                 || world.resources.activities.piles.contains_key(&b.uri)
                 || world.resources.activities.research.contains_key(&b.uri)
+                || world.resources.activities.fishing.contains_key(&b.uri)
                 || world.resources.activities.refits.contains_key(&b.uri)
                 || matches!(b.activity.as_deref(), Some(sh_sim::activities::Activity::Recover { .. }))) {
                 activities::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, actions);
@@ -710,11 +724,11 @@ pub fn draw_original_unit_frame(
                 detail = lang::trf("ui.hud.boundaries_blocks_long_time", &[format_args!("{:.0}", spec.radius),
                     format_args!("{:.0}", b.hp),
                     format_args!("{:.0}", b.max_hp)]);
-            } else if b.built && b.door_work_units.is_some() {
+            } else if b.built && b.barrier_work_units.is_some() {
                 if b.owner == owner && !b.should_restock && b.hp < b.max_hp {
                     service = Some(engineer::Service::fixture(world, b));
                 }
-                let state = if b.locked { lang::tr("ui.hud.locked") } else { lang::tr("ui.hud.open_access") };
+                let state = if !is_door { detail.as_str() } else if b.locked { lang::tr("ui.hud.locked") } else { lang::tr("ui.hud.open_access") };
                 detail = lang::trf("ui.hud.long_time_2", &[format_args!("{state}"), format_args!("{:.0}", b.hp), format_args!("{:.0}", b.max_hp)]);
             } else if is_door {
                 detail = format!("{detail} · {}", if b.locked { lang::tr("ui.hud.locked") } else { lang::tr("ui.hud.open_access") });
@@ -808,6 +822,7 @@ pub fn draw_original_unit_frame(
                     sh_sim::installation::Delivery::AwaitingReplacement if b.owner == owner && world.installation_stock(owner, &b.uri) > 0 =>
                         lang::tr("ui.hud.same_product_waiting_workers_delivery"),
                     sh_sim::installation::Delivery::AwaitingReplacement => lang::tr("ui.hud.waiting_same_product_completed_automatically"),
+                    sh_sim::installation::Delivery::AwaitingCraft { .. } => lang::tr("ui.hud.waiting_craft_and_place"),
                     sh_sim::installation::Delivery::Construct => lang::tr("ui.build.build_on_site"),
                     sh_sim::installation::Delivery::AwaitingPlant(_) => lang::tr("ui.hud.waiting_workers_gather_their_plants"),
                     sh_sim::installation::Delivery::Relocating(_) => lang::tr("ui.hud.pending_relocation_originals"),
@@ -983,7 +998,10 @@ pub fn draw_original_unit_frame(
     };
     let pending = alteration.and_then(|id| world.alteration_order(owner, id));
     let choices = alteration.filter(|_| pending.is_none()).map_or(&[][..], |id| world.alteration_choices(owner, id));
-    let buttons = if remote { 0 } else { buttons + choices.len() + usize::from(pending.is_some()) };
+    let extra = extension.into_iter().flat_map(|(panel, id, subject)| panel.widgets.iter()
+        .filter(move |w| w.matches(subject) && (w.action.is_empty() || owner == 0 || w.remote))
+        .map(move |w| (panel, id, w)));
+    let buttons = if remote { 0 } else { buttons + choices.len() + usize::from(pending.is_some()) + extra.clone().count() };
     let screen = ctx.screen_rect();
     //在排版后依据活动、描述和命令宽度扩展选中框。
     let measure = |text: &str, size| ctx.fonts(|f| {
@@ -997,14 +1015,16 @@ pub fn draw_original_unit_frame(
         else { measure(&activity, 15.0) };
     let text_w = measure(&details, 17.0).max(status_width);
     if !screen.is_positive() { return; }
-    let (menu_left, _, dock_scale) = crate::ui_menu::dock_geometry(screen);
+    let (menu_left, _, dock_scale) = crate::ui_menu::dock_geometry(ctx);
     let available = menu_left - screen.left() - 8.0 * dock_scale;
     let requested = (text_w + 126.0 + buttons as f32 * 51.0).max(500.0);
     //长描述可以稍微缩小，超长内容通过悬停阅读，避免选中单位时把底栏顶到第二行。
     let scale = (available / requested).clamp(dock_scale * 0.88, dock_scale);
     let width = requested.min(available / scale).max(500.0);
     let left = (screen.right() - screen.width() * 0.695 - width * scale).max(screen.left() + 4.0 * dock_scale);
-    let bottom = screen.bottom() - 13.0;
+    let slot = extension.filter(|_| assets.ui.slots.contains_key("slot:selection"));
+    let extra_h = if slot.is_some() { 46.0 } else { 0.0 };
+    let bottom = screen.bottom() - 13.0 - extra_h * scale;
     let pos = egui::pos2(left, (bottom - 116.0 * scale).max(screen.top()));
     let frame = Rect::from_min_size(pos, Vec2::new(width, 116.0) * scale);
     if let SelectedTarget::Citizen(id) = target && let Some(c) = world.citizens.by_id(id).filter(|c| c.golem.is_none()) {
@@ -1026,13 +1046,32 @@ pub fn draw_original_unit_frame(
     let area = egui::Area::new(egui::Id::new("selection_details"))
         .order(Order::Background)
         .fixed_pos(egui::Pos2::ZERO)
-        .default_size(Vec2::new(width, 116.0))
+        .default_size(Vec2::new(width, 116.0 + extra_h))
         .constrain_to(transform.inverse() * screen)
         .movable(false)
         .sense(Sense::click());
     ctx.set_transform_layer(area.layer(), transform);
     area.show(ctx, |ui| {
             let (outer, _) = ui.allocate_exact_size(Vec2::new(width, 116.0), Sense::hover());
+        if let Some((panel, id, subject)) = slot {
+            use crate::ui_mods::slots::{self, Detail};
+            let r = Rect::from_min_size(outer.left_bottom(), Vec2::new(width, extra_h));
+            let object = match target {
+                SelectedTarget::DroppedItem(_) => world.dropped_items.by_id(id).map_or(0, |d| d.component_id.map_or(id, |v| v.get())),
+                SelectedTarget::Furniture(_) => world.furniture.iter().find(|f| f.id == id)
+                    .and_then(|f| f.component_id).map_or(0, |v| v.get()),
+                _ => 0,
+            };
+            let kind = match panel.id.rsplit(':').next().unwrap() { "unit" => "citizen", other => other };
+            ui.painter().rect_filled(r, 2.0_f32, Color32::from_black_alpha(180));
+            skin::region(ui, r.shrink(4.0), |ui| {
+                egui::ScrollArea::vertical().id_salt("extra_selection").show(ui, |ui| {
+                    slots::draw(ui, tex, assets, world, id, subject, Detail {
+                        slot: "slot:selection", kind, object, quality: quality as u8, ..Default::default()
+                    }, actions);
+                });
+            });
+        }
             let frame = Rect::from_min_max(
                 outer.min + egui::vec2(0.0, 10.0),
                 outer.max - egui::vec2(0.0, 4.0),
@@ -1317,6 +1356,11 @@ pub fn draw_original_unit_frame(
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
             };
+            for (panel, actor, widget) in extra {
+                if ui.push_id(&widget.id, |ui| command(ui, tex, &widget.icon, lang::label(&widget.title))).inner {
+                    panels::click(assets, world, panel, widget, actor, actions);
+                }
+            }
             if let Some(id) = alteration {
                 let opts = &world.resources.encounters.alterations.options;
                 if let Some(n) = pending {

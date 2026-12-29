@@ -6,6 +6,25 @@ use crate::storage::{CarriedItem, ItemQuality};
 use crate::{CitizenTask, GameWorld, JobId, ResourceId};
 
 impl GameWorld {
+    //只在整点补偿过去一小时的储存环境，离开容器后保留剩余期限。
+    pub(crate) fn age_stored_food(&mut self) {
+        use crate::calendar::TICKS_PER_HOUR;
+        for f in &mut self.furniture {
+            let Some(st) = &mut f.storage else { continue };
+            if st.items.is_empty() { continue; }
+            let Some(spec) = self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.storage.as_ref()) else { continue };
+            for item in &mut st.items {
+                if item.food.expires_at == 0 { continue; }
+                let Some(decay) = &self.resources.get(item.resource_id()).meta.decay else { continue };
+                let factor = spec.decay_tags.iter().find_map(|tag| decay.storage_factor(tag)).unwrap_or(1.0) * spec.decay_rate;
+                if factor != 1.0 {
+                    let delta = ((1.0 - factor) * TICKS_PER_HOUR as f32).round() as i64;
+                    item.food.expires_at = item.food.expires_at.saturating_add_signed(delta).max(1);
+                }
+            }
+        }
+    }
+
     //每小时腐败量由全局常量与当前群系倍率共同决定。
     pub fn decay_per_hour(&self) -> f32 {
         let data = self.resources.vanilla.as_ref().expect_text("sim.survival_tasks.rules_corruption_have_loaded_yet");
@@ -29,7 +48,7 @@ impl GameWorld {
     //腐坏物使用独立模型、价值和下一段寿命，不继承原食材的品质与制作者。
     fn spoiled_item(&mut self, kind: ResourceId, count: u16) -> Option<CarriedItem> {
         let rotten = self.resources.get(kind).meta.decay.as_ref()?.rotten?;
-        let food = fresh_food(self, rotten);
+        let food = fresh_food(self, rotten, ItemQuality::Normal);
         Some(CarriedItem { food, ..CarriedItem::new(rotten, ItemQuality::Normal, count) })
     }
 }
@@ -56,7 +75,8 @@ fn ground(world: &mut GameWorld, interrupted: &mut Vec<u32>) -> bool {
             item.maker = None;
             item.component_id = component_id;
             item.food = rotten.food;
-            item.reserved_by = None;
+            //变质时退回工人预约，保留玩家对同一地面位置下达的清除指令。
+            item.reserved_by = item.clear_requested_by.map(|_| item.id);
             item.haul_retry_at = 0.0;
         } else {
             world.remove_ground_item(i);

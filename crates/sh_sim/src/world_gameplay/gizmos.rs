@@ -9,6 +9,9 @@ use sh_assets::vanilla::jobs::FlightSpec;
 
 mod status;
 
+//齐射每支箭在设定仰角上下的随机偏转，让箭一出手就扇开。
+const VOLLEY_ANGLE_SPREAD: f32 = 8.0;
+
 impl GameWorld {
     //从武器定义的起点检查到弹药挂点，炮口伸进墙体时不能越墙出膛。
     fn gizmo_muzzle(&self, pos: Vec3, spec: &SiegeGizmoSpec, launch: FlightSpec, yaw: f32) -> Option<Vec3> {
@@ -24,28 +27,35 @@ impl GameWorld {
         Some(muzzle)
     }
 
-    //炮台从发射点检查视线，陷阱按目标的实际体型检查近战距离。
-    fn gizmo_reaches(&self, pos: Vec3, spec: &SiegeGizmoSpec, m: &HostileUnit) -> bool {
+    //炮台从发射点检查视线，陷阱按目标的实际体型检查近战距离；品质按比例放大射程/触发范围。
+    fn gizmo_reaches(&self, pos: Vec3, spec: &SiegeGizmoSpec, m: &HostileUnit, range_mult: f32) -> bool {
         let feet = Vec3::from_array(m.pos);
         let delta = feet - pos;
-        if delta.length_squared() > spec.range * spec.range { return false; }
+        let range = spec.range * range_mult;
+        if delta.length_squared() > range * range { return false; }
         if let Some(projectile) = &spec.projectile {
             let launch = projectile.flight;
-            self.gizmo_muzzle(pos, spec, launch, delta.x.atan2(delta.z))
-                .is_some_and(|eye| self.terrain.has_line_of_sight(eye, feet + Vec3::Y * launch.height))
+            let yaw = delta.x.atan2(delta.z);
+            let origin = flight::origin(launch, pos, yaw);
+            self.gizmo_muzzle(pos, spec, launch, yaw).is_some_and(|muzzle| {
+                //高抛齐射先从炮口向上飞，越过矮城垛凭的是起点上方的天空；这里改从发射原点（塔顶）看目标，
+                //避免炮口比起点低一截时被自己面前的矮墙蹭掉视线。平射炮台仍从炮口检查，防止隔墙直射。
+                let from = if spec.volley.is_some() { origin } else { muzzle };
+                self.terrain.has_line_of_sight(from, feet + Vec3::Y * launch.height)
+            })
         } else {
             let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.trap_needs_target_species");
             let radius = m.tuning(data).map_or(0.5, |def| def.moves.radius);
-            delta.length_squared() <= (spec.trap_reach + radius).powi(2)
+            delta.length_squared() <= (spec.trap_reach * range_mult + radius).powi(2)
         }
     }
 
     //只在新一轮出手前查附近敌人。保持当前目标时使用换人阈值，平分按稳定编号决定。
-    fn gizmo_target(&self, pos: Vec3, state: GizmoState, spec: &SiegeGizmoSpec, nearby: &mut Vec<usize>) -> Option<u32> {
+    fn gizmo_target(&self, pos: Vec3, state: GizmoState, spec: &SiegeGizmoSpec, nearby: &mut Vec<usize>, range_mult: f32) -> Option<u32> {
         if self.hostiles.is_empty() { return None; }
         let last = state.target;
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.commando_requires_combat_parameters").constants;
-        self.spatial.hostiles.query_radius(pos, spec.range, nearby);
+        self.spatial.hostiles.query_radius(pos, spec.range * range_mult, nearby);
         let mut best = None;
         let mut top = rules.battle.min_menace;
         for &j in nearby.iter() {
@@ -57,12 +67,37 @@ impl GameWorld {
             if last == Some(m.id) { score *= rules.melee.player_threshold; }
             if score < top || (score == top && best.is_some_and(|id|
                 last == Some(m.id) || (last != Some(id) && id <= m.id))) { continue; }
-            if self.gizmo_reaches(pos, spec, m) {
+            if self.gizmo_reaches(pos, spec, m, range_mult) {
                 best = Some(m.id);
                 top = score;
             }
         }
         best
+    }
+
+    //齐射瞄准点：按投石式高抛弹道的真实飞行时间给移动目标打提前量，箭出手后不再追踪。
+    fn volley_aim(&self, target: crate::combat::CombatTarget, eye: Vec3, launch: FlightSpec,
+        angle_deg: f32, gravity: f32, feet: Vec3) -> Vec3 {
+        let base = feet + Vec3::Y * launch.height;
+        let velocity = self.target_velocity(target);
+        if velocity == Vec3::ZERO { return base; }
+        let mut aim = base;
+        for _ in 0..2 {
+            let (_, defense) = flight::lob_high_arc(eye, aim, angle_deg, gravity);
+            aim = base + velocity * defense.remaining;
+        }
+        aim
+    }
+
+    //落点散布：在散布半径的圆盘内取一点，越靠中心越密（半径按随机数平方）。
+    //普通圆盘均匀分布时怪身体只占中心 1% 面积，30 支箭几乎全砸空地；平方分布让中心附近明显更密，
+    //外圈依然能铺到半径边缘的敌人，最远落点仍在散布半径内。
+    fn volley_scatter(&mut self, spread: f32) -> Vec3 {
+        if spread <= 0.0 { return Vec3::ZERO; }
+        let u = self.next_rand_f32();
+        let radius = spread * u * u;
+        let angle = std::f32::consts::TAU * self.next_rand_f32();
+        Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius)
     }
 
     //机关冷却从动作开始时计时，动画播完且冷却结束才能开始下一轮。
@@ -105,7 +140,8 @@ impl GameWorld {
                     let shots = flying.get_or_insert_with(|| {
                         let mut shots = crate::nav::FastIdMap::<u32>::default();
                         for shot in &self.projectiles {
-                            if matches!(shot.attack, crate::combat::ProjectileAttack::Gizmo { .. }) {
+                            //齐射弹丸在发射时已经扣过弹药，不算在“最后一发还在飞”的保护里。
+                            if matches!(shot.attack, crate::combat::ProjectileAttack::Gizmo { prepaid: false, .. }) {
                                 *shots.entry(shot.shooter_id).or_default() += 1;
                             }
                         }
@@ -117,7 +153,8 @@ impl GameWorld {
                 state.started = None;
             }
             if state.started.is_none() {
-                let next = if f.ammo > 0 { self.gizmo_target(pos, state, spec, &mut nearby) } else { None };
+                let range_mult = resources.modifiers.for_item(state.kind).gizmo_range[f.quality as usize - 1];
+                let next = if f.ammo >= spec.ammo_per_round.max(1) { self.gizmo_target(pos, state, spec, &mut nearby, range_mult) } else { None };
                 let Some(target) = next else {
                     if pending == 0 && f.gizmo.is_some_and(|g| g.started.is_some()) { self.reset_gizmo(index, state); }
                     continue;
@@ -154,13 +191,60 @@ impl GameWorld {
                 let delta = feet - pos;
                 state.yaw = delta.x.atan2(delta.z);
                 if remaining <= 0.0 && let Some(eye) = self.gizmo_muzzle(pos, spec, launch, state.yaw) {
-                    let (vel, defense) = flight::aim(launch, eye, feet);
-                    self.projectiles.push(CombatProjectile {
-                        id: flight::launch(&mut self.next_entity_id, &mut self.events, eye, launched_at),
-                        launched_at, pos: eye.to_array(), vel, defense, target: crate::combat::CombatTarget::Monster(id),
-                        attack: crate::combat::ProjectileAttack::Gizmo { kind: state.kind, owner: f.owner },
-                        target_height: launch.height, kind: launch.kind, shooter_id: f.id,
-                    });
+                    //后面齐射要打乱落点（可变借用世界取随机数），这里先把家具字段拷成值。
+                    let (owner, quality, shooter_id) = (f.owner, f.quality, f.id);
+                    let target = crate::combat::CombatTarget::Monster(id);
+                    let prepaid = spec.ammo_per_round > 0;
+                    let attack = crate::combat::ProjectileAttack::Gizmo { kind: state.kind, owner, quality, prepaid };
+                    if let Some(volley) = spec.volley {
+                        //齐射：一轮动作同时抛出多枚抛物线弩矢，落点散布在以目标点为圆心、spread 为半径的圆盘内；
+                        //每支箭还单独随机仰角，出手瞬间就朝不同方向扇开，不再先并成一股再散落。
+                        //每枚箭单独走物理弹道，砸中谁算谁，出手时扣一发弹药。
+                        let gravity = volley.gravity;
+                        for _ in 0..volley.count {
+                            let jitter = (self.next_rand_f32() * 2.0 - 1.0) * VOLLEY_ANGLE_SPREAD;
+                            let angle = volley.angle_deg + jitter;
+                            //每支箭的仰角不同、飞行时间也不同，提前量要按这支箭自己的仰角单独算，
+                            //不然移动目标只按基准仰角打提前量，其余箭会整体偏到目标身后。
+                            let aim_center = self.volley_aim(target, eye, launch, angle, gravity, feet);
+                            let aim = aim_center + self.volley_scatter(volley.spread);
+                            let (vel, defense) = flight::lob_high_arc(eye, aim, angle, gravity);
+                            self.projectiles.push(CombatProjectile {
+                                id: flight::launch(&mut self.next_entity_id, &mut self.events, eye, launched_at),
+                                launched_at, pos: eye.to_array(), vel, defense, target,
+                                attack: attack.clone(),
+                                target_height: launch.height, kind: launch.kind, shooter_id,
+                                rules: sh_assets::modifiers::Shot {
+                                    mode: sh_assets::modifiers::Trajectory::High, gravity, angle_deg: angle, ..launch.rules
+                                }, pierced: Vec::new(),
+                            });
+                        }
+                    } else {
+                        let velocity = if launch.rules.lead { self.target_velocity(target) } else { Vec3::ZERO };
+                        let (vel, defense) = flight::aim_at(launch, eye, feet, velocity);
+                        self.projectiles.push(CombatProjectile {
+                            id: flight::launch(&mut self.next_entity_id, &mut self.events, eye, launched_at),
+                            launched_at, pos: eye.to_array(), vel, defense, target,
+                            attack, target_height: launch.height, kind: launch.kind, shooter_id,
+                            rules: launch.rules, pierced: Vec::new(),
+                        });
+                    }
+                    if prepaid {
+                        let f = &mut self.furniture[index];
+                        f.ammo -= spec.ammo_per_round;
+                        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+                        if f.ammo < spec.ammo_per_round {
+                            if state.disposable {
+                                spent.push(f.id);
+                                continue;
+                            }
+                            if let Some(base) = state.reload_base {
+                                f.change_gizmo(resources.get(base), &resources);
+                                self.ledger.mark_dirty();
+                                continue;
+                            }
+                        }
+                    }
                 }
             } else {
                 self.advance_response(Defender::Enemy(j), pos, remaining, dt.min(age), dt, &mut state.response);
@@ -227,9 +311,12 @@ impl GameWorld {
             Some(moves) if moves.rig_table.is_some() => moves.hit_stun.as_ref().map(|clip| clip.end),
             _ => m.kind.rig_duration(rules.human_hit_stun.end, rules.goblin_hit_stun.end, rules.hit_stun_fallback),
         }.unwrap_or(rules.hit_stun_fallback);
+        //模组远程怪物与本体射手一样保留已经消耗的冷却，硬直后不能立刻连射。
+        let mod_ranged = m.template.as_deref().is_some_and(|key| key.starts_with("mod/"))
+            && m.tuning(data).and_then(|def| def.moves.ranged(m.id)).is_some();
         let m = &mut self.hostiles[j];
         //放弃未完成的近战收势，保留技能、射击和治疗各自已经消耗的冷却。
-        if m.attack_anim_timer > 0.0 && !m.defending() && !m.casting_heal() && !m.kind.is_ranged() {
+        if m.attack_anim_timer > 0.0 && !m.defending() && !m.casting_heal() && !m.kind.is_ranged() && !mod_ranged {
             m.attack_cd = 0.0;
         }
         m.cancel_aim();
@@ -248,17 +335,16 @@ impl GameWorld {
     //只有成功夹住目标才会消耗使用次数。护甲抵消伤害时仍可附加减速。
     fn trigger_trap(&mut self, index: usize, j: usize, kind: crate::ResourceId, spec: &SiegeGizmoSpec) {
         let source = self.furniture[index].id;
+        let quality = self.furniture[index].quality;
+        let damage_mult = self.resources.modifiers.for_item(kind).gizmo_damage[quality as usize - 1];
         self.furniture[index].ammo -= 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
         let damage = if spec.damage > 0.0 {
-            self.damage_after_armor(spec.damage, self.hostiles[j].armor, None)
+            self.damage_after_armor(spec.damage * damage_mult, self.hostiles[j].armor, None)
         } else { 0.0 };
-        let target = &mut self.hostiles[j];
-        target.hp -= damage * target.buffs.trap_damage_multiplier();
-        self.events.push(SimEvent::Combat(crate::CombatEffect::TrapTrigger { pos: target.pos.into() }));
-        if target.hp <= 0.0 {
-            target.defeated_by = Some(source);
-        }
+        self.monster_hit(j, source, sh_assets::native::abi::HIT_OTHER, damage);
+        let pos = self.hostiles[j].pos.into();
+        self.events.push(SimEvent::Combat(crate::CombatEffect::TrapTrigger { pos }));
         self.gizmo_statuses(j, self.furniture[index].owner, source, kind);
         self.enemy_panic_on_hit(j, source);
     }

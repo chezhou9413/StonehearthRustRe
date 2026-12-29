@@ -1,0 +1,13 @@
+[
+  {
+    "id": "sh_inspector:satiety",
+    "label": "i18n(sh_inspector:needs.satiety)",
+    "maximum": 100,
+    "initial": 100,
+    "decay_per_hour": 0,
+    "threshold": 20,
+    "critical": 5,
+    "consume_ticks": 40,
+    "supplies": []
+  }
+]

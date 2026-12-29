@@ -56,7 +56,7 @@ pub(crate) fn prepare_craft(
         .ingredients
         .iter()
         .enumerate()
-        .find(|(row, ing)| !ing.currency && order.products.is_empty() && delivered(order, *row) < ing.amount);
+        .find(|(row, ing)| !order.materials_waived && !ing.currency && order.products.is_empty() && delivered(order, *row) < ing.amount);
     let Some((row, _)) = next else {
         let cell = world.citizens[i].cell_pos();
         if order.bench_id.is_none() && order.supply_cell.is_none() {
@@ -66,7 +66,7 @@ pub(crate) fn prepare_craft(
                 super::placement::temporary_route(world, i)
                     .map(|(p, path)| (None, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5), path))
             } else {
-                let available = super::dispatch::workbench(world, owner, Some(order), recipe, cell, None, Some(bench));
+                let (available, _) = super::dispatch::workbench(world, owner, Some(order), recipe, cell, None, Some(bench));
                 if available.as_ref().is_some_and(|b| b.load == super::dispatch::BenchLoad::Busy) {
                     let retry = world.tick_count + crate::nav::FAILED_TARGET_COOLDOWN_TICKS;
                     let batch = world.workshops[job.index()].orders.iter_mut().find(|o| o.id == id).unwrap();
@@ -272,11 +272,12 @@ pub(super) fn station_lost(world: &mut GameWorld, i: usize, job: JobId, id: u32,
 pub(super) fn inputs_ready(order: &crate::CraftOrder, recipe: &crate::crafting::ResolvedRecipe, tick: u64) -> bool {
     !order.fulfilled() && order.products.is_empty() && order.laid == order.supplies.len()
         && !order.has_expired_items(tick)
-        && recipe.ingredients.iter().enumerate().all(|(row, ing)| ing.currency || delivered(order, row) == ing.amount)
+        && (order.materials_waived || recipe.ingredients.iter().enumerate().all(|(row, ing)| ing.currency || delivered(order, row) == ing.amount))
 }
 
 //取消订单时中断全部仍在处理该单的工匠，并将未用物资和未取成品原样退还。
 pub(crate) fn cancel_order(world: &mut GameWorld, job: JobId, id: u32) {
+    let installation = world.workshops[job.index()].orders.by_id(id).and_then(|o| o.installation);
     let batches: Vec<_> = world.workshops[job.index()].family(id).map(|o| o.id).collect();
     for i in 0..world.citizens.len() {
         if batches.iter().any(|&batch| working_on(world.citizens[i].task, job, batch)) {
@@ -285,6 +286,10 @@ pub(crate) fn cancel_order(world: &mut GameWorld, job: JobId, id: u32) {
     }
     for batch in batches { return_supplies(world, job, batch); }
     world.workshops[job.index()].remove(id);
+    if let Some(target) = installation && world.furniture.iter().any(|f| f.id == target
+        && f.delivery == crate::installation::Delivery::AwaitingCraft { job, order: id }) {
+        world.remove_furniture(target);
+    }
 }
 
 //材料仍在工匠身上时允许带料换台。已有台面进度时只重走到原工位的路。
@@ -313,13 +318,16 @@ pub(crate) fn reroute_bench(world: &mut GameWorld, i: usize, job: JobId, id: u32
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
 }
 
-//拆台前区分还在送来的原料和台面已有的实物，保留订单供其他工作台接手。
+//拆台时取消只发给本设备的单批订单，普通工单仍可以换台。
 pub(crate) fn release_workbench(world: &mut GameWorld, bench: u32) {
     for job in JobId::crafters(&world.resources) {
         let affected: Vec<_> = world.workshops[job.index()].orders.iter()
-            .filter(|o| o.bench_id == Some(bench)).map(|o| (o.id, o.assigned_to, o.on_bench())).collect();
-        for (id, assigned, started) in affected {
-            if let Some(who) = assigned
+            .filter(|o| o.station() == Some(bench))
+            .map(|o| (o.id, o.assigned_to, o.on_bench(), o.requested_bench.is_some())).collect();
+        for (id, assigned, started, directed) in affected {
+            if directed {
+                cancel_order(world, job, id);
+            } else if let Some(who) = assigned
                 && let Some(i) = world.citizen_index_if(who, |c| working_on(c.task, job, id))
             {
                 station_lost(world, i, job, id, started);
@@ -343,6 +351,7 @@ pub(crate) fn return_supplies(world: &mut GameWorld, job: JobId, id: u32) {
     order.progress = 0.0;
     order.batch_seconds = None;
     order.sealed = false;
+    order.materials_waived = false;
     let released = order.bench_id.take().is_some();
     order.laid = 0;
     let supplies = std::mem::take(&mut order.supplies);

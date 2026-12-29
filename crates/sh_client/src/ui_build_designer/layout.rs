@@ -37,7 +37,7 @@ impl<'a> Layout<'a> {
     //最窄时保证三组顶部控件互不遮挡，最矮时仍能看到两张模板和四种建材。
     pub fn new(ctx: &Context, top: f32, settings: &'a GameSettings, shortcut: Option<BuildKey>) -> Option<Self> {
         let screen = ctx.screen_rect();
-        let (_, _, dock) = crate::ui_menu::dock_geometry(screen);
+        let (_, _, dock) = crate::ui_menu::dock_geometry(ctx);
         //聊天按钮固定在距底 96 点处，不随命令栏缩小。
         let free = screen.height() - top - (104.0 * dock).max(100.0);
         if free <= 0.0 || screen.width() <= CLOCK { return None; }

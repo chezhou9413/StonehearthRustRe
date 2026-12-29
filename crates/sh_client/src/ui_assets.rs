@@ -278,6 +278,15 @@ impl UiTextures {
         self.dynamic_icons.remove(&crate::ui_build_templates::custom_key(id));
     }
 
+    //地标由多块体素组成，按刷子定义缓存缩略图。
+    pub fn landmark_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
+        let key = format!("landmark/{path}");
+        if let Some(cached) = self.dynamic_icons.get(&key) { return cached.clone(); }
+        let image = self.portrait_renderer.render_landmark(ctx, assets, path);
+        self.dynamic_icons.insert(key, image.clone());
+        image
+    }
+
     //话题模型只在首次出现时绘制，天气贴图和物品图标沿用原有缓存。
     pub fn subject_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
         self.unit_icon(ctx, assets, path, None)

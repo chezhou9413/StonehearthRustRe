@@ -68,14 +68,15 @@ impl EnemyCamp {
         -> impl Iterator<Item = (IVec3, IVec3)> + use<'a>
     {
         let base = (Vec3::from_array(self.center) + Vec3::from_array(self.props[part].offset)).floor().as_ivec3();
-        let piece = match self.kind {
-            CampKind::UndeadCrypt => &data.crypt.parts[part].piece,
-            CampKind::GoblinWolfOutpost => data.tribute.aftermath.outpost.pieces()[part],
-            CampKind::Wild(kind) => data.raid_parties.wild.sites[&kind].fire.as_ref().expect_text("sim.campaigns.field_camp_needs_fire_pond"),
-            CampKind::Ruin(color) => self.ruin_piece(data, color),
+        let bounds: &[(IVec3, IVec3)] = match self.kind {
+            CampKind::UndeadCrypt => &data.crypt.parts[part].piece.bounds,
+            CampKind::GoblinWolfOutpost => &data.tribute.aftermath.outpost.pieces()[part].bounds,
+            CampKind::Wild(kind) => &data.raid_parties.wild.sites[&kind].fire.as_ref().expect_text("sim.campaigns.field_camp_needs_fire_pond").bounds,
+            CampKind::Ruin(color) => &self.ruin_piece(data, color).bounds,
+            CampKind::PlacedScenery => &[],
             _ => unreachable!("{}", lang::tr("sim.campaigns.only_physical_camps_have_collision")),
         };
-        piece.bounds.iter().map(move |&(lo, hi)| (base + lo, base + hi))
+        bounds.iter().map(move |&(lo, hi)| (base + lo, base + hi))
     }
 
     //构件被毁和烛台熄灭都只释放自身的碰撞盒。

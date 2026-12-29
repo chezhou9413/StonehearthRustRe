@@ -5,6 +5,18 @@ use egui::{Color32, Context, FontId, LayerId, Pos2, Rect, vec2};
 //和占地、模型共用落点。鼠标在窗口上方时不画地图提示。
 pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option<(String, Color32)>) {
     let tool = state.tool;
+    if let Some(picker) = &state.ui_state.mod_picker && picker.placing() {
+        if !state.pointer_in_world() || state.right_dragging || state.middle_dragging { return (None, None); }
+        let preview = state.hover_hit.and_then(|hit| picker.preview(&state.world, hit.cell));
+        let mut text = lang::trf("ui.mods.placement_hint", &[format_args!("{}", state.settings.rotation_hint())]);
+        let mut color = Color32::from_rgb(163, 237, 226);
+        if let Some(reason) = preview.as_ref().and_then(|p| p.problem) {
+            text.push('\n');
+            text.push_str(reason);
+            color = Color32::LIGHT_RED;
+        }
+        return (preview, Some((text, color)));
+    }
     if !matches!(tool, ToolMode::PlaceTemplate | ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
         | ToolMode::BuildPortal | ToolMode::BuildFixture) || !state.pointer_in_world()
         || state.right_dragging || state.middle_dragging {
@@ -24,6 +36,8 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
         } else if state.pending_blueprint.is_some() {
             (lang::trf("client.app.waiting_confirmation_owner", &[format_args!("{title}")]), attention)
+        } else if ui.template_pasture {
+            (format!("{title}\n{}", lang::tr("sim.blueprint_site.pasture_warning")), Color32::LIGHT_RED)
         } else if ui.template_adjusted {
             (lang::trf("client.app.pasted_repositioning", &[format_args!("{title}")]), attention)
         } else { (title, ready) };
@@ -34,6 +48,7 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
     let f = if draft {
         match state.draft_fixture() {
             Ok(f) => FurniturePreview {
+                model: crate::ui_mods::placement::Model::Fixture,
                 uri: f.uri, cell: f.local_pos, extra: Vec::new(), variants: Vec::new(), yaw: (f.rotation_deg as f32).to_radians(), problem: None,
             },
             Err(reason) => return (None, Some((reason.to_owned(), Color32::LIGHT_RED))),

@@ -122,7 +122,7 @@ impl RecipeView<'_> {
                 list.push(Supplier {
                     recipe: r, item: id, item_name: self.world.resources.get(id).display_name.as_str(),
                     gross, consumed, net, staff, staff_level, bench_text, bench_ready,
-                    active: level.is_some_and(|n| n >= r.min_level), paused: self.world.workshops[r.job.index()].paused(self.owner),
+                    active: level.is_some_and(|n| n >= r.min_level), paused: self.world.workshops[r.job.index()].paused_for(self.owner, false),
                     byproduct: r.produces[0].0 != id, parent_cycle,
                 });
             }

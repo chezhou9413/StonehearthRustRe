@@ -5,12 +5,19 @@ use std::time::{Duration, Instant};
 
 //在后台解析域名并建立连接，取消加入时直接丢弃结果。
 pub struct PendingConnection {
-    task: JoinHandle<Result<(String, TcpStream), String>>,
+    task: JoinHandle<Result<ReadyConnection, String>>,
+}
+
+//收到目录后仍未入房，客户端可以先按需重编本地物品表。
+pub struct ReadyConnection {
+    pub(super) server: String,
+    pub(super) stream: TcpStream,
+    pub order: Vec<String>,
 }
 
 impl PendingConnection {
     //域名和 IP 共用同一入口，端口使用穿透服务分配的公网端口。
-    pub fn start(host: &str, port: &str) -> Result<Self, String> {
+    pub fn start(host: &str, port: &str, resources: std::sync::Arc<sh_assets::defs::ResourceCatalog>) -> Result<Self, String> {
         let host = host.trim();
         let host = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
         if host.is_empty() || host.contains(['/', '\\']) || host.contains(char::is_whitespace)
@@ -21,14 +28,29 @@ impl PendingConnection {
         let port = port.trim().parse::<u16>().ok().filter(|p| *p != 0)
             .ok_or(lang::tr("net.client.port_should_integer_number_between"))?;
         let host = host.to_owned();
-        Ok(Self { task: thread::spawn(move || dial(&host, port)) })
+        Ok(Self { task: thread::spawn(move || {
+            use crate::protocol::{ClientPacket, NET_PROTOCOL_VERSION, read_packet, write_packet};
+            let (server, mut stream) = dial(&host, port)?;
+            stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|e| e.to_string())?;
+            write_packet(&mut stream, &ClientPacket::ItemOrder {
+                protocol_version: NET_PROTOCOL_VERSION, definition_stamp: resources.definition_stamp,
+            }).map_err(|e| format!("发送联机目录请求失败，{e}"))?;
+            let mut order = read_packet::<Result<Vec<String>, String>>(&mut stream)
+                .map_err(|e| format!("接收物品目录失败，请核对联机协议 {NET_PROTOCOL_VERSION}，{e}"))??;
+            stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+            if !order.is_empty() {
+                resources.verify_peer_order(&order)?;
+                if order.iter().eq(resources.items.iter().map(|item| &item.uri)) { order.clear(); }
+            }
+            Ok(ReadyConnection { server, stream, order })
+        }) })
     }
 
     //每帧只查看状态，避免解析域名期间阻塞菜单。
     pub fn ready(&self) -> bool { self.task.is_finished() }
 
     //取出已完成的连接和玩家填写的地址。
-    pub(super) fn finish(self) -> Result<(String, TcpStream), String> {
+    pub fn finish(self) -> Result<ReadyConnection, String> {
         self.task.join().map_err(|_| lang::tr("net.client.online_connection_route_exited_abnormally"))?
     }
 }

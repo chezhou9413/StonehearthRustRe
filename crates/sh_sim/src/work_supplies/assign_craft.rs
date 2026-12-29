@@ -38,11 +38,12 @@ pub(crate) fn prioritize_apprentices(world: &GameWorld, idle: &mut [usize]) {
         if high == low { continue; }
         //同一主单可能同时有可代收的成品和待制作的高阶批次，交接不受主单暂停影响。
         let (mut easiest, mut hardest) = (high, 0);
-        for order in &world.workshops[job.index()].orders {
+        let queue = &world.workshops[job.index()];
+        for order in &queue.orders {
             if order.owner != owner || !ready(world, order) { continue; }
             let resume = order.assigned_to.is_none() && order.on_bench();
             if resume && !order.products.is_empty() { easiest = 0; }
-            let fresh = order.parent_id.is_none() && !order.paused && !order.awaiting_final_pickup();
+            let fresh = order.parent_id.is_none() && !queue.order_paused(order) && !order.awaiting_final_pickup();
             if !fresh && !(resume && order.products.is_empty()) { continue; }
             let Some(recipe) = world.workshop_recipe(owner, job, &order.recipe_id) else { continue };
             if recipe.min_level > high { continue; }
@@ -75,12 +76,12 @@ impl CraftDispatch {
         let owner = root.owner;
         if recipe.gold_cost > 0 && order.is_none_or(|o| o.products.is_empty())
             && world.player_gold(owner) < recipe.gold_cost { return None; }
-        let plan = if recipe.workshop_uri.is_some() && !order.is_some_and(CraftOrder::on_bench) {
+        let plan = if recipe.workshop_uri.is_some() && order.and_then(CraftOrder::station).is_none() {
             Some(&*self.benches.get_or_insert_with(|| super::BenchPlan::collect(world)))
         } else { None };
-        let bench = workbench(world, owner, order, recipe, start, plan, None)?;
+        let bench = workbench(world, owner, order, recipe, start, plan, None).0?;
         if bench.load != BenchLoad::Free { return None; }
-        let batch = if order.is_some_and(|o| !o.products.is_empty() || super::orders::inputs_ready(o, recipe, world.tick_count)) {
+        let batch = if world.waive_materials(owner, order) || order.is_some_and(|o| !o.products.is_empty() || super::orders::inputs_ready(o, recipe, world.tick_count)) {
             None
         } else {
             let stock = self.materials.entry(owner).or_insert_with(|| world.workshop_stock(owner));
@@ -124,8 +125,23 @@ fn choose<'a>(world: &'a GameWorld, worker: usize, stock: &mut CraftDispatch, st
         if level >= recipe.min_level && recipe.accepts_worker(world, c)
             && let Some(pick) = stock.consider(world, start, batch, false, recipe) { return Some(pick); }
     }
+    if world.ace_enabled() {
+        choose_group(world, worker, stock, start, Some(false))
+            .or_else(|| choose_group(world, worker, stock, start, Some(true)))
+    } else {
+        choose_group(world, worker, stock, start, None)
+    }
+}
+
+//同列按玩家排序派工。直接制作没有可接批次时才轮到维持库存。
+fn choose_group<'a>(world: &'a GameWorld, worker: usize, stock: &mut CraftDispatch, start: IVec3,
+                    group: Option<bool>) -> Option<Candidate<'a>> {
+    let c = &world.citizens[worker];
+    let (owner, job, level) = (c.owner, c.job, c.job_level);
+    let queue = &world.workshops[job.index()];
     let mut parallel = Vec::new();
     for root in queue.visible_orders(owner) {
+        if group.is_some_and(|maintain| maintain != root.mode.is_maintain()) { continue; }
         let Some(recipe) = world.workshop_recipe(owner, job, &root.recipe_id) else { continue };
         if !recipe.accepts_worker(world, c) { continue; }
         //先接手停留在台面的物资，换人不丢进度，也不重复领料。
@@ -177,7 +193,7 @@ fn pick_craft_order(
     }
     let Some(picked) = picked else {
         let queue = &world.workshops[job.index()];
-        if !queue.paused(owner) && queue.visible_orders(owner).any(|o| !o.paused && o.ingredient_wait == Some(IngredientWait::Stuck)) {
+        if queue.visible_orders(owner).any(|o| !queue.order_paused(o) && o.ingredient_wait == Some(IngredientWait::Stuck)) {
             super::search::finish_pass(world, owner, job);
         }
         return None;
@@ -204,6 +220,9 @@ fn pick_craft_order(
     let id = if parallel { world.start_parallel_batch(job, root) } else { root };
     let order = world.workshops[job.index()].orders.iter_mut().find(|o| o.id == id).unwrap();
     let resume = order.on_bench();
+    if !resume && order.supplies.is_empty() && claims.is_empty() {
+        order.materials_waived = world.dev_free_craft && owner == 0;
+    }
     order.claims = claims;
     order.assigned_to = Some(who);
     order.ingredient_wait = None;

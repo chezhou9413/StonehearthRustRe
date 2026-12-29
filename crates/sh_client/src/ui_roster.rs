@@ -27,6 +27,7 @@ pub fn draw_roster_screen(
     assets: &AssetDatabase,
     ui_state: &mut UiState,
     embark: &mut EmbarkConfig,
+    settings: &mut crate::settings::GameSettings,
     guest: bool,
     actions: &mut UiActions,
 ) {
@@ -162,7 +163,9 @@ pub fn draw_roster_screen(
                 let name_rect = stage.rect(1359.0,135.0,417.0,42.0);
                 edit_name(ui, name_rect, ("detail_name",sel_idx), m, 24.0*s);
                 if preparation::button(ui, tex, assets, stage.rect(1180.0, 960.0, 354.0, 65.0), "prepare_carefully.person") {
-                    ui_state.preparation = Some(preparation::Editor::Member { index: sel_idx, draft: m.clone(), search: String::new() });
+                    ui_state.preparation = Some(preparation::Editor::Member {
+                        index: sel_idx, draft: m.clone(), search: String::new(), preset: Default::default(),
+                    });
                     actions.small_click = true;
                 }
                 if option_lock(ui,ctx,tex,assets,stage.rect(1782.0,143.0,24.0,31.0),&mut m.option_locks.name,m.locked,lang::tr("ui.roster.name")) {
@@ -462,7 +465,7 @@ pub fn draw_roster_screen(
                 actions.extra_sfx.push(crate::audio::SfxKind::UiEmbark);
             }
         });
-    preparation::draw(ctx, tex, assets, ui_state, embark, actions);
+    preparation::draw(ctx, tex, assets, ui_state, embark, settings, actions);
 }
 
 const PAGE_SIZE: usize = 5;

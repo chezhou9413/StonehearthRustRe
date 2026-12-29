@@ -167,7 +167,7 @@ impl GameWorld {
                 interrupt_citizen_task(self, i, false);
                 return;
             };
-            f.change_gizmo(self.resources.get(kind));
+            f.change_gizmo(self.resources.get(kind), &self.resources);
         }
         if success { self.burn_station_fuel(activity.station); }
         if success && let Some(items) = self.mod_state.work_inputs.remove(&id) {

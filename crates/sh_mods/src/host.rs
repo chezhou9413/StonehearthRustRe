@@ -11,12 +11,14 @@ pub(super) struct Host<'a> {
     owner: u8,
     actor: u32,
     view: super::Inspector<'a>,
+    pub pos: [f32; 3],
     pub action: Option<&'a str>,
     pub commands: Pending,
 }
 
 #[derive(Default)]
 pub(super) struct Pending {
+    operation: Option<(String, String, sh_sim::dev_ops::Operation)>,
     travel: Option<sh_sim::mod_maps::Travel>,
     delivery: Option<(u32, bool)>,
     pull: Option<(u32, ResourceId, u16)>,
@@ -30,6 +32,7 @@ pub(super) struct Pending {
 }
 
 enum Command {
+    Label(sh_sim::mod_labels::Label),
     Merchant(String, u32),
     Delivery(String),
     Crop(String),
@@ -49,7 +52,7 @@ enum Command {
     FarmModifier(String, u32, u16),
     Machine(u32, bool),
     MachineRecipe(u32, u16),
-    Number(String, i64), Text(String, String), Notify(String, String), Bulletin(String, String, Option<u8>),
+    Number(String, i64), Text(String, String), Notify(String, String), Bulletin(String, String, Option<u8>, Option<u16>),
     Drop(ResourceId, usize), Season(Season), Citizen(String, String), Camp(CampKind, String),
     Gong, Timer(u64, ModTimer), CancelTimer(String, u32, String),
     Focus(u32, sh_sim::mod_combat::Focus),
@@ -61,7 +64,7 @@ enum Command {
 impl<'a> Host<'a> {
     //一次回调共享一份收件箱，不复制整座城镇的库存或居民。
     pub fn new(world: &'a GameWorld, ns: &'a str, owner: u8, actor: u32) -> Self {
-        Self { world, ns, owner, actor, action: None, view: super::Inspector::new(world, owner, ns), commands: Pending::default() }
+        Self { world, ns, owner, actor, pos: [0.0; 3], action: None, view: super::Inspector::new(world, owner, ns), commands: Pending::default() }
     }
 
     //回调成功后才把组件编辑与物资命令交给同一次结算。
@@ -86,6 +89,18 @@ impl<'a> Host<'a> {
         let w = self.world;
         Some(match key {
             "api_level" => API_LEVEL.into(),
+            "definition_stamp" => (w.resources.definition_stamp & i64::MAX as u64) as i64,
+            "mod_debug" => (self.owner == 0 && w.mod_debug).into(),
+            "damage_pct" => (w.dev_damage_mult * 100.0).round() as i64,
+            "pierce_pct" => (w.dev_pierce_bonus * 100.0).round() as i64,
+            "free_craft" => w.dev_free_craft.into(),
+            "damage_numbers" => w.dev_damage_numbers.into(),
+            "monsters" => w.catalog_monsters().len() as i64,
+            "creatures" => w.catalog_creatures().len() as i64,
+            "fish" => w.catalog_creatures().iter().filter(|e| e.aquatic).count() as i64,
+            "plants" => w.catalog_plants().len() as i64,
+            "camp_props" => w.catalog_props().len() as i64,
+            "landmarks" => w.catalog_landmarks().len() as i64,
             "traders" => w.traders.iter().filter(|t| t.owner == self.owner).count() as i64,
             "quests" => w.campaigns.active_quests.iter().filter(|q| q.owner == self.owner).count() as i64,
             "story_day" | "story_choice" => w.story_field(self.owner, arg, key == "story_choice")?,
@@ -98,6 +113,7 @@ impl<'a> Host<'a> {
             "is_biome" => i64::from(w.resources.biomes[w.biome.slot as usize].id == arg),
             "ticks_per_second" => sh_sim::calendar::FIXED_TICK_DT.recip().round() as i64,
             "hostiles" => self.view.hostiles().len() as i64,
+            "actor_count" => self.view.actor_count(arg)?,
             "skills" => w.resources.abilities.skills.len() as i64,
             "statuses" => w.resources.abilities.statuses.len() as i64,
             "town_buildings" => w.buildings.iter().filter(|b| b.owner == self.owner).count() as i64,
@@ -147,6 +163,23 @@ impl<'a> Host<'a> {
             return Some(0);
         }
         let cmd = match op {
+            DEV_CREATE | DEV_EDIT | DEV_RULE | SPAWN_UNIT => {
+                use sh_sim::dev_ops::Operation;
+                let Some(action) = self.action else { return Some(0); };
+                if self.commands.operation.is_some() || a.is_empty() || b.len() > 4096
+                    || op != SPAWN_UNIT && (self.owner != 0 || !self.world.mod_debug) {
+                    return Some(0);
+                }
+                let request = match op {
+                    DEV_CREATE if n == 0 => Operation::Create { kind: a.into(), json: b.into() },
+                    DEV_EDIT => Operation::Edit { actor: n.try_into().ok()?, field: a.into(), value: b.into() },
+                    DEV_RULE if b.is_empty() => Operation::Rule { key: a.into(), value: n },
+                    SPAWN_UNIT => Operation::Summon { uri: a.into(), position: b.into(), actor: n.try_into().ok()? },
+                    _ => return None,
+                };
+                self.commands.operation = Some((self.ns.into(), action.into(), request));
+                return Some(1);
+            }
             MAP_DEPART | MAP_RETURN => {
                 let action = self.action?;
                 if self.commands.travel.is_some() || self.commands.delivery.is_some() || self.commands.pull.is_some() {
@@ -406,8 +439,11 @@ impl<'a> Host<'a> {
             }
             SET => Command::Number(self.key(a)?, n),
             PUT_TEXT => Command::Text(self.key(a)?, b.into()),
+            WORLD_TEXT => Command::Label(self.world.plan_label(self.owner, self.ns, n.try_into().ok()?, self.pos, a, b)?),
             NOTIFY => Command::Notify(a.into(), b.into()),
-            BULLETIN | TOWN_BULLETIN => Command::Bulletin(a.into(), b.into(), (op == TOWN_BULLETIN).then_some(self.owner)),
+            BULLETIN | TOWN_BULLETIN => Command::Bulletin(a.into(), b.into(), (op == TOWN_BULLETIN).then_some(self.owner), None),
+            SHORT_BULLETIN if (0..=3600).contains(&n) => Command::Bulletin(a.into(), b.into(), Some(self.owner),
+                Some(if n == 0 { 5 } else { n as u16 })),
             DROP if (1..=65535).contains(&n) => Command::Drop(self.world.resources.find(a)?, n as usize),
             CITIZEN | CAMP | GONG | SEASON if self.owner != 0 => return None,
             CITIZEN => Command::Citizen(a.into(), b.into()),
@@ -443,7 +479,7 @@ pub(super) unsafe extern "C" fn request(ctx: *mut std::ffi::c_void, op: u32, a: 
     let (Some(a), Some(b)) = (unsafe { a.read() }, unsafe { b.read() }) else { return INVALID };
     let result = host.handle(op, a, b, n);
     //任意一项支付或玩法操作未获批准，整组奖励、扣款和状态写入同时撤销。
-    if matches!(op, MAP_DEPART | MAP_RETURN | GEAR_PRIORITY | SET_EQUIPMENT_ROLE | FISH_TRAP_PLACE | TITLE_CREDIT | FESTIVAL_INVITE | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | WATER_PIPE | PLANTER_SELECT | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE | UNLOCK_CROP | SPAWN_ENCOUNTER)
+    if matches!(op, DEV_CREATE | DEV_EDIT | DEV_RULE | SPAWN_UNIT | MAP_DEPART | MAP_RETURN | GEAR_PRIORITY | SET_EQUIPMENT_ROLE | FISH_TRAP_PLACE | TITLE_CREDIT | FESTIVAL_INVITE | PATROL_ROUTE | FIXTURE_STATE | NEED_ADD | WATER_DEVICE | WATER_PIPE | PLANTER_SELECT | FARM_MODIFIER | COMBAT_FOCUS | WORK_GOTO | WORK_MOVE | WORK_ABORT | CAST_SKILL | STATUS_APPLY | STATUS_REMOVE | COMP_ATTACH | COMP_REMOVE | COMP_SET | COMP_ADD | COMP_TEXT | TAKE | WORK_PRODUCT | CHANGE_GOLD | AWARD_XP | START_WORK | CANCEL_WORK | ENQUEUE_CRAFT | UNLOCK_RECIPE | UNLOCK_CROP | SPAWN_ENCOUNTER)
         && result != Some(1) { host.commands.rejected = true; }
     result.unwrap_or_else(|| {
         log::error!("{}", lang::trf("mods.host.invalid_original_command_parameters", &[format_args!("{}", host.ns), format_args!("{op}"), format_args!("{a}")]));
@@ -478,6 +514,23 @@ impl Pending {
     //命令按处理器内的提交顺序结算，后续处理器能读取已经提交的状态。
     pub fn commit(self, w: &mut GameWorld, rt: &mut ModRuntime, owner: u8) -> bool {
         if self.rejected || self.step.as_ref().is_some_and(|s| !s.accepts(w)) { return false; }
+        if let Some((ns, action, op)) = self.operation {
+            let mixed = self.pull.is_some() || self.travel.is_some() || self.delivery.is_some()
+                || !self.costs.is_empty() || self.gold.is_some() || !self.edits.is_empty() || !self.queue.is_empty();
+            let result = if mixed {
+                Err("创建或编辑动作不能与其它写操作混用".into())
+            } else { w.apply_mod_operation(owner, &action, op) };
+            let ok = result.is_ok();
+            let (id, count, msg) = result.unwrap_or_else(|reason| (0, 0, reason));
+            //保留每个城镇每个包最后一条回执，复用已有快照和差量同步。
+            let prefix = format!("@operation:{owner}:{ns}");
+            w.mod_counters.insert(format!("{prefix}:ok"), ok.into());
+            w.mod_counters.insert(format!("{prefix}:id"), id.into());
+            w.mod_counters.insert(format!("{prefix}:count"), count as i64);
+            w.mod_counters.insert(format!("{prefix}:tick"), w.tick_count as i64);
+            w.mod_state.text.insert(prefix, msg);
+            return ok;
+        }
         if let Some((id, kind, count)) = self.pull && !w.pull_storage(owner, id, kind, count) { return false; }
         //交货由原有委托逻辑统一扣料发奖，避免同批次再通过物资命令支用同一份库存。
         if let Some((id, submit)) = self.delivery {
@@ -553,13 +606,15 @@ impl Pending {
                     job_idx: job.index(), recipe_id, count, maintain: false, front: false,
                 }),
                 Command::Learn(id) => { w.unlock_recipe_for(owner, &id); }
+                Command::Label(line) => w.push_label(line),
                 Command::Notify(title, body) => {
                     if rt.toasts.len() == 32 { rt.toasts.remove(0); }
                     rt.toasts.push(ModToast { title, body, remaining_secs: 5.5 });
                 }
-                Command::Bulletin(title, body, recipient) => {
+                Command::Bulletin(title, body, recipient, duration) => {
                     w.push_bulletin(BulletinKind::Info, title, body, None, vec![]);
                     w.bulletins[0].recipient = recipient;
+                    w.bulletins[0].expires_at = duration.map(|seconds| w.sim_time + f32::from(seconds));
                 }
                 Command::Drop(id, count) => w.mod_supplies(owner, id, count),
                 Command::Season(s) => w.set_season(s),

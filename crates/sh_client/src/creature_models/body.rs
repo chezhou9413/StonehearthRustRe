@@ -70,7 +70,7 @@ pub(super) fn append(device: &wgpu::Device, assets: &AssetDatabase, rig: &RigSke
         }
         if !combined.indices.is_empty() {
             let mesh = GpuMesh::upload(device, &combined, &format!("creature_{bone_name}"));
-            parts.push(RiggedPart { bone_name, mesh });
+            parts.push(RiggedPart { bone_name, mesh, translucent: None });
         }
     }
     if parts.len() == start {

@@ -49,6 +49,7 @@ pub(crate) enum Command {
     Chat,
     Back,
     Log,
+    Feedback,
     Profiler,
     Developer,
     Jump,

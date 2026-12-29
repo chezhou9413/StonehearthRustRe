@@ -46,15 +46,27 @@ Type: files; Name: "{app}\assets\core\data\defs\fixture_front.json"
 
 [Files]
 Source: "{#SourceRoot}\assets\core\bin\sh_core.dll"; DestDir: "{app}\assets\core\bin"; Flags: ignoreversion
-; 分发开发手册、接口、补丁工具与山谷铸造坊、穗灯谷和枪手示例。
+;示例只放在 SDK 中，保留玩家的同名模组和信任设置。
 Source: "{#SourceRoot}\ModSDK\*.md"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\examples\foundry\*.json"; DestDir: "{app}\ModSDK\examples\foundry"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\examples\reedfolk\*"; DestDir: "{app}\ModSDK\examples\reedfolk"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\examples\windroost\*"; DestDir: "{app}\ModSDK\examples\windroost"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\examples\town_notes\*"; DestDir: "{app}\ModSDK\examples\town_notes"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\Cargo.lock"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\Cargo.toml"; DestDir: "{app}\ModSDK"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\include\sh_mod.h"; DestDir: "{app}\ModSDK\include"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\tools\sh_patch.exe"; DestDir: "{app}\ModSDK\tools"; Flags: ignoreversion
+Source: "{#SourceRoot}\ModSDK\tools\sh_workbench.exe"; DestDir: "{app}\ModSDK\tools"; Flags: ignoreversion
+Source: "{#SourceRoot}\ModSDK\sh_inspector\*"; DestDir: "{app}\ModSDK\sh_inspector"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\api13_probe\*"; DestDir: "{app}\ModSDK\api13_probe"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_caves\*"; DestDir: "{app}\ModSDK\sh_caves"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_dragon_call\*"; DestDir: "{app}\ModSDK\sh_dragon_call"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_banter\*"; DestDir: "{app}\ModSDK\sh_banter"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_aquarium\*"; DestDir: "{app}\ModSDK\sh_aquarium"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_capacity\*"; DestDir: "{app}\ModSDK\sh_capacity"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_cave_wildlife\*"; DestDir: "{app}\ModSDK\sh_cave_wildlife"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_marksman\*"; DestDir: "{app}\ModSDK\sh_marksman"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceRoot}\ModSDK\sh_overhaul\*"; DestDir: "{app}\ModSDK\sh_overhaul"; Excludes: "target\*,.git\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\sh_mod_api\Cargo.toml"; DestDir: "{app}\ModSDK\sh_mod_api"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\sh_mod_api\src\*.rs"; DestDir: "{app}\ModSDK\sh_mod_api\src"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\gunner\Cargo.toml"; DestDir: "{app}\ModSDK\gunner"; Flags: ignoreversion
@@ -65,7 +77,11 @@ Source: "{#SourceRoot}\ModSDK\gunner\*.json"; DestDir: "{app}\ModSDK\gunner"; Ex
 Source: "{#SourceRoot}\ModSDK\gunner\*.qb"; DestDir: "{app}\ModSDK\gunner"; Excludes: "target\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\gunner\*.ogg"; DestDir: "{app}\ModSDK\gunner"; Excludes: "target\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\ModSDK\gunner\*.png"; DestDir: "{app}\ModSDK\gunner"; Excludes: "target\*"; Flags: ignoreversion recursesubdirs
-; 源码补丁只附带游戏工作区，排除本地残留的引擎目录。
+;源码补丁保留工作台编译时嵌入的静态页面。
+Source: "{#SourceRoot}\crates\sh_assets\src\bin\sh_workbench\*.html"; DestDir: "{app}\ModSDK\source\crates\sh_assets\src\bin\sh_workbench"; Flags: ignoreversion
+Source: "{#SourceRoot}\crates\sh_assets\src\bin\sh_workbench\*.css"; DestDir: "{app}\ModSDK\source\crates\sh_assets\src\bin\sh_workbench"; Flags: ignoreversion
+Source: "{#SourceRoot}\crates\sh_assets\src\bin\sh_workbench\*.js"; DestDir: "{app}\ModSDK\source\crates\sh_assets\src\bin\sh_workbench"; Flags: ignoreversion
+;源码补丁只附带游戏工作区，排除本地残留的引擎目录。
 Source: "{#SourceRoot}\Cargo.toml"; DestDir: "{app}\ModSDK\source"; Flags: ignoreversion
 Source: "{#SourceRoot}\Cargo.lock"; DestDir: "{app}\ModSDK\source"; Flags: ignoreversion
 Source: "{#SourceRoot}\ModSDK\sh_mod_api\src\*.rs"; DestDir: "{app}\ModSDK\source\ModSDK\sh_mod_api\src"; Flags: ignoreversion recursesubdirs
@@ -73,6 +89,7 @@ Source: "{#SourceRoot}\crates\*.toml"; DestDir: "{app}\ModSDK\source\crates"; Ex
 Source: "{#SourceRoot}\crates\*.rs"; DestDir: "{app}\ModSDK\source\crates"; Excludes: "\ironvoxel\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\crates\*.wgsl"; DestDir: "{app}\ModSDK\source\crates"; Excludes: "\ironvoxel\*"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceRoot}\crates\sh_client\assets\qq_feedback.jpg"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
+Source: "{#SourceRoot}\crates\sh_client\assets\feedback-ca.crt"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\sh_client\assets\tool_icons.png"; DestDir: "{app}\ModSDK\source\crates\sh_client\assets"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\windows\icon.rc"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion
 Source: "{#SourceRoot}\crates\windows\StonehearthRustRe.ico"; DestDir: "{app}\ModSDK\source\crates\windows"; Flags: ignoreversion

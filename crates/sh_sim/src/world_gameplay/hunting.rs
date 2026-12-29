@@ -6,6 +6,8 @@ use crate::ecology::HuntState;
 use crate::{Citizen, CitizenTask, CombatEffect, GameWorld, SimEvent, WildCritter};
 use super::{archer, awareness, panic, ranged, standing_cell};
 
+mod marks;
+
 //命中先按同一时刻的动物位置采样，再依接触顺序分配掉落。
 pub(super) struct HuntHit {
     pub id: u32,
@@ -153,14 +155,17 @@ impl GameWorld {
         self.citizens.iter().any(|c| c.owner == owner && c.party == Some(party) && self.can_direct_hunter(c))
     }
 
-    //仅在有动作或在途实体引用野生动物时重建编号索引。
+    //框选标记和飞行中的箭矢复用同一份编号索引。
     pub(super) fn index_hunts(&mut self) {
-        if self.projectiles.iter().any(|p| matches!(p.target, CombatTarget::Wildlife { .. }))
+        let marked = self.towns.iter().any(|t| !t.orders.marked_prey.is_empty());
+        if (marked && (self.tick_count % 10 == 0 || self.citizens.iter().any(|c| self.hunt_due(c))))
+            || self.projectiles.iter().any(|p| matches!(p.target, CombatTarget::Wildlife { .. }))
             || self.citizens.iter().any(|c| matches!(c.task, CitizenTask::Fight {
                 target: Some(CombatTarget::Wildlife { .. }), ..
             }))
         {
             self.spatial.battle_wildlife.rebuild(&self.wild_critters, |w| w.id);
+            if marked && self.tick_count % 10 == 0 { self.prune_hunt_marks(); }
         }
     }
 
@@ -274,6 +279,7 @@ impl GameWorld {
 
     //直接命中和后续灼烧都在动物实际倒下的位置按所属城镇结算一次。
     pub(super) fn finish_hunt(&mut self, animal: WildCritter, owner: u8, at: f32) {
+        for town in &mut self.towns { town.orders.marked_prey.remove(&animal.id); }
         let data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.hunting_requires_definition_species");
         let species = animal.kind.hunt_species(&data.animal_products).expect_text("sim.world_gameplay.hunting_species_need_fall");
         let pos = Vec3::from_array(animal.pos);

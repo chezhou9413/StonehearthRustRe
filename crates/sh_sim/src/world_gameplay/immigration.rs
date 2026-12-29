@@ -298,7 +298,11 @@ impl GameWorld {
                 let slot = GearSlot::from_vanilla_slot(&def.meta.equipment.as_ref().unwrap().slot);
                 if slot == GearSlot::LeftArm && gear.offhand_locked() { continue; }
                 if slot == GearSlot::Helmet && gear.helmet_locked() { continue; }
-                let item = GearSlotItem::from_resource(def, Default::default(), None);
+                let mut item = GearSlotItem::from_resource(def, Default::default(), None);
+                if def.tracked_object {
+                    let identity = std::num::NonZeroU32::new(self.alloc_entity_id());
+                    item.identify(&self.resources, identity);
+                }
                 if item.blocks_offhand { gear.slots[GearSlot::LeftArm as usize] = None; }
                 if item.blocks_helmet { gear.slots[GearSlot::Helmet as usize] = None; }
                 gear.equip_slot(slot, item);

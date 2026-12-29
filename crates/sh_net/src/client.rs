@@ -1,7 +1,7 @@
 use sh_assets::i18n as lang;
 mod connection;
 mod inputs;
-pub use connection::PendingConnection;
+pub use connection::{PendingConnection, ReadyConnection};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -50,13 +50,13 @@ pub struct RemoteClientSession {
 impl RemoteClientSession {
     //主界面确认仍要加入后才发送握手包。
     pub fn connect(
-        pending: PendingConnection,
+        ready: ReadyConnection,
         player_name: String,
         town_name: String,
         kingdom_idx: u8,
         catalog: crate::SessionCatalog,
     ) -> Result<Self, String> {
-        let (server_addr, stream) = pending.finish()?;
+        let ReadyConnection { server: server_addr, stream, .. } = ready;
         let _ = stream.set_nodelay(true);
         let mut write_stream = stream.try_clone().map_err(|e| e.to_string())?;
         let mut read_stream = stream;

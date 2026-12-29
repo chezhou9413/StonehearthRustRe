@@ -12,8 +12,8 @@ mod equipment;
 pub(crate) mod outfit;
 pub(crate) use equipment::{equipment_parts, weapons_drawn, work_parts};
 
-//只遍历两张体素矩阵的交集，空发丝格保留原有肤色。
-fn mask_hair(skin: &mut QbMatrix, hair: &QbMatrix) {
+//只去掉两层实际重叠的体素，保留耳罩、花环和发丝之间的空隙。
+fn mask_overlap(skin: &mut QbMatrix, hair: &QbMatrix) {
     let start = skin.pos.max(hair.pos);
     let end = (skin.pos + glam::UVec3::from_array(skin.size).as_ivec3())
         .min(hair.pos + glam::UVec3::from_array(hair.size).as_ivec3());
@@ -266,17 +266,22 @@ pub fn build_citizen_variant(
             let mut eyes = assets
                 .load_qb(&format!("stonehearth/entities/humans/{gdir}/eyes.qb"))
                 .map_err(|e| lang::trf("client.citizen_models.failed_load_human_eyes", &[format_args!("{e}")]))?;
-            //职业服装也可能自带帽子，按实际穿戴的模型决定是否显示发型。
-            let has_hat = !clothes.is_some_and(|m| m.transparent)
-                && outfit_opt.as_ref().is_some_and(|outfit| outfit.matrices.iter().any(|m| m.name == "hat"));
-            let mut hair = if key.covered_hair || has_hat { None } else {
+            //只有明确遮发的头盔替换整套发型，服装内的头饰单独裁剪。
+            let mut hair = if key.covered_hair { None } else {
                 spec.hair_model_path().map(|p| assets.load_qb(p)).transpose().map_err(|e| e.to_string())?
             };
             let mut face_hair = spec.face_hair_model_path(key.epic_beard).map(|p| assets.load_qb(p)).transpose().map_err(|e| e.to_string())?;
             remap.apply_to_model(&mut body);
             remap.apply_to_model(&mut head);
             remap.apply_to_model(&mut eyes);
-            if let Some(h) = &mut hair { remap.apply_to_model(h); }
+            if let Some(h) = &mut hair {
+                remap.apply_to_model(h);
+                if let Some(outfit) = &outfit_opt {
+                    for hat in outfit.matrices.iter().filter(|m| m.name == "hat") {
+                        for layer in &mut h.matrices { mask_overlap(layer, hat); }
+                    }
+                }
+            }
             if let Some(fh) = &mut face_hair { remap.apply_to_model(fh); }
             let outfit_bones = attach_outfit(&mut grouped, outfit_opt);
             for m in body.matrices {
@@ -289,7 +294,7 @@ pub fn build_citizen_variant(
             if let Some(hair) = &hair {
                 for skin in &mut head.matrices {
                     for layer in &hair.matrices {
-                        mask_hair(skin, layer);
+                        mask_overlap(skin, layer);
                     }
                 }
             }

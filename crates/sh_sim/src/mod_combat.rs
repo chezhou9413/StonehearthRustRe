@@ -196,6 +196,12 @@ impl GameWorld {
 
     //层数到顶仍可刷新时限，但不会把脉冲推迟到效果结束以后。
     pub fn set_mod_status(&mut self, owner: u8, source: u32, target: Unit, slot: usize, remove: bool) {
+        self.set_mod_status_scaled(owner, source, target, slot, remove, 1.0);
+    }
+
+    //按来源调整本次施加的持续时间，状态刷新和合成沿用同一倍率。
+    fn set_mod_status_scaled(&mut self, owner: u8, source: u32, target: Unit, slot: usize, remove: bool, duration_mult: f32) {
+        if !remove && duration_mult == 0.0 { return; }
         let Some(i) = self.active_unit(target) else { return };
         let resources = self.resources.clone();
         let def = &resources.abilities.statuses[slot];
@@ -205,7 +211,7 @@ impl GameWorld {
         if !remove {
             for &other in &def.cleared {
                 if self.mod_state.battle.status(target, other, self.tick_count).0 > 0 {
-                    self.set_mod_status(owner, source, target, other, true);
+                    self.set_mod_status_scaled(owner, source, target, other, true, duration_mult);
                 }
             }
         }
@@ -215,6 +221,9 @@ impl GameWorld {
             let base = ticks as f32 / minute - self.hostiles[i].max_hp.cbrt() * trap.health_factor;
             let jitter = self.next_rand_f32() * f32::from(trap.jitter_minutes);
             ticks = ((base.ceil().max(1.0) + jitter) * minute).round() as u64;
+        }
+        if !remove && !target.enemy && duration_mult != 1.0 {
+            ticks = (ticks as f32 * duration_mult).round().clamp(1.0, u32::MAX as f32) as u64;
         }
         let state = &mut self.mod_state.battle;
         let (operation, value) = if remove {
@@ -247,16 +256,16 @@ impl GameWorld {
         self.battle_changed();
         if !remove && let Some(&(partner, next)) = def.combined.iter()
             .find(|&&(other, _)| self.mod_state.battle.status(target, other, self.tick_count).0 > 0) {
-            self.set_mod_status(owner, source, target, partner, true);
-            self.set_mod_status(owner, source, target, slot, true);
-            self.set_mod_status(owner, source, target, next, false);
+            self.set_mod_status_scaled(owner, source, target, partner, true, duration_mult);
+            self.set_mod_status_scaled(owner, source, target, slot, true, duration_mult);
+            self.set_mod_status_scaled(owner, source, target, next, false, duration_mult);
             return;
         }
         if !remove && let Some(next) = &def.evolve
             && def.max_stacks.is_some_and(|n| value.stacks == n.get())
             && (next.chance == 1.0 || self.next_rand_f32() < next.chance) {
-            self.set_mod_status(owner, source, target, slot, true);
-            self.set_mod_status(owner, source, target, next.slot, false);
+            self.set_mod_status_scaled(owner, source, target, slot, true, duration_mult);
+            self.set_mod_status_scaled(owner, source, target, next.slot, false, duration_mult);
         }
     }
 

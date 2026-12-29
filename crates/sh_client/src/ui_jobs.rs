@@ -33,6 +33,10 @@ pub fn draw_original_citizens_window(
     if !state.show_citizens_panel {
         return;
     }
+    if let Some(open) = crate::ui_mods::panels::takeover(ctx, tex, assets, world, "stonehearth:ui:citizens", 0, "", actions) {
+        state.show_citizens_panel = open;
+        return;
+    }
     let chosen = selected
         .and_then(|target| match target {
             SelectedTarget::Citizen(id) => world.citizens.by_id(id).filter(|c| c.owner == owner && c.race != CitizenRace::Construct),

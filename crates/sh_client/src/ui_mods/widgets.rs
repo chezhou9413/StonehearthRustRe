@@ -4,7 +4,7 @@ use egui::{Color32, Id, Response, Ui, Vec2};
 use sh_assets::{AssetDatabase, native::{Hook, Point, abi::*}};
 use sh_mods::ModRuntime;
 use sh_sim::{GameWorld, PlayerCommand};
-use crate::{ui::UiActions, ui_assets::UiTextures};
+use crate::{ui::UiActions, ui_assets::UiTextures, ui_game_skin as skin};
 
 //借用当前绘制区域。DLL 只持有不透明上下文，不能在控件绘制期间写世界。
 struct Widgets<'a> {
@@ -19,6 +19,7 @@ struct Widgets<'a> {
     pending: Vec<PlayerCommand>,
     windows: Vec<(String, bool)>,
     picker: Option<super::map::Picker>,
+    detail: super::slots::Detail<'a>,
 }
 
 impl Widgets<'_> {
@@ -47,12 +48,15 @@ impl Widgets<'_> {
         let response = match op {
             GET => return Some(self.world.mod_counters.get(&self.key(key)?).copied().unwrap_or_default()),
             QUERY if key == "stock" => return Some(self.view.stock(self.world.resources.find(label)?).into()),
+            QUERY if key == "actor_count" => return self.view.actor_count(label),
             QUERY if key == "hostiles" => return Some(self.view.hostiles().len() as i64),
             QUERY if key == "objects" => return Some(self.view.objects().len() as i64),
             QUERY => return ModRuntime::query(self.world, self.owner, key, label),
             WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
-            | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET | SELECT | SELECT_NTH | FIELD
+            | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET | SELECT | SELECT_NTH
             | CAN_WORK | WORK_STATUS => return self.view.request(op, key, label, n),
+            //异类目录可逐项试读可选属性，缺少该字段时直接返回无效值。
+            FIELD => return Some(self.view.request(op, key, label, n).unwrap_or(INVALID)),
             UI_RESET if !key.is_empty() => {
                 self.ui.data_mut(|d| {
                     d.remove::<bool>(id);
@@ -71,6 +75,22 @@ impl Widgets<'_> {
                     }).response;
                 self.ui.data_mut(|d| d.insert_temp(id, selected));
                 result = selected;
+                r
+            }
+            UI_GRID if !key.is_empty() => {
+                let (r, event) = super::grid::show(self.ui, self.textures, self.assets, &self.hook.namespace, id, label, n)?;
+                result = event;
+                r
+            }
+            UI_PAGE if !key.is_empty() && n > 0 => {
+                let mut page = self.ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(0).clamp(0, n - 1);
+                let r = self.ui.push_id(id, |ui| ui.horizontal(|ui| {
+                    if ui.add_enabled(page > 0, egui::Button::new("◀")).clicked() { page -= 1; }
+                    ui.label(format!("{} / {n}", page + 1));
+                    if ui.add_enabled(page + 1 < n, egui::Button::new("▶")).clicked() { page += 1; }
+                })).response;
+                self.ui.data_mut(|d| d.insert_temp(id, page));
+                result = page;
                 r
             }
             UI_SCENE if !key.is_empty() => {
@@ -97,9 +117,19 @@ impl Widgets<'_> {
             }
             UI_SEPARATOR => self.ui.separator(),
             UI_SPACE if n >= 0 => { self.ui.add_space(n as f32); return Some(1); }
+            UI_PROGRESS if self.hook.def.panel == "inline" => {
+                let size = egui::vec2(self.ui.available_width(), 26.0);
+                skin::vanilla_progress_bar(self.ui, self.textures, self.assets, size,
+                    n.clamp(0, 1000) as f32 / 1000.0, skin::VanillaBarStyle::Meter, Some(label))
+            }
             UI_PROGRESS => self.ui.add(egui::ProgressBar::new(n.clamp(0, 1000) as f32 / 1000.0).text(label)),
             UI_BUTTON if !key.is_empty() => {
-                let clicked = self.ui.push_id(id, |ui| ui.add_enabled(n == 0, egui::Button::new(label))).inner;
+                let clicked = self.ui.push_id(id, |ui| {
+                    if self.hook.def.panel == "inline" {
+                        let size = egui::vec2(ui.available_width().min(180.0), 38.0);
+                        ui.add_enabled_ui(n == 0, |ui| skin::skin_button(ui, self.textures, self.assets, label, size, false)).inner
+                    } else { ui.add_enabled(n == 0, egui::Button::new(label)) }
+                }).inner;
                 result = i64::from(clicked.clicked());
                 clicked
             }
@@ -143,18 +173,23 @@ impl Widgets<'_> {
             UI_TOOLTIP => self.last.take()?.on_hover_text(label),
             UI_OPEN => {
                 let name = self.key(key)?;
-                if !self.world.resources.native.hooks(Point::Ui).iter().any(|h| h.def.id == name && matches!(h.def.panel.as_str(), "window" | "scene")) {
+                if !self.assets.ui.panels.get(&name).is_some_and(|p| p.kind == sh_assets::ui::Kind::Window && !p.replaced)
+                    && !self.world.resources.native.hooks(Point::Ui).iter().any(|h| h.def.id == name && h.def.switchable()) {
                     return None;
                 }
                 self.windows.push((name, n != 0));
                 return Some(1);
             }
-            UI_ACTION | UI_CAN_ACTION | UI_MAP_PICK => {
+            UI_ACTION | UI_CAN_ACTION | UI_MAP_PICK | UI_PLACEMENT => {
                 let name = self.key(key)?;
                 let allowed = self.world.resources.native.hooks(Point::Action).iter()
                     .any(|h| h.def.id == name && (self.owner == 0 || h.def.remote));
                 if op == UI_CAN_ACTION { return Some(i64::from(allowed)); }
                 if !allowed || label.len() > 4096 || n.unsigned_abs() > (1 << 53) { return None; }
+                if op == UI_PLACEMENT {
+                    self.picker = Some(super::map::Picker::placement(self.world, name, label, n)?);
+                    return Some(1);
+                }
                 if op == UI_MAP_PICK {
                     self.picker = Some(super::map::Picker::new(name, label, n)?);
                     return Some(1);
@@ -185,7 +220,10 @@ unsafe extern "C" fn read(ctx: *mut c_void, key: Text<'_>, dest: *mut u8, cap: u
     let Some(key) = (unsafe { key.read() }) else { return 0 };
     let input;
     let field;
-    let value = if let Some(name) = key.strip_prefix(':') {
+    let value = if key == "$slot" { Some(widgets.detail.slot) }
+    else if key == "$recipe" { Some(widgets.detail.recipe) }
+    else if key == "$kind" { Some(widgets.detail.kind) }
+    else if let Some(name) = key.strip_prefix(':') {
         field = widgets.view.text(name);
         field.as_deref()
     } else if let Some(id) = key.strip_prefix('@') {
@@ -202,15 +240,25 @@ unsafe extern "C" fn read(ctx: *mut c_void, key: Text<'_>, dest: *mut u8, cap: u
 //只调用可见窗口的处理器，回调明确成功后才接收操作。
 pub(super) fn render(ui: &mut Ui, textures: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
     owner: u8, actor: u32, subject: &str, hook: &Hook, actions: &mut UiActions, windows: &mut Vec<(String, bool)>) {
+    render_at(ui, textures, assets, world, owner, actor, subject, hook, actions, windows, Default::default());
+}
+
+//浮窗与原生插槽共用命令检查，插槽另外提供品质、实物和配方上下文。
+pub(super) fn render_at(ui: &mut Ui, textures: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    owner: u8, actor: u32, subject: &str, hook: &Hook, actions: &mut UiActions, windows: &mut Vec<(String, bool)>,
+    detail: super::slots::Detail<'_>) {
     ui.push_id((&hook.def.id, owner, actor, subject), |ui| {
-        let mut host = Widgets { ui, textures, assets, world, owner, hook, view: sh_mods::Inspector::new(world, owner, &hook.namespace), last: None, pending: Vec::new(), windows: Vec::new(), picker: None };
+        let mut host = Widgets { detail, ui, textures, assets, world, owner, hook, view: sh_mods::Inspector::new(world, owner, &hook.namespace), last: None, pending: Vec::new(), windows: Vec::new(), picker: None };
         let mut call = Call::new(subject, 0.0);
         call.context = std::ptr::from_mut(&mut host).cast();
         call.owner = u32::from(owner);
         call.actor = actor;
         call.tick = world.tick_count;
         call.args[0] = f64::from(host.ui.available_width());
+        call.args[1] = f64::from(detail.quality);
+        call.args[2] = f64::from(detail.object);
         if owner != 0 { call.flags |= UI_REMOTE; }
+        if owner == 0 && world.mod_debug { call.flags |= UI_DEBUG; }
         call.service = Some(command);
         call.read = Some(read);
         if hook.invoke(&mut call) == CONTINUE {

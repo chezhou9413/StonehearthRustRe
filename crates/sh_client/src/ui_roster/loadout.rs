@@ -133,7 +133,7 @@ fn details(ui: &mut Ui, stage: &Stage1080, tex: &mut UiTextures, assets: &AssetD
 
 //物资页按原始画布坐标绘制，选中后图文和数量同时切换。
 pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
-    state: &mut UiState, embark: &mut EmbarkConfig, actions: &mut UiActions) {
+    state: &mut UiState, embark: &mut EmbarkConfig, settings: &mut crate::settings::GameSettings, actions: &mut UiActions) {
     Stage1080::show_page(ctx, "embark_loadout", |ui, stage| {
         stage.paint_backdrop(ui.painter());
         if let Some(bg) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/shell/loadout_screen/images/bg.png") {
@@ -173,5 +173,5 @@ pub fn draw_loadout_screen(ctx: &Context, tex: &mut UiTextures, assets: &AssetDa
             actions.extra_sfx.push(SfxKind::UiEmbark);
         }
     });
-    preparation::draw(ctx, tex, assets, state, embark, actions);
+    preparation::draw(ctx, tex, assets, state, embark, settings, actions);
 }

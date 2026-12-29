@@ -421,8 +421,8 @@ pub struct PlacedFurniture {
     pub priority_care: bool,
     pub locked: bool,
     pub gate_closed: Option<bool>,
-    //可破坏的门扇与结界不占用炮台和陷阱名额。
-    pub door_work_units: Option<u32>,
+    //可破坏的门窗、围墙与结界不占用炮台和陷阱名额。
+    pub barrier_work_units: Option<u32>,
     pub titan_ward: Option<TitanWard>,
     pub hp: f32,
     pub max_hp: f32,
@@ -474,6 +474,34 @@ impl PlacedFurniture {
         self.treasure.is_some() || self.delivery == crate::installation::Delivery::Landmark
     }
 
+    //成品品质确定后同步门窗耐久和机关容量，搬迁与改装按原比例结转。
+    pub fn refresh_quality(&mut self, catalog: &sh_assets::defs::ResourceCatalog) {
+        let Some(id) = catalog.find(&self.uri) else { return };
+        let meta = &catalog.get(id).meta;
+        let factors = catalog.modifiers.for_item(id);
+        let grade = self.quality as usize - 1;
+        if let Some(spec) = &meta.furniture
+            && let Some(base) = spec.barrier.map(|p| p.health)
+                .or_else(|| spec.is_window.then_some(100.0)) {
+            let max = base * factors.fixture_durability[grade];
+            self.hp = max * (self.hp / self.max_hp).clamp(0.0, 1.0);
+            self.max_hp = max;
+        }
+        if let Some(spec) = &meta.siege_gizmo {
+            let max = Self::quality_ammo(spec.max_uses, factors.gizmo_ammo[grade]);
+            if self.max_ammo != max {
+                let ratio = if self.max_ammo == 0 { 1.0 } else { self.ammo as f32 / self.max_ammo as f32 };
+                self.max_ammo = max;
+                self.ammo = (max as f32 * ratio).round().min(max as f32) as u32;
+            }
+        }
+    }
+
+    //有限装填的机关最低保留一发容量。
+    pub fn quality_ammo(base: u32, mult: f32) -> u32 {
+        if base == 0 { 0 } else { (base as f32 * mult).round().max(1.0) as u32 }
+    }
+
     //底座和可装填炮台已经核对过占地，只重建与武器相关的状态。
     fn set_gizmo(&mut self, def: &sh_assets::defs::ResourceDef) {
         self.siege_is_turret = def.meta.turret_base;
@@ -495,12 +523,13 @@ impl PlacedFurniture {
     }
 
     //换弹保留底座的实体编号、署名、品质、朝向和剩余耐久比例。
-    pub(crate) fn change_gizmo(&mut self, def: &sh_assets::defs::ResourceDef) {
+    pub(crate) fn change_gizmo(&mut self, def: &sh_assets::defs::ResourceDef, catalog: &sh_assets::defs::ResourceCatalog) {
         let health = self.hp / self.max_hp;
         self.last_load = self.gizmo.map(|g| g.kind);
         self.uri.clone_from(&def.uri);
         self.visual_state = None;
         self.set_gizmo(def);
+        self.refresh_quality(catalog);
         self.hp = self.max_hp * health;
     }
 
@@ -526,10 +555,10 @@ impl PlacedFurniture {
             if catalog.mechanical.contains_key(&def.id) {
                 self.mechanical = Some(Box::new(crate::mechanical::Device::new(def.id)));
             }
-            if let Some(door) = def.meta.furniture.as_ref().and_then(|spec| spec.door.as_ref()?.durability) {
+            if let Some(door) = def.meta.furniture.as_ref().and_then(|spec| spec.barrier) {
                 self.max_hp = door.health;
                 self.hp = door.health;
-                self.door_work_units = Some(door.work_units);
+                self.barrier_work_units = Some(door.work_units);
             }
             if let Some(ward) = &def.meta.titan_ward {
                 self.max_hp = ward.durability.health;
@@ -552,6 +581,7 @@ impl PlacedFurniture {
                 self.storage = Some(st);
             }
             if def.meta.siege_gizmo.is_some() || def.meta.turret_base { self.set_gizmo(def); }
+            self.refresh_quality(catalog);
         }
         self.fire = crate::firepit::FireState::from_entity(catalog, &self.uri);
         if let Some(lamp) = catalog.find(&self.uri).and_then(|id| catalog.get(id).meta.lamp.as_ref()) {
@@ -624,7 +654,7 @@ impl PlacedFurniture {
 
     //可供敌人攻击并由工程师维护的防御设施。
     pub fn is_repairable(&self) -> bool {
-        self.door_work_units.is_some() || self.titan_ward.is_some() || self.is_siege_gizmo()
+        self.barrier_work_units.is_some() || self.titan_ward.is_some() || self.is_siege_gizmo()
     }
 
     //需要装填弹药的炮台不能通过普通维修恢复次数。
@@ -682,7 +712,7 @@ impl PlacedFurniture {
             for_travelers: false,
             priority_care: false,
             locked: false,
-            door_work_units: None,
+            barrier_work_units: None,
             titan_ward: None,
             mechanical: None,
             hp: 100.0,

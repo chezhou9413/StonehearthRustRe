@@ -56,7 +56,7 @@ pub(super) fn choose<'a>(
                 full: !planner.queues.fits(&planner.plan, recipe, need.div_ceil(net), planner.before(recipe.job)),
                 staff_missing: !staff_ready,
                 bench_missing: !bench_ready,
-                paused: world.workshops[recipe.job.index()].paused(owner),
+                paused: world.workshops[recipe.job.index()].paused_for(owner, false),
                 materials_missing: !materials_ready,
                 byproduct,
                 min_level: recipe.min_level,

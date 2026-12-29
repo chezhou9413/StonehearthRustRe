@@ -36,7 +36,9 @@ pub(super) fn draw(
         return layout.tools().bottom();
     }
 
-    let h = if tool == ToolMode::BuildCustomRoom { 76.0 } else { 48.0 };
+    let facing = if tool == ToolMode::BuildCustomWall { Some(state.active_draft.wall_facing) }
+        else if walls.is_some() { state.active_draft.wall_facing_selection() } else { None };
+    let h = if tool == ToolMode::BuildCustomRoom || facing.is_some() { 76.0 } else { 48.0 };
     let bounds = layout.context(h);
     layout.area(ctx, "building3_tool_context", bounds, 4.0, |ui| {
         if tool == ToolMode::BuildStairs || stairs.is_some() {
@@ -134,6 +136,26 @@ pub(super) fn draw(
                 _ => {}
             }
         });
+        if let Some(current) = facing {
+            use glam::IVec3;
+            ui.horizontal(|ui| {
+                ui.colored_label(PAPER_BORDER, lang::tr("ui.build_designer.wall_facing"));
+                let directions = [(None, "ui.build_designer.wall_auto"), (Some(IVec3::NEG_Z), "ui.build_designer.north"),
+                    (Some(IVec3::NEG_X), "ui.build_designer.east"), (Some(IVec3::Z), "ui.build_designer.south"),
+                    (Some(IVec3::X), "ui.build_designer.west")];
+                let next = current.map_or(IVec3::NEG_Z, |n| IVec3::new(n.z, 0, -n.x));
+                for (value, key) in directions {
+                    let button = paper_btn(ui, lang::tr(key), current == value, Vec2::new(53.0, 24.0))
+                        .on_hover_text(lang::tr("ui.build_designer.determine_which_side_wall_hide"));
+                    let clicked = if value == Some(next) { layout.triggered(button, BuildKey::CycleWall) } else { button.clicked() };
+                    if clicked {
+                        if selected { state.active_draft.set_wall_facing(value); }
+                        else { state.active_draft.wall_facing = value; }
+                        actions.sfx.push(crate::audio::SfxKind::BuildButton);
+                    }
+                }
+            });
+        }
         if tool == ToolMode::BuildCustomRoom {
             ui.horizontal(|ui| {
                 let cfg = &mut state.custom_build;

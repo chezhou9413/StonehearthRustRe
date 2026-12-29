@@ -171,6 +171,9 @@ pub(super) struct SceneEffects {
     pub market: Vec<Tracks>,
     pub alterations: Vec<Tracks>,
     pub summons: HashMap<usize, Tracks>,
+    pub unit_fx: Vec<(Option<String>, Tracks)>,
+    pub enemy_fx: HashMap<String, HashMap<sh_sim::AnimState, usize>>,
+    pub pet_fx: HashMap<u16, usize>,
     pub titan: HashMap<&'static str, Tracks>,
     pub slayer: [Tracks; 3],
 }
@@ -397,6 +400,25 @@ impl SceneEffects {
             (w.flight.kind, (load(&w.effect, Vec3::ZERO), load(&w.impact, Vec3::ZERO)))
         }).collect();
         let mut summons = HashMap::new();
+        let mut unit_fx = Vec::new();
+        let mut enemy_fx = HashMap::new();
+        let mut pet_fx = HashMap::new();
+        let gm = &assets.vanilla.monsters_gm;
+        for unit in assets.resources.creatures.mod_units.iter().filter(|d| !d.effects.is_empty()) {
+            if let Some(m) = gm.mod_monsters.iter().find(|d| d.entity == unit.entity) {
+                let mut lookup = HashMap::new();
+                for (motion, _) in gm.monsters[&m.tuning_key].moves.clips() {
+                    let Some(fx) = unit.effects.get(motion.effect()) else { continue };
+                    lookup.insert(sh_sim::world_gameplay::strikes::animation(motion), unit_fx.len());
+                    unit_fx.push((fx.bone.clone(), load(&fx.source, Vec3::ZERO)));
+                }
+                enemy_fx.insert(m.tuning_key.clone(), lookup);
+            } else if let Some(index) = gm.mod_critters.iter().position(|d| d.entity == unit.entity) {
+                let fx = &unit.effects["attack"];
+                pet_fx.insert(index as u16, unit_fx.len());
+                unit_fx.push((fx.bone.clone(), load(&fx.source, Vec3::ZERO)));
+            }
+        }
         for (slot, skill) in assets.resources.abilities.skills.iter().enumerate() {
             if let Some(uri) = skill.projectile.as_ref().and_then(|p| p.impact.as_deref()) {
                 weapon_effects.insert(sh_sim::ProjectileKind::Skill(slot), (Tracks::default(), load(uri, Vec3::ZERO)));
@@ -487,6 +509,7 @@ impl SceneEffects {
         }
         let spell = &assets.vanilla.constants.cleric_spell;
         Self {
+            unit_fx, enemy_fx, pet_fx,
             lamps, fountains, workshops, gizmos, equip_tracks, equip_effects, held_effects, fixture_states,
             guest_effects: assets.resources.encounters.guest_effects.iter().enumerate().filter_map(|(i, effect)|
                 effect.visual.as_ref().map(|uri| (i as u16, load(uri, Vec3::ZERO)))).collect(),

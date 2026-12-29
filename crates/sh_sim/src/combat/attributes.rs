@@ -129,6 +129,7 @@ impl GameWorld {
             custom_name: None, anim_time: 0.0, moving: false, attack_anim_timer: 0.0,
             melee_pose: None, melee_sound: None, panic: None, gear_pulse: Default::default(),
             template, guard: None, armor, stats, buffs: Default::default(),
+            dev_custom: Default::default(), ailments: Default::default(),
             carried_loot: None, defeated_by: None, swing_count: 0, patrol_timer: 0.0,
             retreat_goal: None, repath_timer: 0.0, path: Default::default(),
         }
@@ -141,7 +142,7 @@ impl GameWorld {
 
     //战士选敌、居民避险和战斗配乐都使用遭遇实际指定的敌人。
     pub fn hostile_menace(&self, m: &HostileUnit) -> f32 {
-        self.hostile_perception(m).0
+        m.dev_custom.menace.unwrap_or_else(|| self.hostile_perception(m).0)
     }
 
     //在同一次模板查询中取得威慑、感知范围和实体半径。
@@ -167,8 +168,12 @@ impl GameWorld {
             |item| item.atk,
         );
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.combat.combat_parameters_loaded_yet").constants.battle;
-        let power = base * (1.0 + self.job_benefits(c).battle.damage + c.buffs.temper_damage())
-            + c.muscle(self) * rules.muscle_factor + rules.muscle_base;
+        let bonus = 1.0 + self.job_benefits(c).battle.damage + c.buffs.temper_damage();
+        let power = if let Some(scale) = self.main_flight(c).and_then(|v| v.rules.damage_per_body) {
+            base * (bonus + scale * f32::from(c.condition_body(&self.resources)))
+        } else {
+            base * bonus + c.muscle(self) * rules.muscle_factor + rules.muscle_base
+        };
         let power = if c.buffs.fervor > 0 && let Some((rule, _)) = &self.job_work(c).training {
             power + f32::from(c.buffs.fervor) * rule.fervor.damage
         } else { power };
@@ -205,6 +210,12 @@ impl GameWorld {
         (range, weapon, projectile)
     }
 
+    //带专属动作的射击与普通远射都可配置体魄和穿甲规则。
+    fn main_flight(&self, c: &Citizen) -> Option<FlightSpec> {
+        let (_, weapon, projectile) = self.main_attack(c);
+        weapon.map(|w| w.flight).or(projectile)
+    }
+
     //动画、音轨与穿甲结算使用相同的武器定义。
     pub fn ranged_weapon(&self, c: &Citizen) -> Option<&RangedWeapon> {
         if self.resources.vanilla.as_ref()?.constants.archery.weapons.is_empty() { return None; }
@@ -220,7 +231,9 @@ impl GameWorld {
         let bonus = if launch.is_some() {
             self.job_benefits(c).battle.range + c.pavise(self).map_or(0.0, |p| p.range) + c.weather_effects().map(|e| e.range).sum::<f32>()
         } else { rules.battle.human_reach };
-        AttackReach { base: (range + bonus).max(0.0), launch }
+        let growth = if launch.is_some() { c.growth(&self.resources).map_or(0., |(g, n)| g.range * n) } else { 0. };
+        let base = c.stat(&self.resources, sh_assets::native::Point::AttackRange, (range + bonus).max(0.0) * (1. + growth), launch.is_some());
+        AttackReach { base, launch }
     }
 
     //面板没有指定目标，按默认的半格半径展示近战距离。
@@ -228,9 +241,17 @@ impl GameWorld {
         self.attack_reach(c).against(0.5)
     }
 
+    //出手动作、命中帧和冷却使用同一速度倍率。
+    pub fn mod_attack_speed(&self, c: &Citizen) -> f32 {
+        c.stat(&self.resources, sh_assets::native::Point::AttackSpeed, 1.0, self.attack_reach(c).launch.is_some()).clamp(0.05, 100.0)
+    }
+
     //面板和投射物命中时查询当前职业提供的护甲忽略比例。
     pub fn armor_pierce(&self, c: &Citizen) -> f32 {
         let job = (-self.job_benefits(c).battle.target_armor).clamp(0.0, 1.0);
-        self.ranged_weapon(c).map_or(job, |weapon| 1.0 - (1.0 - job) * (1.0 - weapon.pierce))
+        let (_, weapon, projectile) = self.main_attack(c);
+        let value = weapon.map(|w| w.flight).or(projectile).and_then(|f| f.rules.pierce_override)
+            .unwrap_or_else(|| weapon.map_or(job, |w| 1.0 - (1.0 - job) * (1.0 - w.pierce)));
+        c.stat(&self.resources, sh_assets::native::Point::ArmorPierce, (value + self.dev_pierce_bonus).clamp(0.0, 1.0), self.attack_reach(c).launch.is_some()).min(1.0)
     }
 }

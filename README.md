@@ -12,13 +12,24 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 
 ## 参加试玩
 
-**[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈问题](https://github.com/chezhou9413/StonehearthRustRe/issues)
+**[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈方式和公示入口](docs/Install-zh-CN.md#问题反馈)
 
 运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包即可试玩。可选的六模组整合包包含 ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、[精心准备](mods/prepare_carefully/README.md)和龙骑士（含风栖群岛）。压缩包已包含 `mods` 文件夹，直接解压到 `StonehearthRustRe.exe` 所在目录，然后在模组管理中按需启用。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
-3. 在主菜单点「反馈」，或在游戏内按 Esc 选择「问题反馈」。填写复现步骤并预览，确认后即可提交，无需登录 GitHub。描述、版本和勾选的环境信息会公开，所选日志仅供开发者查阅，保留 30 天。重启后选「上次闪退」可附带上一次日志。无法联网时可以导出 ZIP，分享前请核对隐私信息。性能问题可另附同一次采集的 `profile-*.json` 和 `profile-*.jsonl`。
+3. 局内按 **F8** 可附上无界面的场景截图，主菜单和 Esc 菜单也有反馈入口。填写描述及 QQ 号或邮箱，检查图片、视频后提交。在「我的反馈」中查看处理状态和开发者备注。公开内容和私有诊断材料的范围见[反馈说明](docs/Install-zh-CN.md#问题反馈)。
+
+### 试玩版 0.1.26 · 反馈中心、工坊队列与模组接口 13
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.26/StonehearthRustRe-0.1.26-win64-Setup.exe) · [六模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.26/StonehearthRustRe-0.1.26-Mods-Plus-DragonRider-win64.zip)
+
+**升级前请备份 `saves`，升级后需要新建城镇。** 本版使用存档格式 15，旧城镇请用原版本和配套模组继续游玩。联机协议为 47，请同步更新房主、客户端和独立服务端。使用六模组整合包的玩家请换用 0.1.26 版。
+
+- 点击城镇日期下方的卷轴打开反馈中心，或按 **F8** 附上无界面截图。反馈公示和「我的反馈」可按分类、状态筛选，在右侧查看详情、附件和开发者备注。左下角显示游戏版本号。
+- 工坊将「直接制作」和「维持库存」分开排序和暂停。工匠优先接直接制作的订单，暂停队列后会完成手头的批次。
+- 「精心准备」支持保存和套用全队属性方案。家具放置可区分库存和新制品，矿工遇到路人挡道时会保留挖掘进度。
+- [模组接口 13](ModSDK/API13.md) 支持战宠、弹道、分层地形和世界字幕，提供离线数据工作台与示例模组。六模组整合包更新了穗灯谷的五种守卫定义。
 
 ### 试玩版 0.1.25 · 工坊分工、牧场寝具与城镇试炼
 

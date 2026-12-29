@@ -1,21 +1,21 @@
-# Stonehearth Rust Playtest 0.1.25 for Windows x64
+# Stonehearth Rust Playtest 0.1.26 for Windows x64
 
-Use the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.25/StonehearthRustRe-0.1.25-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
+Use the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.26/StonehearthRustRe-0.1.26-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
 
-The [six-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.25/StonehearthRustRe-0.1.25-Mods-Plus-DragonRider-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully and Dragon Rider with the Windroost Isles map. To verify a download, compare the SHA-256 from PowerShell's `Get-FileHash` with the digest for that file on the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.25).
+The [six-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.26/StonehearthRustRe-0.1.26-Mods-Plus-DragonRider-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully and Dragon Rider with the Windroost Isles map. To verify a download, compare the SHA-256 from PowerShell's `Get-FileHash` with the digest for that file on the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.26).
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-To upgrade, run the 0.1.25 installer and choose **Update**. Update hosts, clients and dedicated servers together.
+To upgrade, run the 0.1.26 installer and choose **Update**. Update hosts, clients and dedicated servers together.
 
-1. Close the game and dedicated server. Back up the playtest's `saves` folder. **This build uses save format 14. Start a new town if upgrading from 0.1.21 or earlier. To continue a town saved in format 13 or earlier, use the matching older build and mods.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
+1. Close the game and dedicated server. Back up the playtest's `saves` folder. **Version 0.1.26 uses save format 15. Start a new town after upgrading. To continue a town from 0.1.25 or earlier, keep the matching older build and mods.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.25/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.26/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
 The Windows installer includes [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
@@ -35,15 +35,19 @@ Hover over the bar above the speed controls to see timings for each stage. Press
 
 ## Reporting a problem
 
-Choose **Feedback** on the main menu or press Esc and choose **Send feedback**. Describe what happened, preview the report and submit it. You can copy the issue number or open the issue without signing in to GitHub.
+Choose **Feedback** on the main menu or click the scroll icon below the date in the upper right of the town screen. You can also open the feedback center from the Esc menu. During play, **F8** opens a draft and captures the game scene without the interface. The key is rebindable. Inspect or remove the screenshot before submitting.
 
-Your description, game version and selected system details will be public on GitHub. If you include a log, the game filters the last 96 KiB locally and stores it privately on Cloudflare for 30 days. Select **Crash** after restarting to use `logs/Player.prev.log`. Nothing is uploaded automatically. If submission fails, export a ZIP to `logs/feedback` and check its contents for personal information before sharing it.
+Select a category and enter a description plus a QQ number or email address. After a successful submission, the game remembers your contact, category and related mod on this device. Choose **Forget** to clear these preferences. **My reports** shows the status and developer notes for the last 100 locally recorded report numbers.
 
-If the connection times out, check your network and Windows manual proxy settings or choose **Copy public summary and open GitHub to report an issue**. Sign in to GitHub, paste the summary, add a title and review it before posting. The summary excludes logs. Keep the ZIP private. If the game timed out waiting for a receipt, check the [issue list](https://github.com/chezhou9413/StonehearthRustRe/issues) for your report before posting again.
+- **Public immediately** — Your description, game version, screenshot, images and videos. Check these for private information. You can include up to 12 media files. Each PNG, JPEG or WebP can be up to 15 MiB. Each MP4 or WebM can be up to 100 MiB. All attachments together must fit within 200 MiB.
+- **Developers only** — Your contact, system details, active mod versions and filtered log tail (up to 96 KiB). For crashes, select the previous session log. You can include one local save. Solo players and hosts can instead snapshot the world at submission time without overwriting saves. The scene may have changed since the screenshot.
+- The latest completed stress test and the latest exported profile with its matching timeline are separate options. Videos, saves and diagnostic files expire 30 days after resolution or rejection. Text, pictures, status and notes remain public.
+
+The game trusts the feedback service’s dedicated certificate without changing system trust. The [public website](https://110.42.63.59:18443/) requires separate browser trust. The certificate is at `ModSDK/source/crates/sh_client/assets/feedback-ca.crt` under the installation directory. Its SHA-256 fingerprint is `93ED32C176541F5D3B9EC7626EF697371175CEA1AB013348137E73E0BAA293E7`. If you cannot verify it, use the in-game board. If submission is interrupted, retry the same draft or export a diagnostic ZIP to `logs/feedback` to share privately with developers.
 
 ## Optional mods
 
-**You can keep your 0.1.22 six-mod bundle.** Setup preserves installed mods. For a first installation or to update an older version of ACE, download the six-mod bundle and follow the steps below.
+Setup preserves installed mods. **If you use the six-mod bundle, switch to the 0.1.26 download above.** It includes updated guardian definitions for Reedwick.
 
 1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully` and, for Dragon Rider, `windroost`.
 2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
@@ -53,6 +57,6 @@ If the connection times out, check your network and Windows manual proxy setting
 
 ## Multiplayer
 
-Use the same 0.1.25 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 45 and mod API level 11. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.26 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 47 and mod API level 13. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

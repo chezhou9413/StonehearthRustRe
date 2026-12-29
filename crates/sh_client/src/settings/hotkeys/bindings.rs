@@ -2,6 +2,7 @@ use super::{BUILD, Binding, Command::*, GLOBAL, Hold, ManagementPanel, ToolMode}
 
 pub(crate) const SYSTEM: &[Binding] = &[
     ("back", "ui.settings.keys.back", "Escape", Back),
+    ("feedback", "ui.feedback.quick", "F8", Feedback),
     ("log", "ui.settings.view_log", "F11", Log),
     ("profiler", "ui.settings.profiler", "Ctrl+F11", Profiler),
     ("developer", "ui.settings.developer_mode_label", "F12", Developer),
@@ -56,6 +57,7 @@ pub(crate) const MAP: &[Binding] = &[
     ("cancel_task", "ui.menu.cancel_tasks", "", Map(ToolMode::Cancel)),
     ("clear_items", "ui.menu.clear_items", "", Map(ToolMode::ClearItem)),
     ("forage", "ui.menu.forage", "", Map(ToolMode::Forage)),
+    ("hunt", "ui.menu.hunt", "Ctrl+Shift+H", Map(ToolMode::Hunt)),
     ("clear_node", "ui.settings.keys.clear_node", "Delete", ClearNode),
     ("move_selected", "ui.settings.keys.move_selected", "Shift+M", MoveSelected),
     ("pack_selected", "ui.settings.keys.pack_selected", "Shift+U", PackSelected),

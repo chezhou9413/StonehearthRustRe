@@ -5,6 +5,7 @@ pub use sh_mod_api as abi;
 use abi::{Call, Handler};
 
 mod load;
+pub(crate) use load::stamp;
 mod services;
 mod work;
 pub mod automation;
@@ -35,6 +36,10 @@ pub enum Point {
     QuestAccepted, QuestCompleted, QuestFailed, WeatherChanged, ClericHealed, Work,
     Story, Timer, Action, ComponentChanged, WorkPlanner, AttackDamage, SkillCast, StatusChanged, CombatHit, CombatPlanner, WorkStep, NeedChanged,
     MapProfile, MapFeatures, PlanterTended, JobAllowed, CitizenAttribute, Ui, MapTick, MapColumns,
+    //居民属性、食物和机关品质的数值补丁。
+    MaxHp, MoveSpeed, AttackSpeed, AttackRange, ArmorPierce,
+    FoodShelfLife, FoodSatiety, FoodBuffDuration, GizmoAmmo, GizmoDamage, GizmoRange,
+    CitizenActivity, HostileActivity, MapSpans,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -77,6 +82,11 @@ pub struct WorkStep {
 #[serde(rename_all = "snake_case")]
 pub enum WorkAnimation { #[default] Fiddle, Work, Saw }
 
+//关联窗默认跟随选中对象，也可由玩家开关或仅从包内按钮打开。
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility { #[default] Auto, Manual, Hidden }
+
 //同一 DLL 可通过多份 Def 在不同阶段复用同一处理器。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -94,7 +104,22 @@ pub struct Binding {
     #[serde(default)] pub description: String,
     #[serde(default)] pub panel: String,
     #[serde(default)] pub remote: bool,
+    #[serde(default)] pub visibility: Visibility,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub work: Option<WorkDef>,
+}
+
+impl Binding {
+    //独立窗、场景以及选择手动打开的关联窗共用客户端开关。
+    pub fn switchable(&self) -> bool {
+        self.target == Point::Ui && (matches!(self.panel.as_str(), "window" | "scene")
+            || (self.visibility != Visibility::Auto && matches!(self.panel.as_str(),
+                "workshop" | "citizen" | "hostile" | "building" | "furniture" | "object")))
+    }
+
+    //隐藏入口的窗口仍允许本包通过 UI_OPEN 唤起。
+    pub fn listed(&self) -> bool {
+        self.visibility != Visibility::Hidden && self.switchable()
+    }
 }
 
 //宿主保留库句柄，回调只能通过仍在使用的内容目录调用。
@@ -162,7 +187,7 @@ impl NativeMods {
 
     //还原基础地形依赖建图回调顺序、参数、动态库内容和群系默认选项。
     pub(crate) fn map_stamp(&self, options: &[crate::map_options::MapOption]) -> u64 {
-        let generators: Vec<_> = self.bindings().filter(|h| matches!(h.def.target, Point::MapProfile | Point::MapFeatures))
+        let generators: Vec<_> = self.bindings().filter(|h| matches!(h.def.target, Point::MapProfile | Point::MapFeatures | Point::MapSpans))
             .map(|h| {
                 let package = self.packages.iter().find(|p| p.0 == h.namespace).expect_text("assets.native.echo_must_belong_loaded_package");
                 (package.2, &h.def)

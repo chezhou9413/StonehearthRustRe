@@ -151,7 +151,7 @@ impl GameWorld {
                 gaps.push((item, grade, material, left, None, None));
                 return;
             };
-            if self.workshops[recipe.job.index()].paused(owner) {
+            if self.workshops[recipe.job.index()].paused_for(owner, false) {
                 gaps.push((item, grade, material, left, None, Some(recipe.job)));
                 return;
             }

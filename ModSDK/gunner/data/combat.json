@@ -4,7 +4,7 @@
       "id": "gunner:steady",
       "label": "i18n(gunner:rust.data.combat.take_aim)",
       "ticks": 120,
-      "dealt_pct": 25
+      "dealt_pct": 15
     }
   ],
   "skills": [

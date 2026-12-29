@@ -192,7 +192,7 @@ pub fn draw_dev_tools(
     if in_game && settings.dev_mode && (state.show_dev_actions || state.show_dev_inspector) {
         state.dev_units.select(selected, remote);
         if state.show_dev_actions {
-            draw_dev_actions_palette(ctx, tex, assets, state, actions);
+            draw_dev_actions_palette(ctx, tex, assets, world, state, actions);
         }
         if state.show_dev_inspector {
             draw_dev_inspector(ctx, tex, assets, world, selected, hover_cell, fps, stats, state, actions);
@@ -208,6 +208,7 @@ fn draw_dev_actions_palette(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
+    world: &GameWorld,
     state: &mut UiState,
     actions: &mut UiActions,
 ) {
@@ -226,6 +227,10 @@ fn draw_dev_actions_palette(
                 skin::search(ui, tex, &mut state.dev_action_search, lang::tr("ui.dev_tools.search_debug_command_golds_experiences"), 368.0);
                 state.dev_units.buttons(ui, tex, assets, actions);
             });
+            if world.mod_debug {
+                use crate::ui_mods::slots::{self, Detail};
+                slots::draw(ui, tex, assets, world, 0, "", Detail { slot: "slot:developer", ..Default::default() }, actions);
+            }
             state.dev_units.feedback(ui);
             ui.add_space(6.0);
             let q = state.dev_action_search.trim().to_ascii_lowercase();

@@ -365,7 +365,7 @@ impl GameWorld {
                 products.extend(self.make_craft_items(worker, rec.min_level, Some(rec.source_id), bonus.into_iter().map(|(id, _)| (id, 1))));
             }
             for product in &mut products {
-                product.quality = quality;
+                product.change_quality(&self.resources, self.tick_count, quality);
                 product.maker = None;
             }
         }
@@ -554,6 +554,7 @@ impl GameWorld {
     //按归属过滤取消框选范围内的指令。
     pub fn cancel_all_tasks_rect_owned(&mut self, owner: Option<u8>, a: IVec2, b: IVec2) -> usize {
         let mut count = self.cancel_orders_rect(owner, a, b);
+        count += self.cancel_hunt_rect(owner, a, b);
         count += self.cancel_item_clearing(owner, |cell| {
             (a.x.min(b.x)..=a.x.max(b.x)).contains(&cell.x) && (a.y.min(b.y)..=a.y.max(b.y)).contains(&cell.z)
         });
@@ -619,6 +620,12 @@ impl GameWorld {
                     continue;
                 }
                 self.refresh_alert_role(i);
+                //召回尚未接人的自动救援者，已背起伤员或由玩家点名的继续护送。
+                if matches!(self.citizens[i].task, CitizenTask::Rescue { stage: 0, manual: false, .. }) {
+                    crate::scheduler::interrupt_citizen_task(self, i, false);
+                    self.citizens[i].idle_timer = 0.0;
+                    continue;
+                }
                 let keep_task = matches!(
                     self.citizens[i].task,
                     CitizenTask::Rescue { .. }
@@ -697,8 +704,12 @@ impl GameWorld {
     pub(crate) fn drop_excavation_yield(&mut self, cell: IVec3, worker: usize, mat: VoxelMaterial) {
         let c = &self.citizens[worker];
         let (owner, stand) = (c.work_player(), c.cell_pos());
-        let pos = cell.as_vec3() + Vec3::splat(0.5);
+        self.mine_voxel_drops(cell, mat, owner, stand, Some(worker));
+    }
 
+    //矿物按掉落表结算并散落到工人站位旁；正常挖掘与一键挖矿共用。
+    pub(crate) fn mine_voxel_drops(&mut self, cell: IVec3, mat: VoxelMaterial, owner: u8, stand: IVec3, worker: Option<usize>) {
+        let pos = cell.as_vec3() + Vec3::splat(0.5);
         let rules = self.resources.vanilla.as_ref().unwrap().clone();
         let block_key = match mat {
             VoxelMaterial::Grass
@@ -731,7 +742,7 @@ impl GameWorld {
         let (mut items, gold) = self.draw_owned_loot(owner, cell, table);
         //按镐的品质表从高到低抽取，保留矿脉本身提供的更高品质。
         let resources = self.resources.clone();
-        if !items.is_empty() && let Some(slot) = self.citizens[worker].gear.slot(crate::GearSlot::Tools)
+        if let Some(worker) = worker && !items.is_empty() && let Some(slot) = self.citizens[worker].gear.slot(crate::GearSlot::Tools)
             && let Some(pick) = resources.get(slot.resource).meta.equipment.as_ref().and_then(|eq| eq.attachments.pick.as_ref())
             && !pick.quality.is_empty() {
             for (_, quality) in &mut items {

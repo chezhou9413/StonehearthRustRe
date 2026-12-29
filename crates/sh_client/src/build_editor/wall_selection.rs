@@ -146,6 +146,41 @@ impl BuildingDraft {
     //是否选中一面或多面墙，决定墙刷的覆盖范围与拖动提示。
     pub fn wall_count(&self) -> usize { self.selected_walls.len() }
 
+    //只有选中的墙段和独立墙能单独指定剖视方向，整间房保留各自的外法线。
+    pub fn wall_facing_selection(&self) -> Option<Option<IVec3>> {
+        let index = self.selected_walls.first().copied().or_else(|| {
+            let id = self.selected_structure?;
+            self.layout.walls.iter().position(|w| w.free && w.owner == id)
+        })?;
+        Some(self.layout.walls[index].view_normal)
+    }
+
+    //按原来的柱归属重算转角，门窗挖掉的墙格也随选区更新。
+    pub fn set_wall_facing(&mut self, normal: Option<IVec3>) {
+        let indices = self.wall_indices();
+        if indices.iter().all(|&i| self.layout.walls[i].view_normal == normal) { return; }
+        self.record_edit();
+        let mut levels = BTreeSet::new();
+        for i in indices {
+            let wall = &mut self.layout.walls[i];
+            wall.view_normal = normal;
+            levels.insert(wall.a.y);
+        }
+        for y in levels {
+            for (foot, post) in self.layout.posts(y) {
+                let wall = &self.layout.walls[post.index];
+                for h in 0..wall.height {
+                    let pos = foot + IVec3::Y * h;
+                    if let Some(voxel) = self.voxels.get_mut(&pos).or_else(|| self.layout.portal_fill.get_mut(&pos))
+                        && matches!(voxel.kind, Kind::Wall | Kind::Column) && wall.belongs(voxel.structure) {
+                        voxel.wall = sh_assets::building_template::WallView::new(post.normal, h == 0);
+                    }
+                }
+            }
+        }
+        self.mesh_dirty = true;
+    }
+
     //同时选中整件和局部墙面时只开放共同的材质操作。
     pub fn mixed_wall_selection(&self) -> bool {
         !self.selected_others.is_empty() && !self.selected_walls.is_empty()

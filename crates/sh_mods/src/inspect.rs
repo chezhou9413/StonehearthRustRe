@@ -1,5 +1,8 @@
 mod components;
 mod battle;
+mod items;
+mod catalog;
+mod actors;
 
 use std::{borrow::Cow, cell::OnceCell};
 use sh_assets::{defs::{ResourceDef, CropDef}, native::Point, vanilla::weather::exposure::Kind};
@@ -9,6 +12,9 @@ use sh_sim::{Citizen, CitizenTask, GameWorld, JobId, crafting::ResolvedRecipe};
 //一次调用只借用当前世界，选中对象不穿过 DLL 边界，也不跨帧保留。
 #[derive(Clone, Copy)]
 enum Selected<'a> {
+    Entry(catalog::Entry<'a>),
+    Result(&'a str),
+    Actor(actors::Actor<'a>),
     Trader(&'a sh_sim::ecology::TraderVisit),
     Quest(&'a sh_sim::quests::ActiveQuest),
     Citizen(&'a Citizen),
@@ -19,6 +25,7 @@ enum Selected<'a> {
     Building(&'a sh_sim::ConstructionSite),
     Object(sh_sim::mod_components::Object),
     Item(&'a ResourceDef),
+    Preview(&'a ResourceDef, sh_sim::storage::ItemQuality),
     Crop(&'a CropDef),
     Farm(&'a sh_sim::FarmZone),
     Pasture(&'a sh_sim::PastureZone),
@@ -35,6 +42,8 @@ pub struct Inspector<'a> {
     owner: u8,
     ns: &'a str,
     selection: Option<Selected<'a>>,
+    monster_stats: OnceCell<sh_sim::dev_ops::DevMonsterConfig>,
+    actors: [OnceCell<Vec<actors::Actor<'a>>>; 4],
     citizens: OnceCell<Vec<&'a Citizen>>,
     hostiles: OnceCell<Vec<&'a sh_sim::HostileUnit>>,
     buildings: OnceCell<Vec<&'a sh_sim::ConstructionSite>>,
@@ -50,7 +59,7 @@ pub struct Inspector<'a> {
 impl<'a> Inspector<'a> {
     //只在作者真正枚举目录时建立索引。
     pub fn new(world: &'a GameWorld, owner: u8, ns: &'a str) -> Self {
-        Self { world, owner, ns, selection: None, citizens: OnceCell::new(), hostiles: OnceCell::new(),
+        Self { world, owner, ns, selection: None, actors: Default::default(), monster_stats: OnceCell::new(), citizens: OnceCell::new(), hostiles: OnceCell::new(),
             buildings: OnceCell::new(), furniture: OnceCell::new(), objects: OnceCell::new(),
             edits: Default::default(), stock: OnceCell::new(), one_item: Default::default(), stations: None, recipes: None }
     }
@@ -79,6 +88,7 @@ impl<'a> Inspector<'a> {
                 Some(volume)
             }
             SELECT | SELECT_NTH => {
+                self.monster_stats.take();
                 self.selection = self.select(op == SELECT_NTH, a, b, n);
                 Some(i64::from(self.selection.is_some()))
             }
@@ -112,6 +122,11 @@ impl<'a> Inspector<'a> {
         let index = || usize::try_from(n).ok();
         let id = || u32::try_from(n).ok();
         Some(match (kind, nth) {
+            ("action_result", false) => Selected::Result(w.mod_state.text
+                .get(&format!("@operation:{}:{}", self.owner, self.ns))?),
+            ("monster" | "creature" | "fish" | "plant" | "camp_prop" | "landmark", _) =>
+                Selected::Entry(self.catalog(kind, key, nth, n)?),
+            ("wildlife" | "livestock" | "pet" | "visitor", _) => Selected::Actor(self.actor(kind, nth, n)?),
             ("trader", true) => Selected::Trader(w.traders.iter().filter(|t| t.owner == self.owner).nth(index()?)?),
             ("trader", false) => Selected::Trader(w.traders.iter().find(|t| t.owner == self.owner
                 && if key.is_empty() { i64::from(t.id) == n } else { t.merchant.as_deref() == Some(key) })?),
@@ -140,6 +155,8 @@ impl<'a> Inspector<'a> {
                     objects[objects.binary_search_by_key(&id, |o| o.id).ok()?]
                 } else { w.mod_object(self.owner, id)? })
             }
+            ("item_preview", false) if (1..=4).contains(&n) =>
+                Selected::Preview(r.get(r.find(key)?), sh_sim::storage::ItemQuality::from_u8(n as u8)),
             ("item", true) => Selected::Item(r.items.get(index()?)?),
             ("item", false) => Selected::Item(r.get(r.find(key)?)),
             ("crop", true) => Selected::Crop(w.crops.items.get(index()?)?),
@@ -222,6 +239,12 @@ impl<'a> Inspector<'a> {
         let w = self.world;
         let r = &w.resources;
         Some(match self.selection? {
+            Selected::Result(_) => match key {
+                "id" | "count" | "ok" | "tick" => *w.mod_counters.get(&format!("@operation:{}:{}:{key}", self.owner, self.ns))?,
+                _ => return None,
+            },
+            Selected::Entry(e) => return self.catalog_field(e, key, n),
+            Selected::Actor(e) => return self.actor_field(e, key),
             Selected::Trader(t) => match key {
                 "id" => t.id.into(), "stall" => t.stall.unwrap_or(0).into(), "gold" => t.shopkeeper_gold.into(),
                 "open" => t.opened.into(), "minutes" => (t.remaining_hours * 60.0).ceil() as i64,
@@ -303,6 +326,10 @@ impl<'a> Inspector<'a> {
                 "xp_next" => c.xp_to_next_level(r).into(), "can_level" => w.job_can_level(c).into(),
                 "highest_level" => c.highest_level_for(JobId::by_alias(r, arg)?).into(),
                 "mind" => c.mind.into(), "body" => c.body.into(), "spirit" => c.spirit.into(),
+                "effective_mind" => c.condition_mind(r).into(),
+                "effective_body" => c.condition_body(r).into(),
+                "effective_spirit" => c.condition_spirit(r).into(),
+                "move_speed_x10" => (10.0 * c.effective_move_speed(w)).round() as i64,
                 "diligence" => c.diligence(w).round() as i64,
                 "diligence_bonus" => w.mod_state.resident_effects(r, c).diligence.round() as i64,
                 "hp" => c.hp.round() as i64, "max_hp" => c.max_hp.round() as i64, "energy" => c.food_energy.round() as i64,
@@ -315,6 +342,21 @@ impl<'a> Inspector<'a> {
                 "attack_power" => w.attack_power(c).round() as i64,
                 "defense" => w.defense(c).round() as i64,
                 "attack_range" => w.attack_range(c).round() as i64,
+                "attack_range_x10" => (w.attack_range(c) * 10.0).round() as i64,
+                "attack_speed_pct" => (100.0 * w.attack_speed(c)).round() as i64,
+                "attack_cooldown_ms" => (1000.0 * c.attack_cd.max(0.0)).round() as i64,
+                "work_bonus_pct" => (100.0 * c.preference_work_bonus(r)).round() as i64,
+                "affinity_combat_pct" => (100.0 * c.preference_combat_multiplier(r)).round() as i64,
+                "affinities" => c.preferences.active_affinity().count() as i64,
+                "affinity_item" | "affinity_kind" | "affinity_minutes" => {
+                    let (id, kind, hours) = c.preferences.active_affinity().nth(n.try_into().ok()?)?;
+                    match key {
+                        "affinity_item" => id.0.into(),
+                        "affinity_kind" => kind as i64,
+                        _ => (hours * 60.0).ceil() as i64,
+                    }
+                }
+                "gear_object" => c.gear.slots.get(usize::try_from(n).ok()?)?.as_ref()?.component_id?.get().into(),
                 "armor_pierce_pct" => (100.0 * w.armor_pierce(c)).round() as i64,
                 "volley" => w.ranged_weapon(c).map_or(1, |v| v.release.len() as i64),
                 "focus" => w.mod_state.battle.focus(c.id, w.tick_count).unwrap_or(0).into(),
@@ -336,6 +378,9 @@ impl<'a> Inspector<'a> {
                 "exposure" => m.climate_modifiers().map_or(0, |e| e.rank.into()),
                 "soaked" => m.climate_modifiers().is_some_and(|e| e.kind == Kind::Soaked).into(),
                 "attack" => w.hostile_power(m).round() as i64,
+                "attack_speed_pct" => (100.0 * m.dev_custom.attack_speed.unwrap_or(1.0)).round() as i64,
+                "cooldown_ms" => (1000.0 * m.attack_cd / m.dev_custom.attack_speed.unwrap_or(1.0)).ceil() as i64,
+                "raiding" => m.raiding.into(), "fleeing" => m.panic.is_some().into(),
                 "id" => m.id.into(), "hp" => m.hp.ceil() as i64, "max_hp" => m.max_hp.ceil() as i64,
                 "armor" => m.armor.round() as i64, "x" => m.pos[0].floor() as i64,
                 "y" => m.pos[1].floor() as i64, "z" => m.pos[2].floor() as i64, _ => return None,
@@ -363,12 +408,12 @@ impl<'a> Inspector<'a> {
                 "id" => o.id.into(), "owner" => self.owner.into(), "holder" => o.holder.into(),
                 "quality" => (o.quality as u8).into(), "index" => o.kind.0.into(),
                 "x" => o.cell.x.into(), "y" => o.cell.y.into(), "z" => o.cell.z.into(),
-                _ => return None,
+                _ => return self.item_field(key, n),
             },
-            Selected::Item(d) => match key {
+            Selected::Item(d) | Selected::Preview(d, _) => match key {
                 "index" => d.id.0.into(), "worth" => d.meta.net_worth_gold.into(),
                 "stock" => self.stock(d.id).into(),
-                _ => return None,
+                _ => return self.item_field(key, n),
             },
             Selected::Crop(d) => match key {
                 "index" => d.id.0.into(), "min_level" => d.level_requirement.into(),
@@ -504,11 +549,12 @@ impl<'a> Inspector<'a> {
                         _ => i64::from(bin.units(rule)) - i64::from(w.fuel_reserved(f)),
                     }
                 }
+                "ammo" => f.ammo.into(), "max_ammo" => f.max_ammo.into(),
                 "object" => f.component_id.map_or(0, |id| id.get()).into(),
                 "building" => f.building_id.unwrap_or(0).into(), "reserved_by" => f.reserved_by.unwrap_or(0).into(),
                 "quality" => (f.quality as u8).into(), "hp" => f.hp.round() as i64, "max_hp" => f.max_hp.round() as i64,
                 "x" => f.cell.x.into(), "y" => f.cell.y.into(), "z" => f.cell.z.into(),
-                _ => return None,
+                _ => return self.item_field(key, n),
             },
             Selected::Work(slot, d) => match key {
                 "automatic" => r.mod_schedule.rules[slot].is_some().into(),
@@ -557,6 +603,9 @@ impl<'a> Inspector<'a> {
         let w = self.world;
         let r = &w.resources;
         Some(Cow::Borrowed(match self.selection? {
+            Selected::Result(msg) => match key { "message" => msg, _ => return None },
+            Selected::Entry(e) => self.catalog_text(e, key)?,
+            Selected::Actor(e) => self.actor_text(e, key)?,
             Selected::Trader(t) => match key {
                 "name" => &t.shop_name, "merchant" => t.merchant.as_deref()?, _ => return None,
             },
@@ -589,7 +638,10 @@ impl<'a> Inspector<'a> {
                 "work" => match c.task { CitizenTask::ModWork { slot, .. } => &r.native.hooks(Point::Work).get(slot)?.def.id, _ => "" },
                 _ => return None,
             },
-            Selected::Hostile(m) => match key { "name" => m.kind.label(), _ => return None },
+            Selected::Hostile(m) => match key {
+                "name" => m.custom_name.as_deref().unwrap_or_else(|| m.kind.label()),
+                "model" => w.hostile_model(m), _ => return None,
+            },
             Selected::Skill(d) => match key {
                 "id" => &d.id, "name" => &d.label, "job" => &d.job,
                 "target" => match d.target {
@@ -604,11 +656,11 @@ impl<'a> Inspector<'a> {
             Selected::Object(o) => match key {
                 "location" => o.location, "name" => &r.get(o.kind).display_name,
                 "uri" => &r.get(o.kind).uri, "key" => &r.get(o.kind).key,
-                "icon" => r.get(o.kind).icon_path.as_deref()?, _ => return None,
+                "icon" => r.get(o.kind).icon_path.as_deref()?, _ => return self.item_text(key),
             },
-            Selected::Item(d) => match key {
+            Selected::Item(d) | Selected::Preview(d, _) => match key {
                 "name" => &d.display_name, "uri" => &d.uri, "key" => &d.key, "icon" => d.icon_path.as_deref()?,
-                _ => return None,
+                _ => return self.item_text(key),
             },
             Selected::Crop(d) => match key {
                 "name" => &d.display_name, "uri" => &d.uri, "key" => &d.key, "icon" => d.icon_path.as_deref()?,
@@ -640,7 +692,7 @@ impl<'a> Inspector<'a> {
                 "uri" => &f.uri, "name" => &r.get(r.find(&f.uri)?).display_name,
                 "visual_state" => &r.fixtures.visuals[f.visual_state? as usize].name,
                 "icon" => r.get(r.find(&f.uri)?).icon_path.as_deref()?,
-                _ => return None,
+                _ => return self.item_text(key),
             },
             Selected::Work(slot, d) => match key {
                 key if key.starts_with("step/") => &r.mod_work[slot].steps.get(key.strip_prefix("step/")?.parse::<usize>().ok()?)?.id,

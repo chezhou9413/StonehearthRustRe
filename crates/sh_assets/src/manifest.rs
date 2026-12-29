@@ -29,6 +29,7 @@ pub struct ModSummary {
     pub water_defs: Option<String>,
     pub fixture_defs: Option<String>,
     pub activity_defs: Option<String>,
+    pub ui_defs: Option<String>,
     pub title_defs: Option<String>,
     pub animal_defs: Option<String>,
     pub fuel_defs: Option<String>,
@@ -59,6 +60,7 @@ struct RawManifest {
     water_defs: Option<String>,
     fixture_defs: Option<String>,
     activity_defs: Option<String>,
+    ui_defs: Option<String>,
     title_defs: Option<String>,
     animal_defs: Option<String>,
     fuel_defs: Option<String>,
@@ -161,6 +163,7 @@ impl ModRegistry {
                     water_defs: manifest.water_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     fixture_defs: manifest.fixture_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     activity_defs: manifest.activity_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
+                    ui_defs: manifest.ui_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     title_defs: manifest.title_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     animal_defs: manifest.animal_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
                     fuel_defs: manifest.fuel_defs.map(|path| resolve_file_expr_ns(&ns, "", &path, &reg.namespaces)),
@@ -259,12 +262,12 @@ impl ModRegistry {
                 m.variable_quality, m.shop_buyable, m.shop_sellable,
                 m.player_market_stall, m.stockpile_mask, &m.input_filters, m.storage.as_ref().map(|s|
                     (s.public, s.sale_storage, s.capacity, s.is_input_bin, s.is_output_box, s.single_filter,
-                        s.filter_list, s.limit_all, &s.default_filters, s.fixed_filter, s.is_pet_bowl)))
+                        s.filter_list, s.limit_all, &s.default_filters, s.fixed_filter, s.is_pet_bowl, &s.decay_tags, s.decay_rate)))
         }).collect();
         let fixtures: Vec<_> = resources.items.iter().filter_map(|def| {
             let f = def.meta.furniture.as_ref()?;
             Some((
-                &def.uri, f.build_on_site, (f.is_bed, f.is_pet_bed), f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
+                &def.uri, f.build_on_site, (f.is_bed, f.is_pet_bed, f.workshop.as_ref().map(|w| w.crafting_time_modifier)), f.is_chair, f.safety_point, f.mount_offset.to_array(), &f.mounted_qb,
                 f.bed_score, f.sleeping_cover, f.shelter_threshold, (&f.regions, f.region_origin.to_array()), f.is_window, f.placeable_on_windows,
                 f.portal_cut.map(|(lo, hi)| (lo.to_array(), hi.to_array()))))
         }).collect();
@@ -308,8 +311,10 @@ impl ModRegistry {
         }).collect();
         let initial = vanilla.ecology.kingdoms.each_ref().map(|kingdom| &kingdom.initial_crops);
         let doors: Vec<_> = resources.items.iter().filter_map(|def| {
-            let door = def.meta.furniture.as_ref()?.door.as_ref()?;
-            Some((&def.uri, door.lockable, door.durability))
+            let spec = def.meta.furniture.as_ref()?;
+            (spec.door.is_some() || spec.barrier.is_some()).then_some((
+                &def.uri, spec.door.as_ref().is_some_and(|d| d.lockable), spec.barrier,
+            ))
         }).collect();
         let gizmos: Vec<_> = resources.items.iter()
             .filter_map(|def| Some((&def.uri, def.meta.siege_gizmo.as_ref()?))).collect();
@@ -365,9 +370,10 @@ impl ModRegistry {
         let bytes = serde_json::to_vec(&(&items, (hauling, &resources.harvesting, &resources.farming,
             (&resources.herding, &resources.animal_work, &vanilla.constants.animal_care, &vanilla.animal_products,
                 &vanilla.ecology.pasture_animals, pets),
-            (&resources.careers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats, &resources.activities, &resources.titles),
+            (&resources.careers, &resources.modifiers, &vanilla.promotion, &vanilla.geomancer_cast, &c.hydrology, &resources.water, &resources.fixtures, &resources.habitats, &resources.activities, &resources.titles),
             (&c.healing, &c.battle, &c.melee, (enemy_moves, &vanilla.monsters_gm.raids, &vanilla.raid_parties, &vanilla.tentacles,
-                &resources.creatures.spawns, resources.creatures.spawn_chance, resources.creatures.early_hard_raid), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
+                &resources.creatures.spawns, resources.creatures.spawn_chance, resources.creatures.early_hard_raid,
+                &resources.creatures.mod_units, &resources.identities), &c.cleric_spell, equipment, medicines, &c.archery, &c.engineer, gizmos, doors, wards),
             &vanilla.constants.experience,
             (&vanilla.constants.shop, &vanilla.caravans, shops, trade_items, &resources.encounters),
             &vanilla.labor, &vanilla.tonics, (&crops.scoring, &crops.underfarm, &crops.layouts, &crops.pollinators, &crops.fertilizers, &crops.planters), harvests, initial),
@@ -462,7 +468,7 @@ impl ModRegistry {
     }
 
     //需要声明顺序的色板同时取回参与合并的源文档，普通定义不保留源文本。
-    pub(crate) fn load_json_sources(&self, vfs: &ModVfs, uri: &str, sources: &mut Vec<(String, String)>) -> Result<Value> {
+    pub fn load_json_sources(&self, vfs: &ModVfs, uri: &str, sources: &mut Vec<(String, String)>) -> Result<Value> {
         self.load_merged_json_inner(vfs, uri, "", 0, Some(sources))
     }
 

@@ -27,6 +27,7 @@ pub fn apply_wall_stroke(
         a: IVec3::new(min_xz.x, base_y, min_xz.y),
         b: IVec3::new(max_xz.x, base_y, max_xz.y),
         owner: structure, peer: None, peer_side: None, free: true, normal, height: h,
+        view_normal: draft.wall_facing,
         brush: wall_brush.into(), column: column_brush.into(),
     });
     let w_mat = assets.brushes.material_for_brush(wall_brush, BuildVoxelKind::Wall);
@@ -56,7 +57,7 @@ pub fn apply_wall_stroke(
                         color: col,
                         kind,
                         mat,
-                        wall: WallView::new(normal, dy == 0),
+                        wall: WallView::new(draft.wall_facing.unwrap_or(normal), dy == 0),
                         brush: b.to_string(),
                     },
                 );

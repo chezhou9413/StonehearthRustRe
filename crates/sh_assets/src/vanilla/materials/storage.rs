@@ -43,17 +43,24 @@ impl MaterialRegistry {
             return Err(AssetError::Definition(format!("堆场筛选表有 {} 类，最多支持 127 类", classes.len())));
         }
         let inputs: Vec<_> = self.storage_lists.iter().flat_map(|list| &list.groups).flat_map(|g| &g.categories).collect();
+        let other = classes.iter().position(|cat| cat.filter_tag == "stockpile_other");
+        let rotten = self.extra_tag_ids.get("stockpile_rotten");
         for item in items {
             let meta = &mut item.meta;
+            if meta.decay.as_ref().is_some_and(|d| d.flies) && let Some(&tag) = rotten
+                && !meta.extra_tags.contains(&tag) { meta.extra_tags.push(tag); }
             let matches = |cat: &StockpileFilterCategory| cat.matches(meta.material_mask, &meta.extra_tags);
             let mut bits = 0;
             for (idx, cat) in classes.iter().enumerate() {
                 if matches(cat) { bits |= 1u128 << idx; }
             }
-            if bits == 0 && !classes.is_empty() { bits = 1u128 << classes.len(); }
+            //未命中公开分类的实物仍可单独指定去向，专用输入箱只接收自己列出的类别。
+            let unclassified = bits == 0 && !classes.is_empty();
+            if unclassified { bits = 1u128 << other.unwrap_or(classes.len()); }
             meta.stockpile_mask = bits;
             meta.input_filters = inputs.iter().enumerate()
-                .filter_map(|(idx, cat)| matches(cat).then_some(idx as u16)).collect();
+                .filter_map(|(idx, cat)| (matches(cat) || unclassified && cat.filter_tag == "stockpile_other")
+                    .then_some(idx as u16)).collect();
         }
         Ok(())
     }

@@ -7,8 +7,8 @@ impl CraftOrder {
     pub(super) fn new(owner: u8, id: u32, recipe_id: String, mode: CraftOrderMode, parent_id: Option<u32>) -> Self {
         Self {
             owner, id, recipe_id, mode, paused: false, parent_id, completed: 0, progress: 0.0,
-            batch_seconds: None, sealed: false, assigned_to: None, ingredient_wait: None, bench_id: None,
-            claims: Vec::new(), supplies: Vec::new(), laid: 0, products: Vec::new(), supply_cell: None,
+            batch_seconds: None, sealed: false, materials_waived: false, assigned_to: None, ingredient_wait: None, bench_id: None, requested_bench: None,
+            installation: None, claims: Vec::new(), supplies: Vec::new(), laid: 0, products: Vec::new(), supply_cell: None,
         }
     }
 
@@ -47,9 +47,9 @@ impl WorkshopQueue {
         self.orders.iter().filter(move |o| o.id == root || o.parent_id == Some(root))
     }
 
-    //单张工单和整个工坊都能暂停，工坊暂停仅影响本城镇。
+    //暂停来源包括单张工单、所属队列和本城工坊。
     pub fn order_paused(&self, root: &CraftOrder) -> bool {
-        root.paused || self.paused(root.owner)
+        root.paused || self.paused_for(root.owner, root.mode.is_maintain())
     }
 
     //未暂停的定量单承诺剩余批次。停工和维持单只保留已领料或已经上台的批次。

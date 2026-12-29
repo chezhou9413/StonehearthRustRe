@@ -132,12 +132,17 @@ impl ConsumeNeed {
         }
         let restore = def.supplies[self.supply].1;
         let pickup = self.box_pickup();
-        let poured = pickup.is_some_and(|(v, kind, grade)| world.serve_one(owner, v, kind, grade).is_some());
-        if poured || pickup.is_none_or(|(box_id, kind, grade)| world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade))
-            && work_supplies::take_unit(world, self.source, self.item, id).is_some() {
-            if !poured { world.workshop_item_used(owner, self.item); }
+        let poured = pickup.and_then(|(v, kind, grade)| world.serve_one(owner, v, kind, grade).map(|_| grade));
+        let quality = poured.or_else(|| {
+            if let Some((box_id, kind, grade)) = pickup
+                && !world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade) { return None; }
+            let item = work_supplies::take_unit(world, self.source, self.item, id)?;
+            world.workshop_item_used(owner, self.item);
+            Some(item.quality)
+        });
+        if let Some(quality) = quality {
             world.update_need(i, self.slot, restore.into(), Some(self.item));
-            world.finish_taste(i, self.item);
+            world.finish_taste(i, self.item, quality);
         }
         interrupt_citizen_task(world, i, false);
     }

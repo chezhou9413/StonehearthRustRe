@@ -17,12 +17,12 @@
       },
       "echo": {
         "echo_repeater": "双响连铳",
-        "fires_two_rounds_each_own": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 29，穿甲 12%。需要枪手 3 级。",
+        "fires_two_rounds_each_own": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 47，穿甲 12%。需要枪手 3 级。",
         "first_shot_startles_crows_second": "第一声惊起乌鸦，第二声盖过它们的叫嚷。"
       },
       "falcon": {
         "hawkeye_long_rifle": "鹰眼长铳",
-        "slow_aim_reload_hits_hard": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 42，穿甲 32%。需要枪手 5 级。",
+        "slow_aim_reload_hits_hard": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 60，穿甲 32%。需要枪手 5 级。",
         "distance_outpost_every_boundary_stone": "瞄镜的镜盖里刻着哨所到每块界石的距离。"
       },
       "gunner": {
@@ -31,7 +31,7 @@
         "take_aim": "屏息凝神",
         "ranged_soldier_who_supports_front": "擅长越过前排火力支援的远程士兵。交战时屏息凝神，依靠不同火器压制轻甲或击穿重甲。",
         "requires_level_footman_copper_sparrow": "步兵达到 2 级，并备有一把由铁匠制作的铜雀手铳。",
-        "deal_more_damage_seconds_toggle": "开启战技后，6 秒内造成的伤害提高 25%。可在人物页切换自动施放。",
+        "deal_more_damage_seconds_toggle": "开启战技后，6 秒内造成的伤害提高 15%。可在人物页切换自动施放。",
         "patrol_gunner": "巡枪手",
         "calibrated_sights": "校准准星",
         "adds_blocks_range_unlocks_blue": "射程增加 3 格。可以换装松鸦卡宾枪。",
@@ -53,7 +53,7 @@
       },
       "jay": {
         "blue_jay_carbine": "松鸦卡宾枪",
-        "single_shot_carbine_brass_guard": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 31，穿甲 10%。需要枪手 2 级。",
+        "single_shot_carbine_brass_guard": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 49，穿甲 10%。需要枪手 2 级。",
         "forest_patrols_carve_blue_feather": "林间的巡逻队把蓝羽刻在枪托上。"
       },
       "recipes": {
@@ -61,18 +61,18 @@
       },
       "sparrow": {
         "copper_sparrow_pistol": "铜雀手铳",
-        "gunner_promotion_talisman_light_quick": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 23，穿甲 0%。需要步兵 2 级。",
+        "gunner_promotion_talisman_light_quick": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 41，穿甲 0%。需要步兵 2 级。",
         "copper_sparrow_perched_trigger_one": "铜雀立在扳机上，谁也别想悄悄溜过。"
       },
       "weapon": {
         "echo_repeater": "双响连铳",
-        "fires_two_rounds_each_own": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 29，穿甲 12%。需要枪手 3 级。",
+        "fires_two_rounds_each_own": "每轮连续发射两枚弹丸，分别判定命中与护甲。适合对付轻甲敌人。 伤害 25 × 2，射程 47，穿甲 12%。需要枪手 3 级。",
         "hawkeye_long_rifle": "鹰眼长铳",
-        "slow_aim_reload_hits_hard": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 42，穿甲 32%。需要枪手 5 级。",
+        "slow_aim_reload_hits_hard": "远程重击。瞄准和装填耗时较长，能穿透更多护甲。 伤害 66，射程 60，穿甲 32%。需要枪手 5 级。",
         "blue_jay_carbine": "松鸦卡宾枪",
-        "single_shot_carbine_brass_guard": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 31，穿甲 10%。需要枪手 2 级。",
+        "single_shot_carbine_brass_guard": "中程单发。黄铜护圈包着胡桃木枪身，兼顾火力与射速。 伤害 37，射程 49，穿甲 10%。需要枪手 2 级。",
         "copper_sparrow_pistol": "铜雀手铳",
-        "gunner_promotion_talisman_light_quick": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 23，穿甲 0%。需要步兵 2 级。"
+        "gunner_promotion_talisman_light_quick": "枪手的转职信物。短小轻便，拔枪快，适合守住窄巷。 伤害 29，射程 41，穿甲 0%。需要步兵 2 级。"
       }
     },
     "lib": {

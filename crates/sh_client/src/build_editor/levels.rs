@@ -65,9 +65,9 @@ impl BuildingDraft {
             mode.visible(previous, p, v.kind, v.wall) != mode.visible(camera, p, v.kind, v.wall));
     }
 
-    //隐藏屋顶时一并裁去本层上方的房间，预览、拾取、开孔共用这个高度。
+    //只有编辑器的分层开关裁去上层。建筑透视只切墙和屋顶，保留各层楼板。
     pub fn ceiling(&self) -> i32 {
-        if !self.hide_roof && self.view.0 == BuildingVision::Normal { return i32::MAX; }
+        if !self.hide_roof { return i32::MAX; }
         let Some(base) = self.base_ground_y else { return i32::MAX };
         self.levels().range(self.floor_offset + 1..).next().map_or(i32::MAX, |y| base + y)
     }

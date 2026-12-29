@@ -157,7 +157,14 @@ pub(super) fn draw(
                             response = response.on_hover_cursor(CursorIcon::PointingHand);
                         }
                         let hint = tonic.map(|t| crate::ui_hud::tonics::description(world.resources.tonics(), t));
-                        tooltip::show(response, def, quality, placeable, seed, scroll, hint, can_place, stock, hours, &targets, current_idx);
+                        tooltip::show(response, def, quality, placeable, seed, scroll, hint, can_place, stock, hours, &targets, current_idx, |ui| {
+                    if owner == world.viewer {
+                        use crate::ui_mods::slots::{self, Detail};
+                        slots::draw(ui, tex, assets, world, 0, &def.uri, Detail {
+                            slot: "slot:storage_hover", kind: "inventory", quality: quality as u8, ..Default::default()
+                        }, actions);
+                    }
+                });
                     }
                 });
             }

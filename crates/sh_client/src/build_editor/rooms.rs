@@ -136,6 +136,7 @@ pub fn apply_room_stroke(
     next.layout.split_disconnected(y, &mut next_id, &mut origins);
     let hint = Wall {
         a, b: IVec3::new(b.x, y, a.z), owner, peer: None, peer_side: None, free: false, normal: -IVec3::Z,
+        view_normal: None,
         height, brush: wall.into(), column: column.into(),
     };
     next.layout.outline_with_origins(y, &hint, &origins);

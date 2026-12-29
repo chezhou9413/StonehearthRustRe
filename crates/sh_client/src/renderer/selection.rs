@@ -43,6 +43,14 @@ impl<'a> SelectionInstances<'a> {
         self.push_range(mesh, 0..mesh.index_count, model, color);
     }
 
+    //家具带透明子网格（水、玻璃）时同时登记两套网格，预览与描边保持完整轮廓。
+    pub fn push_pair(&mut self, mesh: &'a GpuMesh, extra: Option<&'a GpuMesh>, model: Mat4, color: [f32; 4]) {
+        self.push(mesh, model, color);
+        if let Some(extra) = extra {
+            self.push(extra, model, color);
+        }
+    }
+
     //负透明度通知蒙版顶点着色器沿用蓝图的深度偏移，已建成的部分仍按实体描边。
     pub fn push_preview(&mut self, mesh: &'a GpuMesh, model: Mat4, mut color: [f32; 4]) {
         color[3] = -color[3];

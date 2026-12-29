@@ -54,6 +54,46 @@ mod immigration;
 pub mod space;
 pub(crate) mod prayer;
 
+//敌对怪物本步锁定的活体目标：居民或创造栏放出的战斗宠物（龙等）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnemyTarget {
+    Citizen(usize),
+    Pet(usize),
+}
+
+//同分时守护兽优先，其次居民，再其次宠物。
+//怪物近战以战斗宠物为目标时，挑宠物身体外圈、离自己最近的落脚格，避免模型钻进龙身里。
+fn approach_pet_cell(terrain: &crate::VoxelWorld, start: IVec3, target: Vec3, radius: f32, reach: f32) -> IVec3 {
+    let center = standing_cell(target);
+    let min_d = radius + 0.15;
+    let max_d = (reach - 0.3).max(min_d);
+    let span = max_d.ceil() as i32;
+    let mut best: Option<(IVec3, i32)> = None;
+    for dz in -span..=span {
+        for dx in -span..=span {
+            let d = ((dx * dx + dz * dz) as f32).sqrt();
+            if d < min_d || d > max_d { continue; }
+            let walk = (start.x - (center.x + dx)).abs() + (start.z - (center.z + dz)).abs();
+            for y in [center.y, center.y + 1, center.y - 1] {
+                let cell = IVec3::new(center.x + dx, y, center.z + dz);
+                if terrain.is_walkable(cell.x, cell.y, cell.z) {
+                    if best.is_none_or(|(_, best_walk)| walk < best_walk) { best = Some((cell, walk)); }
+                    break;
+                }
+            }
+        }
+    }
+    best.map_or(center, |(cell, _)| cell)
+}
+
+fn target_tie_rank(target: Option<EnemyTarget>) -> (u8, usize) {
+    match target {
+        None => (0, 0),
+        Some(EnemyTarget::Citizen(i)) => (1, i),
+        Some(EnemyTarget::Pet(i)) => (2, i),
+    }
+}
+
 impl GameWorld {
     //新居民与后续心情演算共用难度对应的基准值。
     pub fn happiness_baseline(&self) -> f32 {
@@ -210,6 +250,7 @@ impl GameWorld {
 
         //腐败服务按整游戏小时批量更新。
         if self.tick_count % crate::calendar::TICKS_PER_HOUR == 0 {
+            self.age_stored_food();
             crate::survival_tasks::spoil_food(self);
             self.decay_mod_needs();
         }
@@ -245,6 +286,7 @@ impl GameWorld {
             }
 
             let c = &mut self.citizens[i];
+            c.preferences.tick_affinity(sim_hours);
             let recovery_due = c.race != CitizenRace::Construct && c.environment.recovery_due(
                 sim_hours, self.world_seed, c.id, sleep.health.behavior.regeneration_interval_seconds);
             //居民心情按编号错峰结算，倒地时也要替换原有的轻伤记录。
@@ -376,6 +418,10 @@ impl GameWorld {
 
             //每人仍然每两秒采一次环境，按数组位置把同批移民均摊到各模拟步。
             if (self.tick_count + i as u64).is_multiple_of(40) {
+                if self.resources.modifiers.affinity.is_some() {
+                    self.sync_appeal_index();
+                    self.refresh_preference_affinity(i);
+                }
                 let cpos = self.citizens[i].pos;
                 if self.city_tier(self.citizens[i].owner) > 1 || campaign_bonus > 0 {
                     self.encounter_subject(i, crate::survival::TalkSubject::Town);
@@ -559,7 +605,7 @@ impl GameWorld {
         for m in &self.hostiles {
             let (menace, sight, radius) = self.hostile_perception(m);
             largest_radius = largest_radius.max(radius);
-            self.spatial.battle_menace.push(menace);
+            self.spatial.battle_menace.push(m.dev_custom.menace.unwrap_or(menace));
             self.spatial.battle_sight.push(sight);
             self.spatial.battle_radius.push(radius);
         }
@@ -581,6 +627,7 @@ impl GameWorld {
         for i in 0..self.players.len() {
             self.advance_guardian_strike(self.players[i].player_id, dt);
         }
+        self.advance_ailments();
         self.advance_melee(dt);
         //居民本轮索敌前先合并已经发生的近战受击。
         self.share_combat_threats();
@@ -617,6 +664,7 @@ impl GameWorld {
         let sight = constants.battle.sight_sq.sqrt();
         let min_menace = constants.battle.min_menace;
         let mut hunts_indexed = false;
+        let mut claimed_prey = None;
         for i in 0..self.citizens.len() {
             let _resident = sh_assets::profile::citizen(self.citizens[i].id, "sim.world_gameplay.combat");
             let previous_cd = self.citizens[i].attack_cd;
@@ -841,10 +889,15 @@ impl GameWorld {
                     self.find_nearest_siege_target(search_center, aggro_radius, &self.citizens[i], defending)
                 }).map(|(target, pos)| (target, pos, if attack.launch.is_some() { range } else { range.max(2.6) }))
             }).or_else(|| {
-                if !proactive || attacking || ignore_enemies || self.wild_critters.is_empty()
+                if attacking || ignore_enemies || self.wild_critters.is_empty()
                     || attack.launch.is_none() || (!defending && !patrol && party_target.is_some())
                     || !self.hunt_due(&self.citizens[i]) { return None; }
                 let area = ranged::AttackArea { range, launch: attack.launch, leash };
+                if party_order == crate::PartyOrder::None
+                    && let Some(target) = self.marked_hunt(&self.citizens[i], area, &mut claimed_prey) {
+                    return Some(target);
+                }
+                if !proactive { return None; }
                 self.choose_hunt(i, area, &mut hunts_indexed, &mut nearby)
             });
             if let Some((target, pos, reach)) = opponent {
@@ -873,7 +926,7 @@ impl GameWorld {
                 if let CitizenTask::Fight { swing_timer, .. } = &mut c.task { *swing_timer = 0.0; }
                 if c.attack_cd <= 0.0 && c.attack_recovery <= 0.0 {
                     if let Some(launch) = attack.launch {
-                        self.begin_archer_action(i, launch.kind);
+                        self.begin_archer_action(i, launch);
                     } else {
                         self.begin_melee(i, target, &mut nearby);
                     }
@@ -967,7 +1020,7 @@ impl GameWorld {
         };
         self.step_enemy_panic(&menace, &mut nearby);
         self.prepare_enemy_heals(dt, &mut nearby);
-        let mut hostile_targets: Vec<Option<usize>> = vec![None; self.hostiles.len()];
+        let mut hostile_targets: Vec<Option<EnemyTarget>> = vec![None; self.hostiles.len()];
         let sites = self.siege_sites();
         let guardians: Vec<_> = self.players.iter().filter_map(|p| self.guardian_opponent(p.player_id)).collect();
         let mut objectives = vec![None; self.hostiles.len()];
@@ -1019,6 +1072,12 @@ impl GameWorld {
         let residents: Vec<_> = self.citizens.iter().zip(&menace).map(|(c, &threat)| {
             (!c.is_incapacitated()).then(|| target_info(c.id, c.owner, c.pos, threat))
         }).collect();
+        //只对当前存活的战宠参与威胁评分。
+        let pets: Vec<_> = self.wild_critters.iter().enumerate().filter_map(|(index, w)| {
+            let p = w.pet_combat?;
+            (p.hp > 0.0).then(|| (index, target_info(w.id, p.owner, Vec3::from_array(w.pos),
+                p.power * 2.0 + f32::from(p.level) * 5.0 + 10.0)))
+        }).collect();
         //袭击队员先通报正在交战的目标，后排无需等自己挨打才接应。
         let mut wave_contacts = crate::nav::FastIdMap::default();
         for h in &self.hostiles {
@@ -1069,6 +1128,13 @@ impl GameWorld {
             }).or_else(|| self.campaigns.raiders.iter().find(|r| r.band.wave == m.wave_id).map(|r| r.band.destination))
                 .map(|p| (p, false, false)));
             let engage = !truce && !thief_fleeing && !order.is_some_and(|(_, leaving, busy)| leaving || busy);
+            //当前锁定的目标可以是居民或战斗宠物，实体编号全局唯一。
+            let locked = m.target_citizen.and_then(|id| {
+                self.citizens.index_of(id).filter(|&i| residents[i].is_some()).map(EnemyTarget::Citizen)
+                    .or_else(|| self.wild_critters.iter()
+                        .position(|w| w.id == id && w.pet_combat.is_some_and(|p| p.hp > 0.0))
+                        .map(EnemyTarget::Pet))
+            });
             //起手期间只跟踪原目标，不能将已消失的机关替换为旁边的居民。
             if m.active_shot(ranged).is_some() {
                 if engage && let Some(aim) = m.siege_aim
@@ -1078,10 +1144,8 @@ impl GameWorld {
                     *objective_slot = Some(site);
                     return None;
                 }
-                if engage && let Some(i) = m.target_citizen.and_then(|id| self.citizens.index_of(id))
-                    && residents[i].is_some()
-                {
-                    *target_slot = Some(i);
+                if engage && let Some(t) = locked {
+                    *target_slot = Some(t);
                     return None;
                 }
                 //目标已离场时空过余下的出手帧，撤退和停战才主动收弓。
@@ -1098,14 +1162,14 @@ impl GameWorld {
                 let mut best = f32::INFINITY;
                 let mut defending = false;
                 let mut pursuing_guardian = None;
-                let mut consider = |i: Option<usize>, candidate: &awareness::Target, reach: f32| {
+                let mut consider = |unit: Option<EnemyTarget>, candidate: &awareness::Target, reach: f32| {
                     let awareness::Target { id, owner, pos: at, menace: base, .. } = *candidate;
                     let d2 = at.distance_squared(pos);
                     let is_locked = m.target_citizen == Some(id);
                     let distance = grid.distance_squared(candidate.grid);
                     let extra = aggro.and_then(|table| table.get(&id)).copied().unwrap_or_default();
                     //同队目击的袭击者可以绕路接应，实际出手仍须满足射程与视线。
-                    let alerted = (extra > 0.0 || i.is_some() && i == contact) && distance <= 4.0 * sight * sight;
+                    let alerted = (extra > 0.0 || unit.is_some() && unit == contact.map(EnemyTarget::Citizen)) && distance <= 4.0 * sight * sight;
                     if !is_locked && !alerted && distance > sight * sight { return; }
                     //堆场小队只响应附近拦截，避免一出营就被远处的居民引走。
                     if !assault && order.is_some() && (!alerted && intercept.is_some_and(|limit| d2 > limit)
@@ -1128,19 +1192,19 @@ impl GameWorld {
                     //定向袭击优先找本城居民，邻城增援也能近身拦截或嘲讽。
                     let local = m.target_town.is_none_or(|town| town == owner) || d2 <= reach * reach || extra > 0.0;
                     if (defending && !local) || (defending == local
-                        && (score > best || (score == best && target.is_some_and(|idx| i.is_none_or(|n| idx < n))))) { return; }
+                        && (score > best || (score == best && target_tie_rank(unit) < target_tie_rank(target)))) { return; }
                     let connected = region != 0 && region == candidate.region;
                     if !connected && (if ranged.is_some() { distance } else { d2 }) > reach * reach { return; }
                     //已经锁定的居民可以绕墙追击。新目标或隔断地形上的远程目标必须有直视通路。
                     if (!connected || !is_locked && !alerted) && !combat_sight(&self.terrain, pos, at) { return; }
                     best = score;
                     defending = local;
-                    target = i;
-                    pursuing_guardian = i.is_none().then_some(id);
+                    target = unit;
+                    pursuing_guardian = unit.is_none().then_some(id);
                 };
                 //先评当前目标，再只为超过切换门槛的附近居民检测视线。
                 let mut resident = |i: usize| {
-                    if let Some(c) = &residents[i] { consider(Some(i), c, range); }
+                    if let Some(c) = &residents[i] { consider(Some(EnemyTarget::Citizen(i)), c, range); }
                 };
                 if let Some(i) = locked { resident(i); }
                 if let Some(i) = contact && Some(i) != locked { resident(i); }
@@ -1152,6 +1216,10 @@ impl GameWorld {
                 self.spatial.citizens.query_radius(grid, sight, nearby);
                 for &i in nearby.iter() {
                     if Some(i) != locked && Some(i) != contact && !aggro.is_some_and(|known| known.contains_key(&self.citizens[i].id)) { resident(i); }
+                }
+                for &(pi, ref pet) in &pets {
+                    let radius = if ranged.is_some() { 0.0 } else { self.wild_critters[pi].body_radius(&self.resources) };
+                    consider(Some(EnemyTarget::Pet(pi)), pet, range + radius);
                 }
                 if !guardians.is_empty() && !m.kind.is_tentacle() && !m.defending() {
                     let reach_for = |radius| if ranged.is_some() { range } else { range - 0.5 + radius };
@@ -1180,7 +1248,10 @@ impl GameWorld {
                 }
             }
             if engage && !m.kind.is_tentacle() && !m.defending() {
-                let citizen = target.map(|i| self.citizens[i].pos);
+                let citizen = target.map(|t| match t {
+                    EnemyTarget::Citizen(i) => self.citizens[i].pos,
+                    EnemyTarget::Pet(i) => Vec3::from_array(self.wild_critters[i].pos),
+                });
                 let siege = m.nearby_objective(&self.terrain, &sites, breaker, citizen, objective, area);
                 if let Some(site) = siege {
                     *objective_slot = Some(site);
@@ -1191,7 +1262,10 @@ impl GameWorld {
                 }
             }
             *target_slot = target;
-            let target_id = target.map(|i| self.citizens[i].id);
+            let target_id = target.map(|t| match t {
+                EnemyTarget::Citizen(i) => self.citizens[i].id,
+                EnemyTarget::Pet(i) => self.wild_critters[i].id,
+            });
             let redirected = target_id != m.target_citizen;
             if redirected {
                 m.repath_timer = 0.0;
@@ -1218,7 +1292,10 @@ impl GameWorld {
             } else if stealing && m.kind.is_thief()
                 && !truce && zone.is_none() && order.is_none()
                 && !m.camp_id.is_some_and(|id| m.target_story(&self.towns).is_some_and(|s| s.tribute.camp == Some(id)))
-                && target.is_none_or(|ti| self.citizens[ti].pos.distance_squared(pos) > 25.0)
+                && target.is_none_or(|t| match t {
+                    EnemyTarget::Citizen(i) => self.citizens[i].pos.distance_squared(pos) > 25.0,
+                    EnemyTarget::Pet(i) => Vec3::from_array(self.wild_critters[i].pos).distance_squared(pos) > 25.0,
+                })
                 && let Some(idx) = self.spatial.loose_items.nearest(pos, |i| {
                     let it = &self.dropped_items[i];
                     (it.camp_loot.is_none() && it.reserved_by.is_none() && theft_owners.as_ref().is_none_or(|owners|
@@ -1226,10 +1303,22 @@ impl GameWorld {
                 })
             {
                 goal_opt = Some(standing_cell(self.dropped_items[idx].pos));
-            } else if let Some(i) = target {
-                let c = &self.citizens[i];
-                if area.can_attack(&self.terrain, pos, c.pos) { return None; }
-                goal_opt = Some(c.cell_pos());
+            } else if let Some(t) = target {
+                let (tpos, pet_radius) = match t {
+                    EnemyTarget::Citizen(i) => (self.citizens[i].pos, 0.0),
+                    EnemyTarget::Pet(i) => (Vec3::from_array(self.wild_critters[i].pos),
+                        if ranged.is_none() { self.wild_critters[i].body_radius(&self.resources) } else { 0.0 }),
+                };
+                //近战打龙时允许从身体外缘起手，同时太贴近龙身要退回外圈，别钻模型。
+                let mut target_area = area;
+                target_area.range += pet_radius;
+                let too_close = pet_radius > 0.0 && pos.distance_squared(tpos) < (pet_radius * 0.7) * (pet_radius * 0.7);
+                if target_area.can_attack(&self.terrain, pos, tpos) && !too_close { return None; }
+                goal_opt = Some(if pet_radius > 0.0 {
+                    approach_pet_cell(&self.terrain, start, tpos, pet_radius, target_area.range)
+                } else {
+                    standing_cell(tpos)
+                });
             } else if let Some(site) = objective {
                 goal_opt = Some(standing_cell(site.pos));
             } else if zone.is_some() {
@@ -1293,10 +1382,15 @@ impl GameWorld {
         }).flatten_iter().collect();
         drop(targeting);
         let requested = routes.len();
-        pursuit::take_batch(&mut routes, &mut self.spatial.hostile_route_cursor, &hostile_targets);
+        //追猎与远程站位只需要目标当前位置，居民和宠物都在这里换算成坐标。
+        let target_positions: Vec<Option<Vec3>> = hostile_targets.iter().map(|t| t.map(|t| match t {
+            EnemyTarget::Citizen(i) => self.citizens[i].pos,
+            EnemyTarget::Pet(i) => Vec3::from_array(self.wild_critters[i].pos),
+        })).collect();
+        pursuit::take_batch(&mut routes, &mut self.spatial.hostile_route_cursor, &target_positions);
         sh_assets::profile::count("sim.world_gameplay.enemy_s_unit_way", routes.len());
         sh_assets::profile::count("sim.world_gameplay.enemy_s_rearrangement_unit", requested - routes.len());
-        let hostile_paths = pursuit::solve(self, &routes, &hostile_targets);
+        let hostile_paths = pursuit::solve(self, &routes, &target_positions);
         for (route, path_opt) in routes.into_iter().zip(hostile_paths) {
             let m = &mut self.hostiles[route.mi];
             m.schedule_repath();
@@ -1341,8 +1435,9 @@ impl GameWorld {
                 continue;
             }
             let move_spd = speed * crate::animal_work::SPEED_UNIT * m.buffs.move_speed_mult(&self.resources) * movement
-                * m.climate_modifiers().map_or(1.0, |e| e.speed);
-            m.attack_cd = (m.attack_cd - dt).max(0.0);
+                * m.climate_modifiers().map_or(1.0, |e| e.speed)
+                * m.dev_custom.speed_mult.unwrap_or(1.0) * m.ailments.slow_multiplier(self.tick_count);
+            m.attack_cd = (m.attack_cd - dt * m.dev_custom.attack_speed.unwrap_or(1.0)).max(0.0);
             let previous = m.attack_anim_timer;
             m.attack_anim_timer = (previous - dt).max(0.0);
             //生效帧只交出一次目标，动画末段仍占用施法者。
@@ -1356,16 +1451,23 @@ impl GameWorld {
             let ranged = m.ranged(data);
             if let Some(weapon) = ranged && let Some(shot) = m.active_shot(ranged)
                 && let Some((target, at, owner)) = objectives[mi].map(|o| (CombatTarget::Siege(o.target), o.pos, o.owner))
-                    .or_else(|| hostile_targets[mi].map(|ci| {
-                        let c = &self.citizens[ci];
-                        (CombatTarget::Citizen(c.id), c.pos, c.owner)
+                    .or_else(|| hostile_targets[mi].map(|t| match t {
+                        EnemyTarget::Citizen(ci) => {
+                            let c = &self.citizens[ci];
+                            (CombatTarget::Citizen(c.id), c.pos, c.owner)
+                        }
+                        EnemyTarget::Pet(pi) => {
+                            let w = &self.wild_critters[pi];
+                            (CombatTarget::Pet(w.id), Vec3::from_array(w.pos), 0u8)
+                        }
                     }))
                 && let Some(launched_at) = m.release_at(shot, previous, at, self.sim_time, dt)
             {
                 projectiles.push(enemy_shots::launch(m, target, at, weapon.flight, shot.pierce,
                     &mut self.next_entity_id, &mut self.events, launched_at));
                 self.towns[owner as usize].combat.engage(m.id);
-                if let CombatTarget::Citizen(_) = target && let Some(ci) = hostile_targets[mi] {
+                if let CombatTarget::Citizen(_) = target
+                    && let Some(EnemyTarget::Citizen(ci)) = hostile_targets[mi] {
                     self.citizens[ci].melee.assaulted(m.id, retaliate_until);
                 }
             }
@@ -1451,27 +1553,44 @@ impl GameWorld {
                 m.moving = step_along_voxel_path(&self.terrain, &mut m.pos, &mut m.yaw, &mut m.path, move_spd, dt);
                 continue;
             }
-            let Some(ci) = hostile_targets[mi] else {
+            let Some(target_unit) = hostile_targets[mi] else {
                 //守卫巡逻回营与突袭队推进城镇共用路径步进。
                 if !m.path.is_empty() {
                     m.moving = step_along_voxel_path(&self.terrain, &mut m.pos, &mut m.yaw, &mut m.path, move_spd, dt);
                 }
                 continue;
             };
-            if self.citizens[ci].is_incapacitated() { continue; }
+            //居民与战斗宠物共用追击、面向与出手流程。
+            let (cpos, target_owner, target_id) = match target_unit {
+                EnemyTarget::Citizen(ci) => {
+                    let c = &self.citizens[ci];
+                    if c.is_incapacitated() { continue; }
+                    (c.pos, c.owner, Some(c.id))
+                }
+                EnemyTarget::Pet(pi) => {
+                    let w = &self.wild_critters[pi];
+                    let Some(p) = w.pet_combat.filter(|p| p.hp > 0.0) else { continue };
+                    (Vec3::from_array(w.pos), p.owner, Some(w.id))
+                }
+            };
 
             {
-                let cpos = self.citizens[ci].pos;
                 let range = m.range(data);
-                let area = ranged::AttackArea::enemy(ranged, range, guard_zone(m, &self.towns));
-                let pursuing = !area.can_attack(&self.terrain, mpos, cpos);
+                let mut area = ranged::AttackArea::enemy(ranged, range, guard_zone(m, &self.towns));
+                let pet_radius = if let EnemyTarget::Pet(pi) = target_unit && ranged.is_none() {
+                    self.wild_critters[pi].body_radius(&self.resources)
+                } else { 0.0 };
+                area.range += pet_radius;
+                let too_close = pet_radius > 0.0 && mpos.distance_squared(cpos) < (pet_radius * 0.7) * (pet_radius * 0.7);
+                let pursuing = !area.can_attack(&self.terrain, mpos, cpos) || too_close;
                 if pursuing {
                     let following = !m.path.is_empty();
                     m.moving = step_along_voxel_path(&self.terrain, &mut m.pos, &mut m.yaw, &mut m.path, move_spd, dt);
                     if following && m.path.is_empty() { m.repath_timer = 0.0; }
-                    if !m.moving || !area.after_pursuit(&self.terrain, m.pos.into(), cpos, m.path.is_empty(), melee_margin) {
+                    if !m.moving || (!too_close && !area.after_pursuit(&self.terrain, m.pos.into(), cpos, m.path.is_empty(), melee_margin)) {
                         continue;
                     }
+                    if too_close { continue; }
                 }
                 let mpos = Vec3::from_array(m.pos);
                 let diff = cpos - mpos;
@@ -1494,11 +1613,17 @@ impl GameWorld {
                         m.swing_count = m.swing_count.wrapping_add(1);
                         m.aim(weapon);
                     } else {
-                        let c = &self.citizens[ci];
+                        let Some(id) = target_id else { continue };
+                        let combat_target = match target_unit {
+                            EnemyTarget::Citizen(_) => CombatTarget::Citizen(id),
+                            EnemyTarget::Pet(_) => CombatTarget::Pet(id),
+                        };
                         let Some(strike) = m.start_enemy_melee(data, &mut self.enemy_memory, &mut self.rng_state,
-                            CombatTarget::Citizen(c.id)) else { continue };
-                        self.towns[c.owner as usize].combat.engage(m.id);
-                        self.citizens[ci].melee.assaulted(m.id, retaliate_until);
+                            combat_target) else { continue };
+                        self.towns[target_owner as usize].combat.engage(m.id);
+                        if let EnemyTarget::Citizen(ci) = target_unit {
+                            self.citizens[ci].melee.assaulted(m.id, retaliate_until);
+                        }
                         self.melee_strikes.push(strike);
                     }
                     self.events.push(SimEvent::Combat(crate::CombatEffect::MonsterAttack { from: mpos, to: cpos, kind: m.kind }));
@@ -1550,11 +1675,12 @@ impl GameWorld {
             dead_rewards.push((
                 Vec3::from_array(m.pos), m.kind, m.target_town, m.kind.is_boss(),
                 m.carried_loot, m.id, m.defeated_by, m.wave_id, at, m.template.clone(), m.stats.reward,
+                if m.dev_custom.drops_custom { m.dev_custom.drops.clone() } else { Vec::new() },
             ));
             self.flight_removals.hostiles.push((m, at));
         }
         let combat_data = self.resources.vanilla.clone().expect_text("sim.world_gameplay.booty_needs_monster_template");
-        for (pos, mk, town, is_boss, stolen_drop, id, attacker, wave, at, override_key, reward) in dead_rewards {
+        for (pos, mk, town, is_boss, stolen_drop, id, attacker, wave, at, override_key, reward, dev_drops) in dead_rewards {
             let memory = self.enemy_memory.remove(&id);
             let tuning = override_key.as_deref().or_else(|| mk.tuning_key());
             if self.campaigns.titan.owner.is_some() {
@@ -1582,19 +1708,24 @@ impl GameWorld {
             let raid = self.raid_loot_owner(wave);
             let killer = credit.map(|c| c.0);
             let owner = raid.or(town).or(killer).unwrap_or_else(|| self.territory_at(pos));
-            let loot_owner = killer.unwrap_or(owner);
+            let pet_owner = attacker.and_then(|id| self.reward_companion(id));
+            let loot_owner = pet_owner.or(killer).unwrap_or(owner);
             let def = tuning.map(|key| &combat_data.monsters_gm.monsters[key]);
             if !self.drop_army_loot(wave, mk, pos, owner, loot_owner) {
                 let khan = self.resolve_khan_casualty(owner, id, pos);
                 if raid.is_none() && !khan {
                     self.grant_event_drops(loot_owner, Trigger::EnemyDefeated, pos, None);
                 }
+                //原版掉落表始终按概率随机抽取；创造栏手动添加的掉落物作为额外必掉，叠加在随机掉落之上。
                 if let Some(table) = def.and_then(|d| d.loot_drops.as_ref()) {
                     let (items, gold) = self.drop_loot_table(loot_owner, pos.floor().as_ivec3(), table);
                     if items > 0 || gold > 0 {
                         self.ledger.mark_dirty();
                         self.rev_world_state = self.rev_world_state.wrapping_add(1);
                     }
+                }
+                if !dev_drops.is_empty() {
+                    self.drop_dev_drops(loot_owner, pos.floor().as_ivec3(), &dev_drops);
                 }
             }
             if mk == MonsterKind::StoneGolem { self.split_wild_golem(owner, wave, pos); }
@@ -1706,8 +1837,16 @@ impl GameWorld {
                 if !self.swim_aquatic(wi, dt, sim_hours) { departing.push((wi, None)); }
                 continue;
             }
+            if let Some(d) = self.wild_critters[wi].mod_critter(&self.resources) && d.aquatic {
+                self.swim_modded(wi, dt, d.speed);
+                continue;
+            }
             if let Some(beast) = self.wild_critters[wi].summon {
                 if !self.advance_summon(wi, beast, dt) { departing.push((wi, None)); }
+                continue;
+            }
+            if self.wild_critters[wi].pet_combat.is_some() {
+                if !self.advance_pet_combat(wi, dt) { departing.push((wi, None)); }
                 continue;
             }
             let w = &mut self.wild_critters[wi];
@@ -1852,7 +1991,8 @@ impl GameWorld {
                 let w = self.wild_critters.swap_remove(wi);
                 self.finish_hunt(w, town, at);
             } else if self.wild_critters[wi].summon.is_some() || self.wild_critters[wi].release_at().is_some()
-                || matches!(self.wild_critters[wi].kind, CritterKind::Aquatic { .. }) {
+                || matches!(self.wild_critters[wi].kind, CritterKind::Aquatic { .. })
+                || self.wild_critters[wi].pet_combat.is_some() {
                 self.wild_critters.swap_remove(wi);
             } else {
                 self.depart_poyo(wi);

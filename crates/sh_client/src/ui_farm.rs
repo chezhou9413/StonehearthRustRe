@@ -74,7 +74,7 @@ pub fn draw_farm_window(
         || world.crops.layouts.get(zone.layout as usize).is_none_or(|s| s.allow_fertilizing));
     let size = vec2(358.0, 396.0 + if toggle { 44.0 } else { 0.0 } + if fertilize { 44.0 } else { 0.0 });
     let avail = ctx.available_rect();
-    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
+    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx);
     let left = (avail.right() - size.x - 8.0)
         .min(20.0)
         .max(avail.left() + 8.0);
@@ -271,7 +271,7 @@ pub fn draw_crop_palette(
 
     //小窗口时收缩弹窗高度以维持 1:1 清晰列表滚动，大屏保持 488×613 尺寸。
     let screen = ctx.screen_rect();
-    let (_, _, dock) = crate::ui_menu::dock_geometry(screen);
+    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx);
     let max_w = (screen.width() - 24.0).max(320.0);
     let max_h = (screen.height() - 28.0).max(260.0);
     let size = vec2(488.0_f32.min(max_w), 613.0_f32.min(max_h));

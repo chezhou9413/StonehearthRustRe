@@ -12,8 +12,8 @@ pub(super) struct AttackRig {
     pub resistable: bool,
     pub species: Option<String>,
     pub siege_object: bool,
-    animations: String,
-    effects: String,
+    pub(super) animations: String,
+    pub(super) effects: String,
 }
 
 impl AttackRig {
@@ -54,12 +54,16 @@ impl AttackRig {
     }
 
     //只给带音轨的动作分配声音编号，避免无声技能触发普通攻击音效。
-    fn attack(&self, vfs: &ModVfs, registry: &ModRegistry, action: MeleeAction) -> Result<EnemyAttack> {
+    fn attack(&self, vfs: &ModVfs, registry: &ModRegistry, mut action: MeleeAction) -> Result<EnemyAttack> {
         let path = format!("{}/{}.json", self.effects, action.motion.effect());
         let effect = registry.load_merged_json(vfs, &path)?;
         let clip = JobClip::from_animation_root(vfs, registry, &self.animations, &effect)?;
         if action.contact > clip.end {
-            return Err(AssetError::Definition(lang::trf("assets.vanilla.frame_contact_exceeds_length_animation", &[format_args!("{path}")])));
+            if action.motion.is_species_effect() {
+                action.contact = clip.end;
+            } else {
+                return Err(AssetError::Definition(lang::trf("assets.vanilla.frame_contact_exceeds_length_animation", &[format_args!("{path}")])));
+            }
         }
         let voiced = effect["tracks"].as_object().is_some_and(|tracks| {
             tracks.values().any(|track| track["type"] == "sound_effect")
@@ -73,7 +77,9 @@ impl EnemyAttack {
     //人形职业沿用共用动作表，特殊物种逐招查询自己的效果。
     pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, rig: Option<&AttackRig>, item: &Value) -> Result<Vec<Self>> {
         let special = [MeleeMotion::Stomp, MeleeMotion::Cast, MeleeMotion::Slam, MeleeMotion::Thrust,
-            MeleeMotion::Bite, MeleeMotion::Claws, MeleeMotion::Twist, MeleeMotion::PowerStrike];
+            MeleeMotion::Bite, MeleeMotion::Claws, MeleeMotion::Twist, MeleeMotion::PowerStrike,
+            MeleeMotion::Explosion, MeleeMotion::ChromaticBreath, MeleeMotion::FireBreath,
+            MeleeMotion::IceBreath, MeleeMotion::NatureBreath, MeleeMotion::EmoteCute, MeleeMotion::SpeciesBite];
         MeleeAction::read_with(item, &special)?.into_iter().map(|action| {
             match rig {
                 Some(rig) => rig.attack(vfs, registry, action),

@@ -1,0 +1,20 @@
+{
+  "info": {
+    "name": "城里城外",
+    "namespace": "sh_banter",
+    "version": "1.0.0",
+    "description": "交谈、日常劳作、遇险和敌情字幕。升级时短暂显示本城公告，已有称号提醒沿用玩家偏好。",
+    "dependencies": [
+      "sh_core"
+    ],
+    "default_enabled": false
+  },
+  "native": {
+    "library": "bin/sh_banter.dll",
+    "defs": "data/native.json",
+    "min_api": 13
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/modifiers.json)"
+  }
+}

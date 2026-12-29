@@ -1,0 +1,18 @@
+{
+  "info": {
+    "name": "接口13探针",
+    "namespace": "api13_probe",
+    "version": "0.1.0",
+    "author": "WorkBuddy",
+    "description": "统计 11 个数值回调的触发次数，世界初始化时发送一次短公告。",
+    "dependencies": [
+      "sh_core"
+    ],
+    "default_enabled": false
+  },
+  "native": {
+    "library": "bin/api13_probe.dll",
+    "defs": "data/native.json",
+    "min_api": 13
+  }
+}

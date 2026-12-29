@@ -57,7 +57,7 @@ pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment
     }
     let first = world.citizens[i].carrying.is_none();
     if first {
-        let food = fresh_food(world, kind);
+        let food = fresh_food(world, kind, quality);
         let c = &mut world.citizens[i];
         c.carrying = Some(kind);
         c.carrying_quality = quality;
@@ -69,7 +69,11 @@ pub(super) fn gather(world: &mut GameWorld, i: usize, plot_idx: usize, increment
     } else {
         //同一篮始终保留其中最高的品质，后续普通作物不会降低施肥成果。
         let c = &mut world.citizens[i];
-        c.carrying_quality = c.carrying_quality.max(quality);
+        if quality > c.carrying_quality {
+            let curve = world.resources.modifiers.for_item(kind).food_shelf_life;
+            c.carrying_food.rescale_expiry(world.tick_count, curve[c.carrying_quality as usize - 1], curve[quality as usize - 1]);
+            c.carrying_quality = quality;
+        }
     }
     let base = def.stacks_per_harvest;
     let extra = world.job_benefits(&world.citizens[i]).harvest_extra;

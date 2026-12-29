@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "code": "zh-CN",
+    "name": "简体中文"
+  },
+  "info": {
+    "name": "全景数据面板",
+    "description": "游戏内查看所有单位、物品、作物与掉落数据，并在当前存档实时修改部分属性。"
+  },
+  "bindings": {
+    "menu": "打开全景数据面板",
+    "citizen": "居民数据",
+    "hostile": "敌人数据",
+    "building": "建筑数据",
+    "furniture": "家具数据",
+    "object": "地面物品数据",
+    "apply": "应用实时修改"
+  },
+  "needs": {
+    "satiety": "调试饱食"
+  },
+  "status": {
+    "swift": "疾行",
+    "joy": "愉悦"
+  }
+}

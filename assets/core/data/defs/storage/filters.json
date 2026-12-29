@@ -1,0 +1,28 @@
+{
+  "stockpile": {
+    "special": {
+      "ordinal": 100,
+      "display_name": "i18n(sh_core:storage.special)",
+      "categories": {
+        "fertilized_eggs": {
+          "ordinal": 1,
+          "display_name": "i18n(sh_core:storage.eggs)",
+          "icon": "/stonehearth/entities/monsters/avian/duckduck/egg/duckduck_egg_fertilized.png",
+          "filter": "fertilized_egg"
+        },
+        "rotten": {
+          "ordinal": 2,
+          "display_name": "i18n(sh_core:storage.rotten)",
+          "icon": "/stonehearth/entities/food/rotten_basket/rotten_basket.png",
+          "filter": "stockpile_rotten"
+        },
+        "other_items": {
+          "ordinal": 3,
+          "display_name": "i18n(sh_core:storage.other)",
+          "icon": "/stonehearth/entities/food/fodder/fodder/fodder.png",
+          "filter": "stockpile_other"
+        }
+      }
+    }
+  }
+}

@@ -27,19 +27,43 @@ fn column(world: &GameWorld, mut p: IVec3) -> Option<(IVec3, f32)> {
 }
 
 //自然生成只使用上方露天的水面，从场景落点向周围寻找。
-fn water_site(terrain: &VoxelWorld, target: IVec2) -> Option<IVec3> {
-    for r in 0i32..=8 {
+pub(crate) fn water_site(terrain: &VoxelWorld, target: IVec2) -> Option<IVec3> {
+    water_site_near(terrain, target, 8, false)
+}
+
+//在指定半径内寻找可放鱼的水格；扩展搜索时自上而下扫描水柱，兼容地表缓存未覆盖的水位。
+pub(crate) fn water_site_near(terrain: &VoxelWorld, target: IVec2, max_radius: i32, scan_surface_water: bool) -> Option<IVec3> {
+    for r in 0i32..=max_radius {
         for z in -r..=r {
             for x in -r..=r {
                 if x.abs().max(z.abs()) != r { continue; }
                 let (x, z) = (target.x + x, target.y + z);
-                if let Some(y) = terrain.surface_y(x, z) && terrain.get(x, y + 1, z).is_water() {
+                if let Some(y) = terrain.surface_y(x, z)
+                    && terrain.get(x, y + 1, z).is_water()
+                {
                     return Some(IVec3::new(x, y + 1, z));
+                }
+                if scan_surface_water {
+                    // 部分地图的水面位于地形层之上，地表缓存只记录实体方块，这里从顶部找第一格水。
+                    for y in (1..terrain.size_y() - 1).rev() {
+                        let m = terrain.get(x, y, z);
+                        if m.is_water() { return Some(IVec3::new(x, y, z)); }
+                        if m.is_solid() { break; }
+                    }
                 }
             }
         }
     }
     None
+}
+
+//优先使用点击所在的水柱，支持地下水池。
+pub(crate) fn water_landing(terrain: &VoxelWorld, p: IVec3, radius: i32) -> Option<IVec3> {
+    for y in [p.y, p.y - 1] {
+        if terrain.get(p.x, y, p.z).is_water() { return Some(IVec3::new(p.x, y, p.z)); }
+    }
+    if radius == 0 { return None; }
+    water_site_near(terrain, IVec2::new(p.x, p.z), radius, true)
 }
 
 impl crate::WildCritter {
@@ -77,8 +101,47 @@ impl GameWorld {
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
 
+    //任意水生动物使用模型定义的速度，在同一连续水层中选相邻目标。
+    pub(crate) fn swim_modded(&mut self, i: usize, dt: f32, speed: f32) {
+        let w = &self.wild_critters[i];
+        let pos = Vec3::from_array(w.pos);
+        let seeking = w.idle_timer <= 0.0;
+        if seeking || (self.tick_count + u64::from(w.id)).is_multiple_of(10) {
+            let cell = pos.floor().as_ivec3();
+            let roll = w.id.wrapping_mul(2654435761) ^ self.tick_count as u32;
+            let dirs = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+            let mut target = None;
+            if seeking {
+                for n in 0..4 {
+                    let q = cell + dirs[(roll as usize + n) % 4];
+                    if let Some((p, d)) = column(self, q) && d > 0.2 && !self.terrain.is_blocked(p.x, p.y, p.z) {
+                        target = Some(p.as_vec3() + Vec3::new(0.5, d * 0.5, 0.5));
+                        break;
+                    }
+                }
+            }
+            let w = &mut self.wild_critters[i];
+            if seeking || !self.terrain.get(cell.x, cell.y, cell.z).is_water() {
+                w.wander_target = target.unwrap_or(pos).to_array();
+                w.idle_timer = 1.0 + ((roll >> 4) & 31) as f32 / 16.0;
+            }
+        }
+        let w = &mut self.wild_critters[i];
+        w.anim_time += dt;
+        move_swimmer(w, pos, speed * crate::animal_work::SPEED_UNIT, dt);
+    }
+
+    //使用与预览相同的水格放入活鱼。
+    pub(crate) fn dev_spawn_aquatic(&mut self, species: u16, fry: bool, target: IVec3) -> bool {
+        let Some(p) = water_landing(&self.terrain, target, 16) else { return false };
+        self.spawn_swimmer(species, fry, None, p);
+        self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        self.ledger.mark_dirty();
+        true
+    }
+
     //在阶段开始时只掷一次产卵周期，存读档保留该结果。
-    fn spawn_swimmer(&mut self, species: u16, fry: bool, owner: Option<u8>, p: IVec3) {
+    pub(crate) fn spawn_swimmer(&mut self, species: u16, fry: bool, owner: Option<u8>, p: IVec3) {
         let i = self.spawn_critter(CritterKind::Aquatic { species, fry, owner, dry: 0, damage: 0 }, p);
         let roll = self.next_rand_f32();
         let def = &self.resources.activities.aquatic[species as usize];
@@ -191,12 +254,8 @@ impl GameWorld {
             dry = dry.saturating_add(1);
         }
         w.kind = CritterKind::Aquatic { species, fry, owner, dry, damage };
-        w.idle_timer -= dt;
-        let delta = Vec3::from_array(w.wander_target) - pos;
         let speed = f32::from(if dry != 0 { def.slow } else { stage.speed }) * crate::animal_work::SPEED_UNIT;
-        if delta.x * delta.x + delta.z * delta.z > 0.0001 { w.yaw = delta.x.atan2(delta.z); }
-        w.moving = delta.length_squared() > 0.0001;
-        w.pos = (pos + delta.clamp_length_max(speed * dt)).to_array();
+        move_swimmer(w, pos, speed, dt);
         if let Some(p) = eggs {
             let [base, spread] = def.renewal;
             w.wool_left = f32::from(base) + f32::from(spread) * ((w.id ^ self.tick_count as u32) % 1000) as f32 / 1000.0;
@@ -204,4 +263,13 @@ impl GameWorld {
         }
         true
     }
+}
+
+//水生模组单位和可繁殖鱼类共享位移、朝向及动画切换。
+fn move_swimmer(w: &mut crate::WildCritter, pos: Vec3, speed: f32, dt: f32) {
+    w.idle_timer -= dt;
+    let delta = Vec3::from_array(w.wander_target) - pos;
+    if delta.x * delta.x + delta.z * delta.z > 0.0001 { w.yaw = delta.x.atan2(delta.z); }
+    w.moving = delta.length_squared() > 0.0001;
+    w.pos = (pos + delta.clamp_length_max(speed * dt)).to_array();
 }

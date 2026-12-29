@@ -33,6 +33,7 @@ struct PeerSlot {
 }
 
 enum PeerInbound {
+    ItemOrder { stamp: u64, reply: Sender<Result<Vec<String>, String>> },
     Connected {
         stream_tx: Outbox,
         connection: u64,
@@ -175,7 +176,7 @@ impl HostNetworkServer {
                     | PlayerCommand::SetWorkingFor { .. } | PlayerCommand::SetGameSpeed { .. }
                     | PlayerCommand::SendSignalPing { .. } | PlayerCommand::SendChat { .. } => {}
                     PlayerCommand::CraftQueueOp { .. } | PlayerCommand::CraftQueuePlaceAt { .. }
-                    | PlayerCommand::SetCraftOrderPaused { .. }
+                    | PlayerCommand::SetCraftOrderPaused { .. } | PlayerCommand::SetCraftGroupPaused { .. }
                     | PlayerCommand::CreateMiningRect { .. } | PlayerCommand::SubtractMiningVolume { .. }
                     | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::CreateStockpileRect { .. }
                     | PlayerCommand::CreateFarmRect { .. } | PlayerCommand::SetZoneConfig { .. }
@@ -189,6 +190,16 @@ impl HostNetworkServer {
                 }
             }
             match msg {
+                PeerInbound::ItemOrder { stamp, reply } => {
+                    let order = if !world.mp_settings.allow_remote_connections {
+                        Err(lang::tr("net.server.owner_currently_opening_allow_remote").into())
+                    } else if stamp == world.resources.definition_stamp {
+                        Ok(Vec::new())
+                    } else {
+                        Ok(world.resources.item_order())
+                    };
+                    let _ = reply.send(order);
+                }
                 PeerInbound::Connected {
                     stream_tx,
                     connection,
@@ -351,7 +362,7 @@ impl HostNetworkServer {
                     ClientPacket::Disconnect => {
                         self.disconnect_peer(world, player_id);
                     }
-                    ClientPacket::Hello { .. } => {}
+                    ClientPacket::ItemOrder { .. } | ClientPacket::Hello { .. } => {}
                 },
             }
         }
@@ -504,6 +515,27 @@ fn spawn_peer_io(mut read_stream: TcpStream, tx_in: Sender<PeerInbound>, connect
                 return;
             }
         };
+        //先协商目录再发送完整校验。等候客机重建资源时不分配城镇或玩家编号。
+        let request = if let ClientPacket::ItemOrder { protocol_version, definition_stamp } = request {
+            let (reply, response) = mpsc::channel();
+            let order: Result<Vec<String>, String> = if protocol_version != NET_PROTOCOL_VERSION {
+                Err(format!("联机协议不同，房主 {NET_PROTOCOL_VERSION}，客机 {protocol_version}"))
+            } else {
+                if tx_in.send(PeerInbound::ItemOrder { stamp: definition_stamp, reply }).is_err() { return; }
+                let Ok(result) = response.recv_timeout(Duration::from_secs(10)) else { return };
+                result
+            };
+            if crate::protocol::write_packet(&mut read_stream, &order).is_err() || order.is_err() { return; }
+            let seconds = if order.as_ref().is_ok_and(|list| !list.is_empty()) { 180 } else { 10 };
+            let _ = read_stream.set_read_timeout(Some(Duration::from_secs(seconds)));
+            match read_packet::<ClientPacket>(&mut read_stream) {
+                Ok(packet) => packet,
+                Err(reason) => {
+                    log::warn!("等待客机校验物品目录失败，{reason}");
+                    return;
+                }
+            }
+        } else { request };
         let ClientPacket::Hello { protocol_version, catalog, player_name, town_name, kingdom_idx } = request else {
             let _ = tx_out.send(ServerPacket::Kicked(lang::tr("net.server.online_first_pack_request").into()));
             return;

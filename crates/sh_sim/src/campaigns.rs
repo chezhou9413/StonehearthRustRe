@@ -39,6 +39,8 @@ pub enum CampKind {
     TitanRift,
     //只由地标画刷生成，不关联袭击波次。
     Ruin([u8; 3]),
+    //创造栏直接摆放的单座营地建筑：不派兵、不参与剧情，只作为可选中、可拆除的敌对建筑摆件。
+    PlacedScenery,
 }
 
 impl CampKind {
@@ -55,6 +57,7 @@ impl CampKind {
             Self::ForestWildsLair => lang::tr("sim.campaigns.ancient_forest_lair"),
             Self::TitanRift => lang::tr("sim.campaigns.corrupted_portal_campfire"),
             Self::Ruin(_) => lang::tr("sim.campaigns.ruins"),
+            Self::PlacedScenery => "营地建筑",
         }
     }
 
@@ -77,7 +80,7 @@ impl CampKind {
                 p("stonehearth/entities/monsters/goblins/goblin_barricade/goblin_barricade.qb", -3.2, -3.5, 2.6, 0.12, 110.0),
             ],
             //前锋营地由战役根据驻地部件和编队生成。
-            Self::GoblinWolfOutpost | Self::Khan(_) | Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
+            Self::GoblinWolfOutpost | Self::Khan(_) | Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) | Self::PlacedScenery => Vec::new(),
             Self::OgoInvasionCamp => vec![
                 p("stonehearth/entities/monsters/goblins/goblin_boss_hut/goblin_boss_hut.qb", 0.0, 0.0, 0.0, 0.15, 340.0),
                 p("stonehearth/entities/monsters/goblins/goblin_boss_banner/goblin_boss_banner.qb", 3.8, -1.5, 0.2, 0.16, 140.0),
@@ -117,7 +120,7 @@ impl CampKind {
                 (MonsterKind::Wolf, None),
             ],
             //前锋营地由战役根据驻地部件和编队生成。
-            Self::GoblinWolfOutpost | Self::Khan(_) | Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) => Vec::new(),
+            Self::GoblinWolfOutpost | Self::Khan(_) | Self::UndeadCrypt | Self::Wild(_) | Self::Ruin(_) | Self::PlacedScenery => Vec::new(),
             Self::OgoInvasionCamp => vec![
                 (MonsterKind::OgoSkullbonker, Some("i18n(sim.campaigns.governor_ogre_ogo_cracker)")),
                 (MonsterKind::Mountain, Some("i18n(sim.campaigns.mountain_ogo_war_beast)")),
@@ -171,6 +174,7 @@ impl CampKind {
             Self::ForestWildsLair => MonsterKind::Entling,
             Self::TitanRift => MonsterKind::CorruptBeetle,
             Self::Ruin(_) => unreachable!("{}", lang::tr("sim.campaigns.monuments_don_t_send_troops")),
+            Self::PlacedScenery => unreachable!("{}", lang::tr("sim.campaigns.monuments_don_t_send_troops")),
         }
     }
 }

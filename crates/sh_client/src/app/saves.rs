@@ -3,7 +3,7 @@ use ironvoxel::loading::LoadTask;
 use std::thread::JoinHandle;
 
 use sh_assets::AssetDatabase;
-use sh_sim::save::{delete_save_slot, list_save_slots, load_world_from_slot, new_slot_id, prepare_save_payload, write_save_files_atomic};
+use sh_sim::save::{delete_save_slot, list_save_slots, load_world_with_catalog, new_slot_id, prepare_save_payload, write_save_files_atomic};
 
 use super::{AsyncWorldLoader, LoadedWorldPayload, RunningState, ScreenState, SfxKind};
 use crate::ui_settings::QuitTarget;
@@ -134,7 +134,7 @@ pub(super) fn delete(state: &mut RunningState, slot: String) -> Result<(), Strin
 }
 
 //后台解压和重建地形，完成前保留当前世界。失败时回到发起操作的界面。
-pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: String) -> Result<(), String> {
+pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, paths: &sh_assets::AssetPaths, slot: String) -> Result<(), String> {
     check_available(state, &slot)?;
     if state.remote_client.is_some() || state.host_server.as_ref().is_some_and(|h| h.peer_count() > 0) {
         return Err(lang::tr("client.app.current_map_cannot_replaced_line").into());
@@ -144,9 +144,22 @@ pub(super) fn load(state: &mut RunningState, assets: &AssetDatabase, slot: Strin
     let crops = assets.crops.clone();
     let title = state.save_slots.iter().find(|m| m.slot_id == slot)
         .map(|m| m.town_name.clone()).unwrap_or_else(|| slot.clone());
+    let paths = paths.clone();
+    let config = assets.mod_config.clone();
+    let language = state.settings.language.clone();
     let task = LoadTask::spawn(0.85, lang::tr("client.app.reading_archive_rebuilding_maps"), move |_| {
-        load_world_from_slot(&root, &slot, resources, crops)
-            .map(|world| LoadedWorldPayload { world, debug_init: None })
+        let mut reordered = None;
+        let world = load_world_with_catalog(&root, &slot, resources, crops, |order| {
+            let mut quiet = |_: u8, _: &str| {};
+            let mut progress = sh_assets::loading::Progress::new(&mut quiet);
+            let loaded = AssetDatabase::load_ordered(&paths, &language, Some(&config), None, order, &mut progress)
+                .map_err(|e| format!("{} · {e}", progress.stage))?;
+            sh_assets::mod_manager::check_mod_errors(&loaded.0.mod_issues)?;
+            let catalogs = (loaded.0.resources.clone(), loaded.0.crops.clone());
+            reordered = Some(Box::new(loaded));
+            Ok(catalogs)
+        })?;
+        Ok(LoadedWorldPayload { world, debug_init: None, reordered })
     });
     state.loader = Some(AsyncWorldLoader {
         title, task: Some(task), restore_from: Some(state.screen),

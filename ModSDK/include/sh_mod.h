@@ -48,7 +48,13 @@ struct ShCall {
 #define SH_AFTER (12)
 #define SH_BULLETIN (13)
 #define SH_PUT_TEXT (14)
-#define SH_API_LEVEL (11)
+#define SH_API_LEVEL (13)
+#define SH_SHORT_BULLETIN (370)
+#define SH_DEV_CREATE (371)
+#define SH_DEV_EDIT (372)
+#define SH_DEV_RULE (373)
+#define SH_SPAWN_UNIT (374)
+#define SH_WORLD_TEXT (375)
 #define SH_SELECT (15)
 #define SH_FIELD (16)
 #define SH_SELECT_NTH (17)
@@ -134,6 +140,7 @@ struct ShCall {
 #define SH_HIT_SKILL (3)
 #define SH_HIT_PERIODIC (4)
 #define SH_HIT_OTHER (5)
+#define SH_HIT_REFLECT (6)
 #define SH_SKILL_READY (1)
 #define SH_SKILL_UNAVAILABLE (2)
 #define SH_SKILL_ROLE (3)
@@ -161,6 +168,19 @@ struct ShCall {
 #define SH_MAP_PROFILE (340)
 #define SH_MAP_CELLS (341)
 #define SH_MAP_COLUMNS (344)
+#define SH_MAP_SPANS (345)
+typedef struct ShMapSpan {
+    uint16_t x, z;
+    int16_t floor, ceiling, water;
+    uint8_t floor_material, roof_material, habitat, reserved;
+} ShMapSpan;
+typedef struct ShSpanMap {
+    uint32_t width, depth;
+    int32_t origin_x, origin_z;
+    const int32_t *surface, *water, *bottom;
+    void *context;
+    int32_t (*submit)(void *, const ShMapSpan *, size_t);
+} ShSpanMap;
 typedef struct ShMapColumn {
     uint32_t distance;
     int32_t edge, height;
@@ -213,7 +233,15 @@ typedef struct ShMapCell {
 #define SH_UI_MAP_PICK (119)
 #define SH_UI_SCENE (120)
 #define SH_UI_BUTTONS (121)
+#define SH_UI_GRID (122)
+#define SH_UI_PAGE (123)
+#define SH_UI_PLACEMENT (124)
+#define SH_UI_GRID_DROP (256)
+#define SH_UI_DEBUG (128)
 #define SH_UI_REMOTE (8)
+#define SH_UI_PANEL_OPENED (16)
+#define SH_UI_PANEL_CLOSED (32)
+#define SH_UI_WIDGET_CLICKED (64)
 
 //使用 Windows x64 默认布局和 C 调用约定。未识别的处理器必须返回空指针。
 #ifdef __cplusplus

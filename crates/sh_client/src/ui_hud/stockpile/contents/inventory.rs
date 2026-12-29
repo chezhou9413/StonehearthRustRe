@@ -27,6 +27,7 @@ pub(super) fn inventory(world: &GameWorld, store: Store<'_>) -> BTreeMap<StockKe
                     continue;
                 }
                 let row = rows.entry((it.kind, it.quality, it.maker, it.build_voxels)).or_default();
+                row.object = it.component_id.map_or(it.id, |v| v.get());
                 row.total += 1;
                 row.food.record(world, it.kind, it.food, 1);
                 if it.reserved_by.is_some() {
@@ -47,6 +48,7 @@ pub(super) fn inventory(world: &GameWorld, store: Store<'_>) -> BTreeMap<StockKe
                     let kind = it.resource_id();
                     let row = rows.entry((kind, it.quality, it.maker, it.build_voxels)).or_default();
                     let count = u32::from(it.stacks_left);
+                    row.object = it.component_id.map_or(0, |v| v.get());
                     row.total += count;
                     if reserved { row.occupied += count; }
                     if it.build_voxels > 0 {

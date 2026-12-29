@@ -342,7 +342,7 @@ impl Offer<'_> {
                 }
             }
             ui.label(format!("{}　×{}　{}g", item::description(self.quality, None), self.count, self.price));
-            if let Some(def) = resource { item::equipment_stats(ui, def); }
+            if let Some(def) = resource { item::item_stats(ui, def); }
             ui.weak(self.key);
             if let Some(def) = resource && def.meta.appeal != 0.0 {
                 ui.label(lang::trf("ui.shop.appeal", &[format_args!("{:+}", self.quality.appeal(&world.resources, def.meta.appeal))]));

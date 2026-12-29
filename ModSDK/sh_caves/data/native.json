@@ -1,0 +1,7 @@
+[
+  {
+    "id": "sh_caves:tunnels",
+    "method": "tunnels",
+    "target": "map_spans"
+  }
+]

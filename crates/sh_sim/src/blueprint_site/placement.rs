@@ -74,14 +74,14 @@ impl TemplateFootprint {
     }
 
     //原址改图只排除正在编辑的工地，其他城镇的蓝图仍然占地。
-    fn obstruction(&self, world: &GameWorld, origin: IVec3, replacing: Option<u32>) -> Option<&'static str> {
+    fn obstruction(&self, world: &GameWorld, owner: u8, origin: IVec3, replacing: Option<u32>) -> Option<&'static str> {
         let (lo, hi) = (origin + self.min, origin + self.max);
         let area = Area { min: IVec2::new(lo.x, lo.z), max: IVec2::new(hi.x, hi.z) };
         //下沉地基也不能挖走分区下方的地面。
-        if !self.structure.is_empty() && let Some(reason) = world.zone_placement_error(area, true, |p| {
+        if !self.structure.is_empty() && let Some(reason) = world.zone_placement_error(area, true, Some(owner), |p| {
             self.structure.contains(&(p - origin)) || self.structure.contains(&(p - origin - IVec3::Y))
         }) { return Some(reason); }
-        if !self.fixtures.is_empty() && let Some(reason) = world.zone_placement_error(area, false,
+        if !self.fixtures.is_empty() && let Some(reason) = world.zone_placement_error(area, false, Some(owner),
             |p| self.fixtures.contains(&(p - origin))) { return Some(reason); }
         let occupied = |p: IVec3| p.cmpge(lo).all() && p.cmple(hi).all()
             && (self.structure.contains(&(p - origin)) || self.fixtures.contains(&(p - origin)));
@@ -113,7 +113,7 @@ impl TemplateFootprint {
         for v in site.voxels.iter().filter(|v| v.placed) {
             self.structure.remove(&(v.world_cell - origin));
         }
-        if let Some(reason) = self.obstruction(world, origin, Some(site.id)) { return Err(reason); }
+        if let Some(reason) = self.obstruction(world, site.owner, origin, Some(site.id)) { return Err(reason); }
         Ok(())
     }
 
@@ -141,11 +141,17 @@ impl TemplateFootprint {
 }
 
 impl GameWorld {
+    //本城牧场允许加盖。只对地面和下沉地基的实际占格显示提醒。
+    pub fn building_in_pasture(&self, owner: u8, cells: impl Iterator<Item = IVec3> + Clone) -> bool {
+        self.pasture_zones.iter().filter(|p| p.owner == owner).any(|p|
+            cells.clone().any(|cell| p.contains(cell) || p.contains(cell + IVec3::Y)))
+    }
+
     //服务端只在玩家指定的位置放置蓝图。
-    pub(super) fn check_blueprint(&self, bp: &CompiledBlueprint, origin: IVec3, replacing: Option<u32>) -> Result<(), &'static str> {
+    pub(super) fn check_blueprint(&self, owner: u8, bp: &CompiledBlueprint, origin: IVec3, replacing: Option<u32>) -> Result<(), &'static str> {
         let shape = TemplateFootprint::new(self, bp)?;
         if !shape.fits(self, origin) { return Err(lang::tr("sim.blueprint_site.construction_beyond_map_boundaries")); }
-        if let Some(reason) = shape.obstruction(self, origin, replacing) { return Err(reason); }
+        if let Some(reason) = shape.obstruction(self, owner, origin, replacing) { return Err(reason); }
         shape.support(self, bp, origin, |_| false)
     }
 
@@ -153,7 +159,7 @@ impl GameWorld {
     pub fn template_origin(&self, bp: &CompiledBlueprint, shape: &TemplateFootprint,
         origin: IVec3, previous: Option<IVec3>) -> Result<IVec3, &'static str> {
         if !shape.fits(self, origin) { return Err(lang::tr("sim.blueprint_site.construction_beyond_map_boundaries")); }
-        let Some(reason) = shape.obstruction(self, origin, None) else {
+        let Some(reason) = shape.obstruction(self, self.viewer, origin, None) else {
             shape.support(self, bp, origin, |_| false)?;
             return Ok(origin);
         };
@@ -163,7 +169,7 @@ impl GameWorld {
         let mut candidate = last;
         candidate[axis] = origin[axis];
         let direction = delta[axis].signum();
-        let valid = |p| shape.fits(self, p) && shape.obstruction(self, p, None).is_none() && shape.support(self, bp, p, |_| false).is_ok();
+        let valid = |p| shape.fits(self, p) && shape.obstruction(self, self.viewer, p, None).is_none() && shape.support(self, bp, p, |_| false).is_ok();
         for _ in 0..self.resources.construction_rules().placement.template_slide_checks {
             if candidate == last { break; }
             if candidate != origin && valid(candidate) { return Ok(candidate); }

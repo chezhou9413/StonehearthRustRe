@@ -1,4 +1,5 @@
 {
+  "storage": { "special": "特殊物品", "eggs": "已受精的蛋", "rotten": "腐烂物品", "other": "其他未分类物品" },
   "fields": { "food": "粮食蔬果", "flowers": "花卉纤维", "trees": "树木" },
   "pet_beds": {
     "simple_bed_pet": "简易宠物床",

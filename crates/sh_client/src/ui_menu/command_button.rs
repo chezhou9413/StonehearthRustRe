@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Ui, Vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::GameWorld;
 
@@ -12,15 +12,7 @@ pub(super) const UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
 //底栏和展开菜单使用同一套紧凑尺寸，窄按钮保留原图比例。
 pub(super) fn icon_size(item: &Item) -> Vec2 {
-    if item.image.ends_with("/manage_bulletins.png") || item.image.ends_with("/multiplayer_menu.png") {
-        Vec2::new(40.0, 60.0)
-    } else if item.image.ends_with("/manage_tasks.png") || item.image.contains("/party_") {
-        Vec2::new(36.0, 60.0)
-    } else if item.image.ends_with("/town_defense.png") {
-        Vec2::new(56.0, 60.0)
-    } else {
-        Vec2::splat(60.0)
-    }
+    Vec2::new(item.widget.map_or(60.0, |w| w.menu_width()), 60.0)
 }
 
 //每张图片拥有独立的命中区域，图标抬起时空出的地图区域可继续点选。
@@ -36,15 +28,15 @@ pub(super) fn command_button(
     badge: Option<usize>,
     root: bool,
 ) -> Response {
-    let locked = item
-        .job
+    let locked = item.widget.is_some_and(|w| !w.action.is_empty() && world.viewer != 0 && !w.remote)
+        || item.job
         .is_some_and(|job| world.job_staff_stats(world.viewer, job).0 == 0);
     let image = if item.image.ends_with("/manage_bulletins.png") && badge.is_some() {
         "stonehearth/ui/game/start_menu/images/manage_bulletins_active.png"
     } else {
         item.image
     };
-    let id = Id::new(("menu_icon", root, item.image, item.job));
+    let id = ui.id().with(("menu_icon", root, item.widget.map(|w| &w.id), item.job));
     let scale = rect.width() / icon_size(item).x;
     let ctx = ui.ctx();
     let sense = if locked {

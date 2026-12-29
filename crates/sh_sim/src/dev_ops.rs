@@ -1,9 +1,11 @@
 use sh_assets::i18n as lang;
 use glam::IVec2;
 use sh_assets::palette::Season;
+use crate::ecology::{CritterKind, LivestockKind};
 
 use crate::building::{ConstructionPhase, PlacedFurniture};
 use crate::campaigns::CampKind;
+use crate::VoxelMaterial;
 use crate::ecology::WeatherKind;
 use crate::farming::FarmPlotState;
 use crate::jobs::JobId;
@@ -14,7 +16,22 @@ use crate::world::GameWorld;
 mod units;
 pub use units::{DevAttribute, DevUnit};
 
-//开发者面板提交给模拟层的调试指令。
+mod catalog;
+mod index;
+mod api;
+mod summon;
+pub use api::Operation;
+
+//首个生成的实体编号、实际数量和操作提示。地形操作没有实体编号。
+pub type Applied = Result<(u32, usize, String), String>;
+pub use index::{CatalogIndex, MonsterEntry, DropEntry};
+mod scenery;
+mod spawn;
+mod place;
+mod edit;
+pub use catalog::*;
+pub use scenery::*;
+
 #[derive(Debug, Clone)]
 pub enum DevAction {
     AddGold(u32),
@@ -23,6 +40,8 @@ pub enum DevAction {
     GrantAllTalismans(u32),
     Unlock(JobId, String),
     SpawnCitizens(usize),
+    // 调试动作：直接生成一名已入职指定职业的居民（步兵、骑士、弓箭手等），跳过信物和转职流程。
+    SpawnJobCitizen(JobId),
     HealAndBuffAll,
     LevelUpCitizen(u32),
     LevelUpAllCitizens,
@@ -48,9 +67,54 @@ pub enum DevAction {
     KillCitizenOrHeal(u32, bool),
     FinishSingleBuilding(u32),
     DumpWorldDiagnostics,
+    // 自定义全能修改：改居民三属性、数值、全局伤害与穿甲、飘字开关、一键挖矿。
+    SetCitizenAttr(u32, u8, u8, u8),
+    SetCitizenStat(u32, &'static str, f32),
+    SetGearStat(u32, &'static str, f32),
+    SetDamageMult(f32),
+    SetPierceBonus(f32),
+    ToggleDamageNumbers,
+    //上帝模式村民制作免材料（同步客户端上帝模式开关）
+    SetFreeCraft(bool),
+    FinishAllMining,
+    // 创造物品栏：按完整物品代码生成任意物品或家具到指定地面格附近，附带品级（1~4），仅作用于当前存档。
+    // 末位 true 表示强制按「物品」取出（家具/门窗/机关也掉成可捡起的一件），false 时家具照旧直接落地建成。
+    SpawnCatalogItem(String, u32, Option<glam::IVec3>, u8, f32, bool),
+    // 创造物品栏：按怪物种类序号在指定地面格刷出敌对单位，可带自定义属性与掉落。
+    SpawnMonster(usize, Option<glam::IVec3>, Option<DevMonsterConfig>),
+    // 创造物品栏：按活体代码刷出鱼、野生小动物、洞穴亚种或牲畜，鱼会自动找附近水面；战斗宠物附带属性设定。
+    SpawnCreature(String, u32, Option<glam::IVec3>, Option<DevCreatureConfig>),
+    // 创造物品栏：按植株代码在指定地面格种出真植株（树、灌木、花草、作物、菌菇等）。
+    SpawnPlant(String, u32, Option<glam::IVec3>, f32),
+    // 创造物品栏：按营地建筑代码在指定地面格摆出一座可选中、可拆除的敌对营地建筑。
+    SpawnCampProp(String, Option<glam::IVec3>, f32),
+    // 创造物品栏：按彩蛋地标代码把整座地标画刷直接刻进地形（含自带遗迹/建筑/宝箱等）。
+    SpawnLandmark(String, Option<glam::IVec3>, f32),
 }
 
 impl GameWorld {
+    //创建后在同一帧完成转职和装备登记。
+    fn dev_resident(&mut self, job: JobId) -> Applied {
+        let name = lang::trf("sim.dev_ops.debug_hearthlings", &[format_args!("{}", self.citizens.len() + 1)]);
+        if job != JobId::Worker && !self.job_definition(0, job).is_some_and(|j| j.display_order > 0 && j.talisman_resource.is_some()) {
+            return Err(lang::tr("sim.dev_ops.definition_tool_profession_current_kingdom").into());
+        }
+        let job_name = self.job_display_name(0, job).to_string();
+        //先按普通工人落地，再走一次强制转职：立刻换装并领齐该职业的默认装备，等级从 1 级开始。
+        let Some(id) = self.spawn_single_citizen(0, name.clone(), job_name.clone()) else {
+            return Err("找不到新居民的出生位置".into());
+        };
+        if job != JobId::Worker {
+            let forced = self.dev_force_job(id, job);
+            if !self.citizens.iter().any(|c| c.id == id && c.job == job) {
+                self.refresh_player_summaries();
+                return Err(forced);
+            }
+        }
+        self.refresh_player_summaries();
+        Ok((id, 1, format!("已创建{job_name} {name}（#{id}）")))
+    }
+
     //开发者治疗也要释放救援者和病床，避免恢复后遗留护理预约。
     fn restore_citizen_vitals(&mut self, i: usize) {
         let max_guts = self.resources.max_guts();
@@ -145,6 +209,7 @@ impl GameWorld {
                 self.refresh_player_summaries();
                 lang::trf("sim.dev_ops.generated_new_hearthlings_current_total", &[format_args!("{ok}"), format_args!("{count}"), format_args!("{}", self.citizens.len())])
             }
+            DevAction::SpawnJobCitizen(job) => self.dev_resident(job).map(|v| v.2).unwrap_or_else(|e| e),
             DevAction::HealAndBuffAll => {
                 for i in 0..self.citizens.len() {
                     self.restore_citizen_vitals(i);
@@ -319,6 +384,9 @@ impl GameWorld {
                         format_args!("{}", inv.total_food()),
                         format_args!("{}", inv.fiber)])
             }
+            a @ (DevAction::SetCitizenAttr(..) | DevAction::SetCitizenStat(..) | DevAction::SetGearStat(..) | DevAction::SetDamageMult(..) | DevAction::SetPierceBonus(..) | DevAction::ToggleDamageNumbers | DevAction::SetFreeCraft(..) | DevAction::FinishAllMining) => self.dev_edit(a).unwrap_or_else(|e| e),
+            a @ (DevAction::SpawnMonster(..) | DevAction::SpawnCreature(..)) => self.dev_spawn(a).map(|v| v.2).unwrap_or_else(|e| e),
+            a @ (DevAction::SpawnPlant(..) | DevAction::SpawnCampProp(..) | DevAction::SpawnLandmark(..) | DevAction::SpawnCatalogItem(..)) => self.dev_place(a).map(|v| v.2).unwrap_or_else(|e| e),
         }
     }
 

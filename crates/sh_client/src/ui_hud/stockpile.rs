@@ -114,6 +114,12 @@ fn confirm(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, check: Rec
 pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                          state: &mut UiState, world: &GameWorld, player: u8, store: Store<'_>, actions: &mut UiActions) {
     let own = store.owner() == player;
+    let subject = match store { Store::Zone(_) => "", Store::Box(f, _) => f.uri.as_str() };
+    if own && let Some(open) = crate::ui_mods::panels::takeover(ctx, tex, assets, world,
+        "stonehearth:ui:stockpile", store.id(), subject, actions) {
+        if !open { actions.clear_selection = true; }
+        return;
+    }
     let linkable = match store {
         Store::Box(f, st) if world.linkable_cabinet(player, f) => Some((f, st)),
         _ => None,
@@ -141,7 +147,7 @@ pub(super) fn draw_window(ctx: &Context, tex: &mut UiTextures, assets: &AssetDat
     } else if let Some((f, st)) = linkable && st.link_group.is_some() {
         title.push_str(&lang::trf("ui.hud.storage_linked_count", &[format_args!("{}", world.storage_members(f, st).count())]));
     }
-    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
+    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx);
     let height = if fuel.is_some() { 425.0 } else { 515.0 };
     let top = (ctx.available_rect().height() - height - 116.0 * dock).clamp(0.0, 200.0);
     let mut open = true;

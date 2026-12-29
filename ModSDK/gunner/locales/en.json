@@ -17,12 +17,12 @@
       },
       "echo": {
         "echo_repeater": "Echo Repeater",
-        "fires_two_rounds_each_own": "Fires two rounds, each with its own hit and armor check. Best against light armor. Damage 25 × 2, range 29, armor penetration 12%. Requires Gunner level 3.",
+        "fires_two_rounds_each_own": "Fires two rounds, each with its own hit and armor check. Best against light armor. Damage 25 × 2, range 47, armor penetration 12%. Requires Gunner level 3.",
         "first_shot_startles_crows_second": "The first shot startles the crows. The second drowns them out."
       },
       "falcon": {
         "hawkeye_long_rifle": "Hawkeye Long Rifle",
-        "slow_aim_reload_hits_hard": "Slow to aim and reload, but hits hard at long range and pierces heavy armor. Damage 66, range 42, armor penetration 32%. Requires Gunner level 5.",
+        "slow_aim_reload_hits_hard": "Slow to aim and reload, but hits hard at long range and pierces heavy armor. Damage 66, range 60, armor penetration 32%. Requires Gunner level 5.",
         "distance_outpost_every_boundary_stone": "The distance from the outpost to every boundary stone is engraved inside the scope cap."
       },
       "gunner": {
@@ -31,7 +31,7 @@
         "take_aim": "Take Aim",
         "ranged_soldier_who_supports_front": "A ranged soldier who supports the front line. Take Aim and choose a firearm to suppress lightly armored enemies or pierce heavy armor.",
         "requires_level_footman_copper_sparrow": "Requires a level 2 Footman and a Copper Sparrow Pistol made by a Blacksmith.",
-        "deal_more_damage_seconds_toggle": "Deal 25% more damage for 6 seconds. Toggle automatic use on the character sheet.",
+        "deal_more_damage_seconds_toggle": "Deal 15% more damage for 6 seconds. Toggle automatic use on the character sheet.",
         "patrol_gunner": "Patrol Gunner",
         "calibrated_sights": "Calibrated Sights",
         "adds_blocks_range_unlocks_blue": "Adds 3 blocks of range and unlocks the Blue Jay Carbine.",
@@ -53,7 +53,7 @@
       },
       "jay": {
         "blue_jay_carbine": "Blue Jay Carbine",
-        "single_shot_carbine_brass_guard": "A single-shot carbine with a brass guard and walnut stock. Balances power and speed at medium range. Damage 37, range 31, armor penetration 10%. Requires Gunner level 2.",
+        "single_shot_carbine_brass_guard": "A single-shot carbine with a brass guard and walnut stock. Balances power and speed at medium range. Damage 37, range 49, armor penetration 10%. Requires Gunner level 2.",
         "forest_patrols_carve_blue_feather": "Forest patrols carve a blue feather into the stock."
       },
       "recipes": {
@@ -61,18 +61,18 @@
       },
       "sparrow": {
         "copper_sparrow_pistol": "Copper Sparrow Pistol",
-        "gunner_promotion_talisman_light_quick": "The Gunner’s promotion talisman. Light and quick to draw in a narrow alley. Damage 29, range 23, armor penetration 0%. Requires Footman level 2.",
+        "gunner_promotion_talisman_light_quick": "The Gunner’s promotion talisman. Light and quick to draw in a narrow alley. Damage 29, range 41, armor penetration 0%. Requires Footman level 2.",
         "copper_sparrow_perched_trigger_one": "With a copper sparrow perched on the trigger, no one slips by unnoticed."
       },
       "weapon": {
         "echo_repeater": "Echo Repeater",
-        "fires_two_rounds_each_own": "Fires two rounds, each with its own hit and armor check. Best against light armor. Damage 25 × 2, range 29, armor penetration 12%. Requires Gunner level 3.",
+        "fires_two_rounds_each_own": "Fires two rounds, each with its own hit and armor check. Best against light armor. Damage 25 × 2, range 47, armor penetration 12%. Requires Gunner level 3.",
         "hawkeye_long_rifle": "Hawkeye Long Rifle",
-        "slow_aim_reload_hits_hard": "Slow to aim and reload, but hits hard at long range and pierces heavy armor. Damage 66, range 42, armor penetration 32%. Requires Gunner level 5.",
+        "slow_aim_reload_hits_hard": "Slow to aim and reload, but hits hard at long range and pierces heavy armor. Damage 66, range 60, armor penetration 32%. Requires Gunner level 5.",
         "blue_jay_carbine": "Blue Jay Carbine",
-        "single_shot_carbine_brass_guard": "A single-shot carbine with a brass guard and walnut stock. Balances power and speed at medium range. Damage 37, range 31, armor penetration 10%. Requires Gunner level 2.",
+        "single_shot_carbine_brass_guard": "A single-shot carbine with a brass guard and walnut stock. Balances power and speed at medium range. Damage 37, range 49, armor penetration 10%. Requires Gunner level 2.",
         "copper_sparrow_pistol": "Copper Sparrow Pistol",
-        "gunner_promotion_talisman_light_quick": "The Gunner’s promotion talisman. Light and quick to draw in a narrow alley. Damage 29, range 23, armor penetration 0%. Requires Footman level 2."
+        "gunner_promotion_talisman_light_quick": "The Gunner’s promotion talisman. Light and quick to draw in a narrow alley. Damage 29, range 41, armor penetration 0%. Requires Footman level 2."
       }
     },
     "lib": {

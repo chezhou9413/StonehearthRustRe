@@ -29,7 +29,7 @@ pub(super) fn control(ui: &Ui, pos: Pos2, view: &RecipeView<'_>, orders: &[&Craf
     hover_sound(&response, actions);
     let (title, tip) = if !order.paused {
         (lang::tr("ui.workshop.pause"), lang::tr("ui.workshop.only_one_suspended_batch_started"))
-    } else if view.world.workshops[view.job.index()].paused(view.owner) {
+    } else if view.world.workshops[view.job.index()].paused_for(view.owner, order.mode.is_maintain()) {
         (lang::tr("ui.workshop.resume"), lang::tr("ui.workshop.unlock_list_we_t_start"))
     } else {
         (lang::tr("ui.workshop.resume"), lang::tr("ui.workshop.continue_production_original_order_remaining"))

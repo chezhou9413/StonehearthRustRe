@@ -14,6 +14,25 @@ pub enum ShotMotion {
     Bow,
     Forehand,
     Backhand,
+    ChromaticBurst,
+    FireBurst,
+    IceBurst,
+    NatureBurst,
+}
+
+impl ShotMotion {
+    //龙类等模组生物暴发动作的效果名，和施法剪辑在各自主手的骨架目录中。
+    pub fn species_effect(name: &str) -> Option<Self> {
+        match name {
+            "chromatic_burst" => Some(Self::ChromaticBurst),
+            "fire_burst" => Some(Self::FireBurst),
+            "ice_burst" => Some(Self::IceBurst),
+            "nature_burst" => Some(Self::NatureBurst),
+            //暗烛节蜘蛛的吐网动作，效果与剪辑都在甲虫骨架目录里，复用前挥出手状态。
+            "eat" => Some(Self::Forehand),
+            _ => None,
+        }
+    }
 }
 
 //出手帧和整段剪辑分别控制生成飞行物和结束收势。
@@ -38,7 +57,7 @@ pub struct EnemyRanged {
 
 impl EnemyRanged {
     //数组合并时父动作排在前面，同名动作采用最后一份定义。
-    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, uri: &str) -> Result<Option<Self>> {
+    pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, rig: Option<&super::rig::AttackRig>, doc: &Value, uri: &str) -> Result<Option<Self>> {
         let data = &doc["entity_data"];
         let Some(list) = data["stonehearth:combat:ranged_attacks"].as_array() else { return Ok(None) };
         let weapon = &data["stonehearth:combat:weapon_data"];
@@ -55,15 +74,32 @@ impl EnemyRanged {
             if rank > priority { priority = rank; actions.clear(); }
             let effect = entry["effect"].as_str().ok_or_else(invalid)?;
             //出手动作指定骨架效果，换用其他弹种不改变动作和松弦时点。
-            let (folder, motion) = match effect {
-                "archer_1h_shoot" => ("humans", ShotMotion::Bow),
-                "combat_1h_forehand" => ("corruption/corrupt_hearthling", ShotMotion::Forehand),
-                "combat_1h_backhand" => ("corruption/corrupt_hearthling", ShotMotion::Backhand),
-                _ => return Err(AssetError::Definition(lang::trf("assets.vanilla.remote_effects_unregistered", &[format_args!("{uri}"), format_args!("{effect}")]))),
+            let (motion, clip) = match effect {
+                "archer_1h_shoot" | "combat_1h_forehand" | "combat_1h_backhand" => {
+                    let (folder, motion) = if effect == "archer_1h_shoot" {
+                        ("humans", ShotMotion::Bow)
+                    } else if effect == "combat_1h_forehand" {
+                        ("corruption/corrupt_hearthling", ShotMotion::Forehand)
+                    } else {
+                        ("corruption/corrupt_hearthling", ShotMotion::Backhand)
+                    };
+                    let path = format!("stonehearth/data/rigs/entities/{folder}/effects/{effect}.json");
+                    let effect = registry.load_merged_json(vfs, &path)?;
+                    let clip = JobClip::from_effect(vfs, registry, "humans/animations/male", &effect)?;
+                    (motion, clip)
+                }
+                custom => {
+                    //龙类等模组物种在主手实体的骨架目录里定义暴发动作，剪辑沿用该骨架的动画目录。
+                    let Some(motion) = ShotMotion::species_effect(custom) else {
+                        return Err(AssetError::Definition(lang::trf("assets.vanilla.remote_effects_unregistered", &[format_args!("{uri}"), format_args!("{effect}")])));
+                    };
+                    let rig = rig.ok_or_else(invalid)?;
+                    let path = format!("{}/{}.json", rig.effects, custom);
+                    let effect = registry.load_merged_json(vfs, &path)?;
+                    let clip = JobClip::from_animation_root(vfs, registry, &rig.animations, &effect)?;
+                    (motion, clip)
+                }
             };
-            let path = format!("stonehearth/data/rigs/entities/{folder}/effects/{effect}.json");
-            let effect = registry.load_merged_json(vfs, &path)?;
-            let clip = JobClip::from_effect(vfs, registry, "humans/animations/male", &effect)?;
             let release = entry["active_frame"].as_u64().ok_or_else(invalid)? as f32 / FRAMES_PER_SECOND;
             let armor = entry.get("target_armor_multiplier").map(number).transpose()?.unwrap_or(1.0);
             let cooldown = number(&entry["cooldown"])? / 1000.0;

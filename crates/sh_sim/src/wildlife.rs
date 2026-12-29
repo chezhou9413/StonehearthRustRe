@@ -10,6 +10,7 @@ use crate::world::GameWorld;
 mod discovery;
 mod cavern;
 mod aquatic;
+pub(crate) use aquatic::water_landing;
 mod eggs;
 mod hives;
 mod poultry;
@@ -65,7 +66,7 @@ impl GameWorld {
         };
         let mut lost = Vec::new();
         for (i, w) in self.wild_critters.iter_mut().enumerate() {
-            if matches!(w.kind, CritterKind::Aquatic { .. }) || w.is_falling_poyo()
+            if matches!(w.kind, CritterKind::Aquatic { .. }) || w.mod_critter(&self.resources).is_some_and(|d| d.aquatic) || w.is_falling_poyo()
                 || !land(&mut w.pos, w.path.is_empty()) { continue; }
             if w.pos[1] == 0.0 { lost.push(i); continue; }
             w.path.clear();
@@ -210,7 +211,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             id, kind, growth_left: 0.0, wool_left: 0.0, pos, yaw, wander_target: pos,
-            pet_of: None, pet: None, identity: None, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
+            pet_combat: None, pet_of: None, summoned_by: None, pet: None, identity: None, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
             idle_timer: 1.5 + (id % 3) as f32, anim_time: (id % 10) as f32 * 0.25,
             moving: false, path: Default::default(),
         });

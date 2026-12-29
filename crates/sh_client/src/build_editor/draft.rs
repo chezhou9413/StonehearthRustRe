@@ -46,6 +46,7 @@ pub struct BuildingDraft {
     pub portal_tab: u8,
     pub fixture_quality: Option<u8>,
     pub block_kind: BlockKind,
+    pub wall_facing: Option<IVec3>,
     pub block_height: i32,
     pub stairs_hollow: bool,
     pub stairs_facing: IVec3,
@@ -79,6 +80,7 @@ impl Default for BuildingDraft {
             portal_uri: String::new(),
             portal_tab: 0,
             block_kind: BlockKind::Solid,
+            wall_facing: None,
             block_height: 1,
             stairs_hollow: false,
             stairs_facing: IVec3::X,
@@ -195,7 +197,7 @@ impl BuildingDraft {
     }
 
     //名称与构件一起回退，拖动预览仍只复制几何数据。
-    fn record_edit(&mut self) {
+    pub(super) fn record_edit(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         if self.undo_stack.len() >= MAX_UNDO_HISTORY {
             self.undo_stack.remove(0);
@@ -248,6 +250,7 @@ impl BuildingDraft {
             selected_fixtures: self.selected_fixtures.clone(), fixture_quality: self.fixture_quality,
             portal_uri: self.portal_uri.clone(), portal_tab: self.portal_tab,
             roof_cfg: self.roof_cfg.clone(), block_height: self.block_height, block_kind: self.block_kind,
+            wall_facing: self.wall_facing,
             stairs_hollow: self.stairs_hollow, stairs_facing: self.stairs_facing, ..Self::default()
         }
     }

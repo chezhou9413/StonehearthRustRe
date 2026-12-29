@@ -52,7 +52,8 @@ fn craft_links(world: &GameWorld, owner: u8) -> Vec<Option<&ResolvedRecipe>> {
     for job in JobId::crafters(&world.resources) {
         let (members, level) = world.job_staff_stats(owner, job);
         for rec in world.workshop_recipes(owner, job) {
-            let rank = (members == 0 || level < rec.min_level, rec.min_level);
+            if rec.produced_units(rec.primary_item()) == 0 { continue; }
+            let rank = (world.workshops[job.index()].paused_for(owner, false), members == 0 || level < rec.min_level, rec.min_level);
             let link = &mut links[rec.primary_item().0 as usize];
             if link.is_none_or(|(old, _)| rank < old) { *link = Some((rank, rec)); }
         }
@@ -60,12 +61,13 @@ fn craft_links(world: &GameWorld, owner: u8) -> Vec<Option<&ResolvedRecipe>> {
     links.into_iter().map(|link| link.map(|(_, recipe)| recipe)).collect()
 }
 
-//从可领库存扣除预约。默认展示库存并支持搜索缺货配方，「可制作」仅展示缺货配方。
+//库存扣除预约。制作并放置可指定全新成品，不消耗已有的同款家具。
 fn categories<'a>(
     world: &'a GameWorld, assets: &'a AssetDatabase, owner: u8, stock: &[[u32; 4]],
-    query: &str, god: bool, filter: CatalogFilter, teach: bool,
+    query: &str, god: bool, filter: CatalogFilter, teach: bool, fences_only: bool,
 ) -> Vec<(&'a str, String, Vec<Slot<'a>>)> {
     let bench = world.tutorial_bench();
+    let craft = world.ace_enabled() && filter == CatalogFilter::Craftable;
     let need_links = !god && (filter == CatalogFilter::Craftable || (filter == CatalogFilter::Stock && !query.is_empty()));
     let recipes = world.resources.vanilla.as_ref().map(|v| &v.recipes);
     let links = need_links.then(|| craft_links(world, owner));
@@ -74,6 +76,7 @@ fn categories<'a>(
     let mut siege = None;
     for entry in &assets.catalog.entries {
         let Some(id) = entry.resource_id else { continue; };
+        if fences_only && !world.resources.get(id).meta.furniture.as_ref().is_some_and(|s| s.fence.is_some()) { continue; }
         if world.resources.get(id).meta.open_loot { continue; }
         if !god && world.resources.get(id).meta.furniture.as_ref().is_some_and(|f| f.hide_placement_ui) { continue; }
         let counts = stock[id.0 as usize];
@@ -87,7 +90,7 @@ fn categories<'a>(
         if !god {
             match filter {
                 CatalogFilter::Stock if empty && recipe.is_none() && !on_site => continue,
-                CatalogFilter::Craftable if !empty || recipe.is_none() => continue,
+                CatalogFilter::Craftable if (!craft && !empty) || recipe.is_none() => continue,
                 _ => {}
             }
         }
@@ -113,7 +116,7 @@ fn categories<'a>(
             groups.len() - 1
         };
         let list = &mut groups[idx].2;
-        if empty || god {
+        if empty || god || craft {
             list.push(Slot { entry, quality: ItemQuality::Normal, count: 0, recipe, slots });
         } else {
             for (i, count) in counts.into_iter().enumerate().filter(|(_, count)| *count > 0) {
@@ -144,6 +147,12 @@ fn sync_selection(
     //单件实物放置来自单位面板，目录仅校验品质选择和上帝模式选择。
     let quality = match state.selected_furniture_source {
         Some(StockSelection::Exact(_)) => return,
+        Some(StockSelection::Craft { .. }) if !god => return,
+        Some(StockSelection::Craft { .. }) => {
+            state.selected_furniture_source = None;
+            *tool = ToolMode::Select;
+            return;
+        }
         Some(StockSelection::Quality(q)) => Some(q),
         None => None,
     };
@@ -185,6 +194,10 @@ pub fn draw_furniture_catalog_window(
         });
         return;
     }
+    if let Some(open) = crate::ui_mods::panels::takeover(ctx, tex, assets, world, "stonehearth:ui:placement", 0, "", actions) {
+        if !open { state.activate_tool(tool, ToolMode::Select); }
+        return;
+    }
     //每次重新打开目录递增会话号，避免残留上次浏览的滚动偏移。
     let session = ctx.data_mut(|data| {
         let was_open = data.get_temp::<bool>(open_id).unwrap_or(false);
@@ -205,7 +218,8 @@ pub fn draw_furniture_catalog_window(
     let win_width = WIDTH.min((screen.width() - 20.0).max(240.0));
     let max_height = (screen.height() - 20.0).max(MIN_HEIGHT);
     let win_height = (screen.height() - 170.0).clamp(MIN_HEIGHT, max_height);
-    let title = t_or("stonehearth.ui.game.build_mode.place_item.title", lang::tr("ui.build.placement_items"));
+    let title = if state.editing_fence || state.placing_fence { lang::t("place_fence") }
+        else { t_or("stonehearth.ui.game.build_mode.place_item.title", lang::tr("ui.build.placement_items")) };
     game_window(ctx, tex, assets, "stonehearth_furniture_catalog", title, vec2(win_width, win_height),
         WindowPosition::Fixed(pos2(screen.left() + 10.0, screen.top() + 10.0)), &mut open, |ui, tex| {
             let god = state.dev_god_mode;
@@ -269,8 +283,11 @@ pub fn draw_furniture_catalog_window(
                         ui.ctx().data_mut(|data| data.insert_temp(filter_id, catalog_filter));
                         actions.small_click = true;
                     }
-                    let craft_btn = ToolIcon::Build.labeled(ui, tex, lang::tr("ui.build.craftable"), catalog_filter == CatalogFilter::Craftable, size)
-                        .on_hover_text(lang::tr("ui.build.browse_available_formulas_stock_click"));
+                    let (title, hint) = if world.ace_enabled() {
+                        ("ui.build.craft_place", "ui.build.craft_place_hint")
+                    } else { ("ui.build.craftable", "ui.build.browse_available_formulas_stock_click") };
+                    let craft_btn = ToolIcon::Build.labeled(ui, tex, lang::tr(title), catalog_filter == CatalogFilter::Craftable, size)
+                        .on_hover_text(lang::tr(hint));
                     hover_sound(&craft_btn, actions);
                     if craft_btn.clicked() && catalog_filter != CatalogFilter::Craftable {
                         catalog_filter = CatalogFilter::Craftable;
@@ -280,10 +297,11 @@ pub fn draw_furniture_catalog_window(
                 });
             }
             let query = state.furniture_search.trim().to_lowercase();
-            if assets.vanilla.constants.heatmaps.is_some() && !teach {
+            if !teach {
                 fences::draw(ui, tex, world, &stock, state, tool, actions, settings);
             }
-            let groups = categories(world, assets, owner, &stock, &query, god, catalog_filter, teach);
+            let groups = categories(world, assets, owner, &stock, &query, god, catalog_filter, teach,
+                state.editing_fence || state.placing_fence);
             let has_bench = groups.iter().flat_map(|(_, _, list)| list)
                 .any(|s| s.entry.uri == world.tutorial_bench() && s.count > 0);
             if teach && !has_bench {
@@ -423,6 +441,8 @@ pub fn draw_furniture_catalog_window(
             data.remove_temp::<bool>(open_id);
         });
         state.show_furniture_panel = false;
+        state.editing_fence = false;
+        state.placing_fence = false;
         if *tool == ToolMode::PlaceFurniture {
             *tool = ToolMode::Select;
             state.selected_furniture_source = None;
@@ -434,21 +454,29 @@ pub fn draw_furniture_catalog_window(
 impl Slot<'_> {
     //部署名额用完时仍可查看缺货配方。
     fn is_full(&self, state: &UiState) -> bool {
-        self.recipe.is_none() && !state.dev_god_mode && self.slots.is_some_and(|(used, max)| used >= max)
+        !state.dev_god_mode && self.slots.is_some_and(|(used, max)| used >= max)
     }
 
-    //选中框和滚动定位按同一件实物的种类与品质匹配，配方入口和禁用格不算有效选中。
+    //同一家具在库存与制作页使用不同来源。
+    fn source(&self) -> Option<StockSelection> {
+        if let Some(recipe) = self.recipe {
+            return Some(StockSelection::Craft { job_idx: recipe.job.index(), recipe: recipe.source_id.0 });
+        }
+        (self.count > 0).then_some(StockSelection::Quality(self.quality))
+    }
+
+    //选中框和滚动定位同时匹配配方或实物品质。
     fn selected(&self, state: &UiState, tool: ToolMode) -> bool {
-        tool == ToolMode::PlaceFurniture && self.recipe.is_none() && !self.is_full(state)
+        tool == ToolMode::PlaceFurniture && !self.is_full(state)
             && state.selected_furniture_uri.as_deref() == Some(self.entry.uri.as_str())
-            && state.selected_furniture_source == (self.count > 0).then_some(StockSelection::Quality(self.quality))
+            && state.selected_furniture_source == self.source()
     }
 
     //品质宝石与角标均绘制在格子矩形内，避免越界或压住凹槽边框。
     fn draw(&self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
         rect: Rect, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions, teach: bool, scrolled: bool) {
         let entry = self.entry;
-        let source = (self.count > 0).then_some(StockSelection::Quality(self.quality));
+        let source = self.source();
         let selected = self.selected(state, *tool);
         let full = self.is_full(state);
         //交互标识绑定物品、品质、模式与具体配方，避免库存或配方变化时松手误触。
@@ -456,7 +484,7 @@ impl Slot<'_> {
         let id = ui.id().with((&entry.uri, self.quality, state.dev_god_mode, recipe_key));
         let sense = if full { Sense::hover() } else { Sense::click() };
         let resp = ui.interact(rect, id, sense);
-        let tint = if self.recipe.is_some() || full { Color32::from_white_alpha(130) } else { Color32::WHITE };
+        let tint = if (self.recipe.is_some() && !world.ace_enabled()) || full { Color32::from_white_alpha(130) } else { Color32::WHITE };
         let label_rect = rect.shrink(4.0);
         if let Some(icon) = entry.icon_path.as_deref().and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
             skin::icon(ui, &icon, rect, tint);
@@ -509,7 +537,8 @@ impl Slot<'_> {
                 return;
             }
             if let Some(recipe) = self.recipe {
-                ui.label(lang::trf("ui.build.s_inventory_click_open_s", &[format_args!("{}", recipe.job.localized_label()), format_args!("{}", recipe.name)]));
+                let key = if world.ace_enabled() { "ui.build.craft_place_recipe" } else { "ui.build.s_inventory_click_open_s" };
+                ui.label(lang::trf(key, &[format_args!("{}", recipe.job.localized_label()), format_args!("{}", recipe.name)]));
             } else if state.dev_god_mode {
                 ui.label(lang::tr("ui.build.developer_mode_set_immediately_after"));
             } else if self.count == 0 {
@@ -534,7 +563,7 @@ impl Slot<'_> {
         }
         state.placing_fence = false;
         state.editing_fence = false;
-        if let Some(recipe) = self.recipe {
+        if let Some(recipe) = self.recipe && (!world.ace_enabled() || ui.input(|i| i.modifiers.ctrl)) {
             state.selected_furniture_source = None;
             state.activate_tool(tool, ToolMode::Select);
             state.open_workshop(recipe.job, Some(recipe.id.clone()));

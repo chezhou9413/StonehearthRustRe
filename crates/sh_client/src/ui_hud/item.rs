@@ -5,8 +5,9 @@ use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, vec2};
 use sh_assets::{AssetDatabase, i18n::t};
 use sh_sim::{CraftOrder, GameWorld, ResolvedRecipe, storage::{ItemAuthor, ItemQuality}};
 
-//展示与穿戴结算相同的装备基础数值，不把物品品质当作伤害倍率。
-pub(crate) fn equipment_stats(ui: &mut Ui, def: &sh_assets::defs::ResourceDef) {
+//展示草药的配方属性和装备的基础数值。
+pub(crate) fn item_stats(ui: &mut Ui, def: &sh_assets::defs::ResourceDef) {
+    if let Some(labels) = &def.meta.herb_properties { ui.colored_label(Color32::LIGHT_GREEN, labels.as_ref()); }
     let Some(gear) = &def.meta.equipment else { return };
     for (label, value) in [("ui.character_sheet.attack_2", gear.base_damage),
         ("ui.character_sheet.defense_2", gear.base_armor)] {
@@ -98,7 +99,7 @@ pub(super) fn progress(
     if !recipe.icon_path.is_empty() { skin::picture(ui, tex, assets, &recipe.icon_path, icon); }
     let w = (rect.width() - 78.0).clamp(8.0, 244.0);
     let bar = Rect::from_min_size(rect.left_center() + vec2(32.0, -12.0), vec2(w, 24.0));
-    let pct = (order.progress * 100.0).round().clamp(0.0, 100.0);
+    let pct = (order.station_progress(world.tick_count) * 100.0).round().clamp(0.0, 100.0);
     ui.painter().rect_filled(bar, 0.0, Color32::BLACK);
     ui.painter().rect_filled(bar.shrink(2.0), 0.0, Color32::from_gray(112));
     let usable = bar.shrink(3.0);

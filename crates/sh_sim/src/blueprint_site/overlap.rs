@@ -97,7 +97,7 @@ impl GameWorld {
     }
 
     //模板的结构与独立物品共用分区位置，按分区定义分别检查摆放权限。
-    pub(crate) fn zone_placement_error(&self, area: Area, structure: bool,
+    pub(crate) fn zone_placement_error(&self, area: Area, structure: bool, builder: Option<u8>,
         test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
         let rules = self.resources.construction_rules().placement;
         let overlaps = |p: IVec3| {
@@ -112,6 +112,7 @@ impl GameWorld {
         }
         if structure || !rules.pasture_allows_items {
             for zone in &self.pasture_zones {
+                if builder == Some(zone.owner) { continue; }
                 if let Some(a) = area.intersect(zone.min_xz.into(), zone.max_xz.into())
                     && a.blocked(zone.center.y, &test) { return Some(lang::tr("sim.blueprint_site.pastures_land")); }
             }
@@ -169,7 +170,7 @@ impl GameWorld {
     pub(crate) fn box_overlaps_plan(&self, min: IVec3, max: IVec3, moving_prop: Option<u32>) -> bool {
         let area = Area { min: IVec2::new(min.x, min.z), max: IVec2::new(max.x - 1, max.z - 1) };
         let contains = |p: IVec3| p.cmpge(min).all() && p.cmplt(max).all();
-        self.zone_placement_error(area, moving_prop.is_some(), contains).is_some()
+        self.zone_placement_error(area, moving_prop.is_some(), None, contains).is_some()
             || self.site_placement_error(area, None, moving_prop, contains).is_some()
             || self.furniture.iter().any(|f| {
                 let Some(shape) = f.shape(&self.resources) else { return contains(f.cell) };
@@ -188,7 +189,7 @@ impl GameWorld {
         let area = Area { min: IVec2::new(min.x, min.z), max: IVec2::new(max.x - 1, max.z - 1) };
         let contains = |p: IVec3| p.cmpge(min).all() && p.cmplt(max).all()
             && spec.rotated_regions(angle).any(|(a, b)| (p - cell).cmpge(a).all() && (p - cell).cmplt(b).all());
-        if let Some(e) = self.zone_placement_error(area, false, contains) { return Some(e); }
+        if let Some(e) = self.zone_placement_error(area, false, None, contains) { return Some(e); }
         if let Some(e) = self.site_placement_error(area, replacing, None, contains) { return Some(e); }
         let (start, end) = spec.exact_bounds(angle);
         for f in self.furniture.iter().filter(|f| Some(f.id) != moving && Some(f.id) != pending) {

@@ -41,7 +41,7 @@ impl Pending {
         if let Some(kind) = world.resources.find(&self.uri)
             && let Some(spec) = &world.resources.get(kind).meta.furniture {
             let cells = std::iter::once(self.cell).chain(self.extra.iter().copied());
-            marks.fixture_row(cells.map(|cell| (spec, cell)), self.angle, false);
+            marks.fixture_row(cells.map(|cell| (spec, cell, self.angle)), false);
         }
     }
 }
@@ -55,8 +55,8 @@ pub(super) fn pending_count(state: &RunningState) -> usize {
 pub(super) fn submit(state: &mut RunningState, target: FurniturePreview) {
     if !target.variants.is_empty() {
         //沿用单件的房主校验和回执，混合排列不能当作同款首尾连线。
-        for (uri, cell) in target.pieces() {
-            let piece = FurniturePreview { uri: uri.to_owned(), cell, yaw: target.yaw, extra: Vec::new(), variants: Vec::new(), problem: None };
+        for (uri, cell, yaw) in target.pieces() {
+            let piece = FurniturePreview { model: crate::ui_mods::placement::Model::Fixture, uri: uri.to_owned(), cell, yaw, extra: Vec::new(), variants: Vec::new(), problem: None };
             if !submit_piece(state, piece, true) { break; }
         }
     } else {
@@ -216,6 +216,6 @@ impl RunningState {
                 }
             })
         };
-        Some(FurniturePreview { uri: uri.to_owned(), cell, extra: Vec::new(), variants: Vec::new(), yaw, problem })
+        Some(FurniturePreview { model: crate::ui_mods::placement::Model::Fixture, uri: uri.to_owned(), cell, extra: Vec::new(), variants: Vec::new(), yaw, problem })
     }
 }

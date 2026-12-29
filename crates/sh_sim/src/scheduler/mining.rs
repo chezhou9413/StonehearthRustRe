@@ -31,22 +31,31 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
     }
     let (cid, owner, stand) = (worker.id, worker.work_player(), worker.cell_pos());
     let step = dt * worker.effective_work_speed(world) * worker.tool_speed(world, HeldTool::Pickaxe);
-    if (swing_timer == 0.0 || remaining <= step)
-        && (!world.mining_zones.iter().find(|z| z.id == zone_id && z.owner == owner && !z.paused)
+    if swing_timer == 0.0 || remaining <= step {
+        if !world.mining_zones.iter().find(|z| z.id == zone_id && z.owner == owner && !z.paused)
             .and_then(|z| z.pending_at(cell).map(|idx| &z.cells[idx]))
             .is_some_and(|cut| cut.reserved_by == Some(cid))
-            || !world.can_mine_from(cell, stand))
-    {
-        super::interrupt_citizen_task(world, i, false);
-        return;
+        {
+            super::interrupt_citizen_task(world, i, false);
+            return;
+        }
+        if !world.can_mine_from(cell, stand) {
+            retarget(world, i, budget);
+            return;
+        }
     }
     let pos = worker.pos;
-    if remaining <= step && !clear_exit(world, zone_id, cell) {
-        world.cooldowns.mark_failed(FailureCooldowns::pack_cell(4, cell), world.tick_count);
-        if matches!(world.citizens[i].task, CitizenTask::MineWork { .. }) {
-            super::interrupt_citizen_task(world, i, false);
+    if remaining <= step {
+        //路过的居民离开后接着落镐，保留本人的进度和预约。
+        let top = cell + IVec3::Y;
+        if world.citizens.iter().any(|c| !c.path.is_empty()
+            && (c.cell_pos() == top || c.path.front() == Some(&top))) { return; }
+        if !clear_exit(world, i, zone_id, cell) {
+            if !world.citizens[i].path.is_empty() { return; }
+            world.cooldowns.mark_failed(FailureCooldowns::pack_cell(4, cell), world.tick_count);
+            retarget(world, i, budget);
+            return;
         }
-        return;
     }
     let diff = cell.as_vec3() + Vec3::splat(0.5) - pos;
     let worker = &mut world.citizens[i];
@@ -60,6 +69,20 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
     }
     world.complete_mine_voxel(cell, i);
     world.encounter_subject(i, crate::survival::TalkSubject::Mining);
+    continue_mining(world, i, zone_id, budget);
+}
+
+//路径或落脚点被别的矿工改变时先在本矿区换位，不打断已经开始的撤离。
+pub(super) fn retarget(world: &mut GameWorld, i: usize, budget: &mut usize) {
+    let CitizenTask::MineWork { zone_id, cell, .. } = world.citizens[i].task else { return };
+    release(world, zone_id, cell, world.citizens[i].id);
+    world.citizens[i].path.clear();
+    continue_mining(world, i, zone_id, budget);
+}
+
+//先把相邻工作交给现场矿工，没有合适工位时才释放名额。
+fn continue_mining(world: &mut GameWorld, i: usize, zone_id: u32, budget: &mut usize) {
+    let (cid, stand) = (world.citizens[i].id, world.citizens[i].cell_pos());
     if let Some((zone, idx, path)) = next_work(world, zone_id, stand, budget) {
         let next = world.mining_zones[zone].reserve(idx, cid);
         if let Some(path) = path { world.citizens[i].path = path.into(); }
@@ -72,12 +95,25 @@ pub(super) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
     }
 }
 
-//只在即将挖断台阶或悬空通道时检查退路。先让依赖这条路的矿工走到选区外。
-fn clear_exit(world: &mut GameWorld, zone_id: u32, cell: IVec3) -> bool {
+//最后一镐前让闲人挪开，挖断台阶或悬空通道时先检查退路。
+fn clear_exit(world: &mut GameWorld, worker: usize, zone_id: u32, cell: IVec3) -> bool {
     let t = &world.terrain;
     let top = cell + IVec3::Y;
     if !t.is_walkable(top.x, top.y, top.z) { return true; }
-    if world.citizens.iter().any(|c| c.cell_pos() == top || c.path.front() == Some(&top)) { return false; }
+    if let Some(i) = world.citizens.iter().position(|c| c.cell_pos() == top) {
+        let c = &world.citizens[i];
+        if matches!(c.task, CitizenTask::Idle) && !c.is_incapacitated()
+            && c.work_player() == world.citizens[worker].work_player()
+            && let Some(zone) = world.mining_zones.iter().find(|z| z.id == zone_id)
+            && let Some(path) = crate::pathfinder::nearby_path(t, top,
+                |_, p| (p - top).abs().max_element() <= 1,
+                |p| p != top && stand_free(zone, p) && !world.citizens.iter().any(|other| other.cell_pos() == p))
+        {
+            world.citizens[i].path = path.into();
+            world.citizens[i].task = CitizenTask::MoveTo;
+        }
+        return false;
+    }
     if t.is_solid_support(cell.x, cell.y - 1, cell.z) && !t.is_ladder(top.x, top.y, top.z)
         && MINE_SIDES.iter().all(|d| !t.is_walkable(top.x + d.x, top.y + 1, top.z + d.z)) {
         return true;
@@ -91,8 +127,16 @@ fn clear_exit(world: &mut GameWorld, zone_id: u32, cell: IVec3) -> bool {
         if outside(start) || !nearby(start) || !t.is_walkable(start.x, start.y, start.z) { continue; }
         if crate::pathfinder::nearby_path(t, start, |_, p| p != top && nearby(p), outside).is_some() { continue; }
         //原本就与出口隔绝的地下层不依赖此格，不阻止其他楼层施工。
-        let Some(path) = crate::pathfinder::nearby_path(t, start, |_, p| nearby(p), outside) else { continue };
-        if matches!(c.task, CitizenTask::MineWork { .. } | CitizenTask::Idle) && c.path.is_empty() {
+        let Some(mut path) = crate::pathfinder::nearby_path(t, start, |_, p| nearby(p), outside) else { continue };
+        if i == worker {
+            //沿退路跨过待挖格，从出口一侧落镐。没有能挥镐的位置时到出口再选目标。
+            if let Some(cross) = path.iter().position(|&p| p == top)
+                && let Some(stand) = path.iter().rposition(|&p| stand_free(zone, p) && world.can_mine_from(cell, p))
+                && stand > cross {
+                path.truncate(stand + 1);
+            }
+            world.citizens[i].path = path.into();
+        } else if matches!(c.task, CitizenTask::MineWork { .. } | CitizenTask::Idle) && c.path.is_empty() {
             super::interrupt_citizen_task(world, i, false);
             world.citizens[i].path = path.into();
             world.citizens[i].task = CitizenTask::MoveTo;
@@ -159,13 +203,13 @@ impl MineSearch {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick"));
         let region = world.topology.region_of(start);
         if region == 0 { return None; }
-        let limit = world.resources.construction_rules().miners_per_zone;
+        let rules = world.resources.construction_rules();
         let heights = world.mine_heights();
         let mut best = None;
         let mut rank = (i32::MAX, Reverse(i32::MIN), usize::MAX, usize::MAX);
         for zi in 0..world.mining_zones.len() {
             let zone = &mut world.mining_zones[zi];
-            if zone.owner != owner || zone.paused || zone.active.len() >= limit
+            if zone.owner != owner || zone.paused || zone.active.len() >= zone.worker_limit(rules)
                 || zone.exposed_indices.is_empty() || self.unavailable.contains(&(zi, region)) { continue; }
             zone.prepare_faces(&world.terrain);
             let zone = &world.mining_zones[zi];

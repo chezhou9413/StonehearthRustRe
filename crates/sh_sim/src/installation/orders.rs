@@ -14,7 +14,7 @@ pub struct PlacementReceipt {
 
 //位置冲突时可继续选址，缺货或超过城镇上限时结束本次放置。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum PlacementError { InvalidLocation, Unavailable, LimitReached, GolemLimit, Denied, MoveUnavailable }
+pub enum PlacementError { InvalidLocation, Unavailable, LimitReached, GolemLimit, Denied, MoveUnavailable, QueueFull }
 
 impl PlacementError {
     //本机与联机共用相同的失败提示。
@@ -26,6 +26,7 @@ impl PlacementError {
             Self::GolemLimit => lang::tr("sim.installation.idols_fully_deployed_statues_installed"),
             Self::Denied => lang::tr("sim.installation.current_room_allowed_placed_immediately"),
             Self::MoveUnavailable => lang::tr("sim.installation.original_removed_occupied_cannot_removed"),
+            Self::QueueFull => lang::tr("sim.crafting.s_enough_room_workshop_please"),
         }
     }
 }
@@ -46,6 +47,7 @@ impl GameWorld {
         let accepts = move |source, quality| match selected {
             Some(StockSelection::Exact(item)) => item == source,
             Some(StockSelection::Quality(q)) => q == quality,
+            Some(StockSelection::Craft { .. }) => false,
             None => true,
         };
         let ground = self.dropped_items.iter().enumerate()
@@ -157,6 +159,27 @@ impl GameWorld {
             return Ok(PlacementReceipt { furniture_id, more_items: true });
         }
         if let Some(error) = self.placement_limit(owner, rid) { return Err(error); }
+        if let Some(StockSelection::Craft { job_idx, recipe }) = selected {
+            if spec.build_on_site || !self.ace_enabled() { return Err(PlacementError::Unavailable); }
+            if !self.installation_cell_allowed(rid, cell, yaw, None, None) {
+                return Err(PlacementError::InvalidLocation);
+            }
+            let job = crate::JobId::from_index(&self.resources, job_idx).ok_or(PlacementError::Unavailable)?;
+            let key = self.workshop_recipes(owner, job).find(|r|
+                r.source_id.0 == recipe && r.primary_item() == rid && r.produced_units(rid) > 0)
+                .ok_or(PlacementError::Unavailable)?.id.clone();
+            //排入前置配方和目标单全部成功后才占用落点，库存里的同款物品不参与。
+            let plan = self.craft_plan(owner, &crate::CraftRequest::Queue {
+                job, recipe_id: key, mode: crate::CraftOrderMode::Make(1),
+            }).map_err(|_| PlacementError::Unavailable)?;
+            self.apply_craft_plan(owner, plan).map_err(|_| PlacementError::QueueFull)?;
+            let id = self.place_furniture_blueprint(owner, self.resources.get(rid).uri.clone(), cell, yaw, blocks);
+            let queue = &mut self.workshops[job.index()].orders;
+            let index = queue.len() - 1;
+            queue[index].installation = Some(id);
+            self.furniture.last_mut().unwrap().delivery = Delivery::AwaitingCraft { job, order: queue[index].id };
+            return Ok(PlacementReceipt { furniture_id: Some(id), more_items: false });
+        }
         if spec.build_on_site && selected.is_none() {
             if !self.installation_cell_allowed(rid, cell, yaw, None, None) {
                 return Err(PlacementError::InvalidLocation);
@@ -244,7 +267,7 @@ impl GameWorld {
             });
             let need = count.saturating_sub(stock[kind.0 as usize]);
             if need > 0 && let Some(recipe) = self.blueprint_recipe(owner, kind, None)
-                && !self.workshops[recipe.job.index()].paused(owner) {
+                && !self.workshops[recipe.job.index()].paused_for(owner, false) {
                 let (job, id, batches) = (recipe.job, recipe.id.clone(), recipe.batches_for(kind, need));
                 self.enqueue_building_batches(owner, job, &id, batches);
             }
@@ -261,6 +284,23 @@ impl GameWorld {
         } else {
             self.dropped_items[drop].loot_requested_by = self.drop_owner(&self.dropped_items[drop]);
         }
+    }
+
+    //第一件主产物留在工匠脚边并立刻预约，其他产物仍由工匠入库。
+    pub(crate) fn supply_crafted_fixture(&mut self, job: crate::JobId, batch: usize, kind: ResourceId, cell: IVec3) {
+        let order = &mut self.workshops[job.index()].orders[batch];
+        let Some(id) = order.installation.take() else { return };
+        let Some(index) = self.furniture.iter().position(|f| f.id == id && f.owner == order.owner
+            && f.delivery == Delivery::AwaitingCraft { job, order: order.id }) else { return };
+        let owner = order.owner;
+        let Some(slot) = order.products.iter().position(|p| p.resource_id() == kind) else {
+            self.furniture[index].delivery = Delivery::AwaitingReplacement;
+            return;
+        };
+        let item = order.products.remove(slot);
+        let drop = crate::scheduler::place_owned_item(self, item, cell, None, Some(owner));
+        self.reserve_installation(index, kind, PlacementStock::Ground(drop));
+        self.labor_requests[owner as usize].install += 1;
     }
 
     //新下单和补建共用实物预约，品质和制作者来自这次领到的成品。
@@ -292,6 +332,8 @@ impl GameWorld {
         target.delivery = Delivery::Waiting(source);
         target.quality = quality;
         target.maker = maker;
+        //预约时已经知道成品的品质，门窗血量上限同步按品质计算。
+        self.furniture[index].refresh_quality(&self.resources);
         self.ledger.mark_dirty();
     }
 }

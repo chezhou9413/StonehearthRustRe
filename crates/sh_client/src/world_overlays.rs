@@ -11,6 +11,7 @@ use crate::ui::SelectedTarget;
 use crate::ui_assets::UiTextures;
 
 mod conversation;
+mod labels;
 
 //玩家居民红心血量精灵（0..8 扇形缺口 + 满血）
 const PLAYER_HEARTS: [&str; 10] = [
@@ -481,10 +482,14 @@ pub fn draw_world_overlays(
         if f.pos.distance_squared(eye) > max_dist2 && !is_sel {
             continue;
         }
-        if let Some(bin) = fuel && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 1.2, screen) {
+        if let Some(bin) = fuel && world.terrain_visible(f.pos)
+            && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 1.2, screen)
+            && screen.contains(anchor) {
             let rule = &world.resources.fuels[&bin.station];
             let batches = bin.units(rule) / u32::from(rule.per_use);
-            if empty || is_sel || batches == 1 {
+            //用工位本身而非抬高后的图标检查遮挡，避免地底设施的提示穿出地表。
+            let visible = (empty || is_sel || batches == 1) && labels::unobstructed(world, cut, eye, f.pos + Vec3::Y * 0.5);
+            if visible {
                 let (label, color) = if empty { (lang::tr("ui.hud.fuel_shortage").to_owned(), Color32::LIGHT_RED) }
                     else { (lang::trf("ui.hud.fuel_batches_left", &[format_args!("{batches}")]), Color32::GOLD) };
                 let galley = painter.layout_no_wrap(label, crate::ui_game_skin::control_font(14.0), color);
@@ -493,7 +498,7 @@ pub fn draw_world_overlays(
                 painter.rect_filled(r.expand2(egui::vec2(5.0, 2.0)), 2.0, Color32::from_black_alpha(220));
                 painter.galley(r.min, galley, color);
             }
-            if empty {
+            if empty && visible {
                 let icon = world.ace_enabled().then(|| textures.get_or_load_icon(ctx, assets,
                     "stonehearth_ace/data/horde/materials/requires_fuel_overlay/fuel.png")).flatten();
                 let rect = Rect::from_center_size(anchor, EguiVec2::splat(30.0));
@@ -670,6 +675,7 @@ pub fn draw_world_overlays(
             painter.galley(rect.min + EguiVec2::new(4.0, 1.5), galley, fg);
         }
     }
+    labels::draw(ctx, textures, assets, world, motion, cut, vp, eye);
 }
 
 //绘制 8 扇区心形血量精灵，并可选附加小队色标棱块

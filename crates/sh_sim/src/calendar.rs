@@ -10,7 +10,7 @@ pub const WEATHER_HOUR: f32 = 4.5;
 pub(crate) const SUNRISE_HOUR: f32 = 6.0;
 pub(crate) const SUNSET_END_HOUR: f32 = 22.0;
 //全城食物共用从游戏开始计起的整点。
-pub(crate) const TICKS_PER_HOUR: u64 = (SIM_SECONDS_PER_HOUR / FIXED_TICK_DT + 0.5) as u64;
+pub const TICKS_PER_HOUR: u64 = (SIM_SECONDS_PER_HOUR / FIXED_TICK_DT + 0.5) as u64;
 pub const DAYS_PER_MONTH: u8 = 7;
 pub const MONTHS_PER_YEAR: u8 = 12;
 pub const DAYS_PER_YEAR: u32 = 84;

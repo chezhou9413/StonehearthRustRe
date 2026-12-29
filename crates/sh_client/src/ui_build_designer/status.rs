@@ -237,6 +237,19 @@ pub(super) fn draw(
             .and_then(|site| crew::Team::assigned(world, site, state.custom_build.last_worker));
         let work_help = selected_site.filter(|s| s.owner == owner && issue.is_none() && team.is_none())
             .and_then(|site| crew::work_help(world, site));
+        //按草图和牧场的变化重算，避免每帧逐格检查整栋建筑。
+        let pasture = if *tool == ToolMode::PlaceTemplate {
+            state.template_pasture && state.blueprint_problem.is_none()
+        } else if selected_site.is_none() && !world.pasture_zones.is_empty() && state.active_draft.feedback.is_none() {
+            let draft = &state.active_draft;
+            let key = (draft.revision, draft.voxels.len(), world.pasture_zones.len(), world.pasture_zones.last().map(|p| p.id));
+            let id = egui::Id::new(("pasture_overlap", owner));
+            ctx.data_mut(|data| {
+                let entry = data.get_temp_mut_or_default::<((u64, usize, usize, Option<u32>), bool)>(id);
+                if entry.0 != key { *entry = (key, world.building_in_pasture(owner, draft.voxels.keys().copied())); }
+                entry.1
+            })
+        } else { false };
         let info = if let Some((_, message)) = notice {
             message.clone()
         } else if let Some((_, _, message)) = receipt {
@@ -269,6 +282,8 @@ pub(super) fn draw(
                             format_args!("{}", site.placed_fixture_count()),
                             format_args!("{}", site.fixtures.len())])
             }
+        } else if pasture {
+            lang::tr("sim.blueprint_site.pasture_warning").to_owned()
         } else if *tool == ToolMode::PlaceTemplate {
             state.blueprint_problem.clone().unwrap_or_else(|| {
                 if state.template_adjusted { return lang::tr("ui.build_designer.blocked_click_preview_location").into(); }
@@ -287,7 +302,7 @@ pub(super) fn draw(
             else if paired { 152.0 }
             else if issue.is_some() || team.is_some() || work_help.is_some() { 174.0 } else { 254.0 };
         let info_rect = block(24.0, 32.0, info_width, 21.0);
-        let info_ink = if issue.is_some() || work_help.is_some() || revising && state.active_draft.feedback.is_some() {
+        let info_ink = if pasture || issue.is_some() || work_help.is_some() || revising && state.active_draft.feedback.is_some() {
             Color32::from_rgb(161, 42, 21)
         } else { ink };
         super::list_text(ui, info_rect, &info, 13.0, info_ink);

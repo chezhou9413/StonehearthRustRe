@@ -66,7 +66,7 @@ impl GameWorld {
     pub fn start_building_construction(&mut self, owner: u8, id: u32, auto_queue: bool) -> Result<u32, &'static str> {
         let index = self.own_plan(owner, id)?;
         let site = &self.buildings[index];
-        self.check_blueprint(&site.to_blueprint(), site.origin, Some(id))?;
+        self.check_blueprint(owner, &site.to_blueprint(), site.origin, Some(id))?;
         self.check_fixture_slots(owner, site.fixtures.iter().map(|f| f.uri.as_str()))?;
         self.begin_construction(index, auto_queue);
         Ok(id)
@@ -131,7 +131,7 @@ impl GameWorld {
             return Err(lang::tr("sim.blueprint_site.owner_did_allow_client_use"));
         }
         let index = replace.map(|id| self.own_plan(owner, id)).transpose()?;
-        self.check_blueprint(bp, origin, replace)?;
+        self.check_blueprint(owner, bp, origin, replace)?;
         if matches!(mode, BlueprintMode::Start { .. }) {
             self.check_fixture_slots(owner, bp.fixtures.iter().map(|f| f.uri.as_str()))?;
         }

@@ -2,11 +2,11 @@ use crate::{CitizenTask, GameWorld};
 use super::{medicine, recovery_bed, rescue};
 
 //急救可以中断普通搬运、就餐和睡眠，正在作战的居民最后调动。
-pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u8> {
+pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool, manual: bool) -> Option<u8> {
     let c = &world.citizens[i];
     if c.is_incapacitated()
         || c.hp <= 0.0 || c.golem.is_some() || world.is_child(c)
-        || matches!(world.current_order(c).0, crate::PartyOrder::Move(_))
+        || !manual && matches!(world.current_order(c).0, crate::PartyOrder::Move(_))
         || !emergency && (c.conversation.is_some() || c.carrying.is_some()
             || c.carrying_reserve.is_some() || !c.backpack.is_empty() || c.placing_fixture()
             || world.current_order(c).0 != crate::PartyOrder::None)
@@ -17,6 +17,7 @@ pub(super) fn aid_rank(world: &GameWorld, i: usize, emergency: bool) -> Option<u
         return None;
     }
     match c.task {
+        CitizenTask::MoveTo if manual => Some(0),
         CitizenTask::Idle | CitizenTask::AdmireFire { .. } if c.path.is_empty() => Some(0),
         CitizenTask::Idle | CitizenTask::AdmireFire { .. } if emergency => Some(1),
         CitizenTask::HaulPickup { .. }
@@ -53,7 +54,8 @@ pub(crate) fn dispatch_care(world: &mut GameWorld, medical: bool) {
     let mut transfers = Vec::new();
     let resting = if medical { medicine::bedside_patients(world) } else { Vec::new() };
     for (j, p) in world.citizens.iter().enumerate() {
-        if p.golem.is_some() || !p.is_incapacitated() || p.rescue_reserved_by.is_some() || !p.rescue_requested { continue; }
+        if p.golem.is_some() || !p.is_incapacitated() || p.rescue_reserved_by.is_some() || !p.rescue_requested
+            || world.town(p.owner).town_alert { continue; }
         if p.recuperating_on_ground {
             if medical { transfers.push((j, p.guts, p.id)); }
         } else if recovery_bed(world, j).is_none() {
@@ -87,13 +89,15 @@ pub(crate) fn dispatch_care(world: &mut GameWorld, medical: bool) {
 //手动呼救与定期派工共用候选次序。卧床患者只找在岗医护人员，未安置的伤员先找救援者。
 pub(super) fn send_help(world: &mut GameWorld, j: usize, bed: Option<u32>) {
     let patient = &world.citizens[j];
+    //警报时打开求救面板不会自动派人，玩家仍可点名救援。
+    if bed.is_none() && world.town(patient.owner).town_alert { return; }
     let emergency = bed.is_none() && !patient.recuperating_on_ground;
     let cells = if bed.is_none() { rescue::approach_cells(world, patient.cell_pos()) } else { Vec::new() };
     if bed.is_none() && cells.is_empty() { return; }
     let mut candidates = Vec::new();
     for (i, c) in world.citizens.iter().enumerate() {
         if i == j || c.owner != patient.owner { continue; }
-        let Some(rank) = aid_rank(world, i, emergency) else { continue };
+        let Some(rank) = aid_rank(world, i, emergency, false) else { continue };
         if bed.is_some() {
             if world.medic_slots(c) == 0 { continue; }
         } else if !emergency && (rank > 0 || !crate::ai::JobCapabilities::for_citizen(world, c).rescue) {
@@ -118,7 +122,7 @@ pub(super) fn send_help(world: &mut GameWorld, j: usize, bed: Option<u32>) {
     for (_, _, _, i) in candidates {
         let assigned = match bed {
             Some(id) => medicine::fetch_medicine(world, i, j, Some(id), &mut medicines),
-            None => rescue::send_rescuer(world, i, j, &cells),
+            None => rescue::send_rescuer(world, i, j, &cells, false),
         };
         if assigned { break; }
     }

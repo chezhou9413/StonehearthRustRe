@@ -86,6 +86,7 @@ enum DebugInit {
 struct LoadedWorldPayload {
     world: GameWorld,
     debug_init: Option<DebugInit>,
+    reordered: Option<Box<loading::Loaded>>,
 }
 
 //开局和读档共用异步加载界面。读档失败时保留之前的世界和界面。
@@ -651,7 +652,7 @@ fn begin_async_embark_loading(cfg: EmbarkConfig, state: &mut RunningState, asset
     let crops = assets.crops.clone();
     let task = LoadTask::spawn(0.03, lang::tr("client.app.ecoworld_generator_being_activated"), move |report| {
         GameWorld::new_from_embark(&cfg, resources, crops, report)
-            .map(|world| LoadedWorldPayload { world, debug_init: None })
+            .map(|world| LoadedWorldPayload { world, reordered: None, debug_init: None })
     });
 
     show_generation(state, title, bg_seed, task);
@@ -690,7 +691,7 @@ fn begin_async_debug_loading(
             DebugScene::Construction(test) => {
                 let result = tower.transpose()
                     .and_then(|layout| GameWorld::new_construction_test(resources, crops, &templates, layout, report))
-                    .map(|(world, id)| LoadedWorldPayload { world, debug_init: Some(DebugInit::Construction(id, test)) });
+                    .map(|(world, id)| LoadedWorldPayload { world, reordered: None, debug_init: Some(DebugInit::Construction(id, test)) });
                 return result;
             }
             DebugScene::Stress(scenario) => scenario,
@@ -706,6 +707,7 @@ fn begin_async_debug_loading(
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
         Ok(LoadedWorldPayload {
             world: new_world,
+            reordered: None,
             debug_init: Some(DebugInit::Stress(init, gen_ms)),
         })
     });
@@ -788,7 +790,13 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
     let Some((ray_o, ray_d)) = state.cursor_ray() else { return };
     state.hover_hit = state.pointer_terrain_hit(ray_o, ray_d);
     if let Some(picker) = &mut state.ui_state.mod_picker {
-        if let Some(hit) = state.hover_hit && picker.add(hit.cell + IVec3::Y) {
+        if picker.placing() {
+            if let Some(hit) = state.hover_hit && let Some(preview) = picker.preview(&state.world, hit.cell)
+                && preview.problem.is_none() && let Some(cmd) = picker.result(Some(preview.cell)) {
+                if !picker.repeat() { state.ui_state.mod_picker = None; }
+                dispatch_player_command(state, cmd);
+            }
+        } else if let Some(hit) = state.hover_hit && picker.add(hit.cell + IVec3::Y) {
             let cmd = state.ui_state.mod_picker.take().unwrap().finish();
             dispatch_player_command(state, cmd);
         }
@@ -843,6 +851,7 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
         }
         ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_) => state.submit_camp(),
         ToolMode::Harvest
+        | ToolMode::Hunt
         | ToolMode::Forage
         | ToolMode::MineTunnel
         | ToolMode::MineCustom
@@ -860,11 +869,15 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
         | ToolMode::BuildRoof
         | ToolMode::Cancel => {
             //点到树冠或堆场实物时以实际占用格为起点，避免斜视时选到后方地面。
-            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::ClearItem | ToolMode::Cancel) {
+            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::Hunt | ToolMode::ClearItem | ToolMode::Cancel) {
                 match pick_world_target(state, assets, ray_o, ray_d, state.hover_hit) {
-                    Some(SelectedTarget::HarvestNode(id)) => state.world.harvest_node(id).map(|node| node.cell - IVec3::Y),
+                    Some(SelectedTarget::HarvestNode(id)) if state.tool != ToolMode::Hunt =>
+                        state.world.harvest_node(id).map(|node| node.cell - IVec3::Y),
+                    Some(SelectedTarget::WildCritter(id)) if matches!(state.tool, ToolMode::Hunt | ToolMode::Cancel) =>
+                        state.world.wild_critters.iter().find(|w| w.id == id && state.world.can_target_prey(w))
+                            .map(|w| Vec3::from_array(w.pos).floor().as_ivec3() - IVec3::Y),
                     Some(SelectedTarget::DroppedItem(id)) if matches!(state.tool, ToolMode::ClearItem | ToolMode::Cancel) =>
-                        state.world.dropped_items.by_id(id).filter(|d| d.stored_slot.is_some() || d.clear_requested_by.is_some())
+                        state.world.dropped_items.by_id(id).filter(|d| state.tool == ToolMode::ClearItem || d.clear_requested_by.is_some())
                             .map(|d| d.cell - IVec3::Y),
                     _ => None,
                 }
@@ -988,7 +1001,7 @@ fn clamped_marquee_end(state: &RunningState, start: IVec2, raw_end: IVec2) -> IV
                 .map_or(11, |s| i32::from(s.size.max));
             state.world.crops.underfarm.as_ref().map_or(surface, |u| i32::from(u.max_side).max(surface))
         }
-        ToolMode::Harvest | ToolMode::ZoneTrapping | ToolMode::ZonePasture => 50,
+        ToolMode::Harvest | ToolMode::Hunt | ToolMode::ZoneTrapping | ToolMode::ZonePasture => 50,
         ToolMode::Forage => i32::from(state.world.resources.activities.gathering.as_ref().unwrap().side[1]),
         ToolMode::MineTunnel | ToolMode::MineCustom => state.world.resources.construction_rules().mine_max_length,
         ToolMode::BuildCustomRoom
@@ -1094,6 +1107,9 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
                 },
             );
         }
+        ToolMode::Hunt => {
+            dispatch_player_command(state, PlayerCommand::HuntRect { a: a.to_array(), b: b.to_array() });
+        }
         ToolMode::LootItem => {
             dispatch_player_command(
                 state,
@@ -1146,11 +1162,19 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
 //单机和客机共用同一事件播放入口，声音按镜头所观察的位置衰减。
 fn present_world_events(state: &mut RunningState, assets: &AssetDatabase) {
     let _timing = sh_assets::profile::subsystem("client.app.world_events_sound_effects", concat!(module_path!(), "::present_world_events"));
+    while state.motion.damage.front().is_some_and(|e| state.world.sim_time - e.0 > 1.2) {
+        state.motion.damage.pop_front();
+    }
     let events = &state.world.events;
     //连续轨道先同步本帧的终点和流量，离散的一次性动作在推进后触发。
     for &event in events {
         match event {
             SimEvent::Teleported { citizen_id, .. } => state.motion.snap(citizen_id),
+            SimEvent::DamageNumber { pos, amount, hostile, element } => {
+                let recent = &mut state.motion.damage;
+                if recent.len() == 96 { recent.pop_front(); }
+                recent.push_back((state.world.sim_time, pos, amount, hostile, element));
+            }
             SimEvent::FlightStart { .. } | SimEvent::FlightTurn { .. } | SimEvent::FlightEnd { .. } | SimEvent::FlightImpact { .. } => {
                 state.motion.record_flight(event);
             }
@@ -1508,6 +1532,11 @@ fn tick_and_render(
             }
         }
     }
+    if let Some(loaded) = finished_payload.as_mut().and_then(|p| p.reordered.take())
+        && let Err(reason) = mods::install(state, assets, *loaded, None, false) {
+        finished_payload = None;
+        load_error = Some(reason);
+    }
     if let Some(reason) = load_error {
         let from = state.loader.take().and_then(|l| l.restore_from);
         state.screen = from.unwrap_or(ScreenState::Title);
@@ -1746,6 +1775,7 @@ fn tick_and_render(
     state.world.set_walker(state.world.viewer, local_walk);
     //客机打开菜单时房主仍在推进世界，只有本地模拟停下和读档等待才冻结场景声。
     let local_game = state.screen == ScreenState::InGame && !is_remote_client;
+    state.world.set_mod_debug(local_game && state.settings.dev_mode);
     //单人和房主共用本机设置，客机从房间快照和增量读取上限。
     if local_game {
         let range = crate::settings::TOWN_POPULATION;
@@ -1810,6 +1840,7 @@ fn tick_and_render(
             &state.world.events,
             &state.world,
         ) {
+            crate::feedback::save_stress(&state.stress_bench.format_report_text(&state.renderer.gpu_name));
             state.world.paused = true;
             state.audio.play_ui(SfxKind::LoadingSuccess);
         }
@@ -2027,7 +2058,12 @@ fn tick_and_render(
         if state.ui_state.feedback.open && state.ui_state.quit_request.is_none()
             && (state.screen == ScreenState::InGame || (state.screen == ScreenState::Title && state.ui_state.title_fade >= 1.0))
         {
-            state.ui_state.feedback.draw(ctx, &mut state.ui_textures, assets, &mut ui_actions, || {
+            let playing = state.screen == ScreenState::InGame;
+            let source = crate::feedback::Source {
+                root: &state.project_root, playing, saving: state.save_job.is_some(),
+                world: (playing && !is_remote_client).then_some(&state.world),
+            };
+            state.ui_state.feedback.draw(ctx, &mut state.ui_textures, assets, &mut ui_actions, source, || {
                 let mode = if state.screen == ScreenState::Title { "Menu" }
                     else if is_remote_client { "Client" } else if host_port.is_some() { "Host" } else { "Solo" };
                 crate::feedback::environment(assets, &state.renderer.gpu_name, state.window.inner_size(),
@@ -2198,6 +2234,7 @@ fn tick_and_render(
     }
     if ui_actions.finish_stress_test {
         state.stress_bench.finish(&state.world);
+        crate::feedback::save_stress(&state.stress_bench.format_report_text(&state.renderer.gpu_name));
         state.world.paused = true;
         state.audio.play_ui(SfxKind::LoadingSuccess);
     }
@@ -2507,6 +2544,10 @@ fn tick_and_render(
                 state,
                 PlayerCommand::CraftQueueOp { job_idx, op: 0, order_id: 0 },
             ),
+            CraftQueueOp::SetGroupPaused { maintain, paused } => dispatch_player_command(
+                state,
+                PlayerCommand::SetCraftGroupPaused { job_idx, maintain, paused },
+            ),
             CraftQueueOp::PlaceAt { order, target } => dispatch_player_command(
                 state,
                 PlayerCommand::CraftQueuePlaceAt {
@@ -2567,17 +2608,9 @@ fn tick_and_render(
         }
     }
     if let Some((pending, pname, tname, kidx)) = ui_actions.connect_remote_server {
-        let catalog = sh_net::SessionCatalog::capture(&assets.resources, &assets.crops);
-        match RemoteClientSession::connect(pending, pname, tname, kidx, catalog) {
-            Ok(client) => {
-                state.remote_client = Some(client);
-                state.ui_state.mp_status_error = None;
-            }
-            Err(e) => {
-                log::warn!("{}", lang::trf("client.app.online_connection_failed", &[format_args!("{e}")]));
-                state.ui_state.mp_status_error = Some(e);
-            }
-        }
+        let error = loading::join(state, assets, paths, pending, pname, tname, kidx).err();
+        if let Some(e) = &error { log::warn!("{}", lang::trf("client.app.online_connection_failed", &[format_args!("{e}")])); }
+        state.ui_state.mp_status_error = error;
     }
 
     //每帧处理一个明确的存档操作，失败时保留窗口和旧世界。
@@ -2588,7 +2621,7 @@ fn tick_and_render(
     } else if let Some(slot) = ui_actions.save_overwrite_slot {
         saves::manual(state, Some(slot))
     } else if let Some(slot) = ui_actions.load_save_slot {
-        saves::load(state, assets, slot)
+        saves::load(state, assets, paths, slot)
     } else if let Some(slot) = ui_actions.delete_save_slot {
         saves::delete(state, slot)
     } else {
@@ -2615,7 +2648,10 @@ fn tick_and_render(
         let language_only = ui_actions.change_language.is_some();
         let language = ui_actions.change_language.unwrap_or_else(|| state.settings.language.clone());
         let cfg = ui_actions.reload_mods.unwrap_or_else(|| assets.mod_config.clone());
-        match loading::Job::start(paths, language, Some(cfg), None) {
+        let order = if language_only || state.screen == ScreenState::InGame {
+            assets.resources.item_order()
+        } else { Vec::new() };
+        match loading::Job::ordered(paths, language, Some(cfg), None, order) {
             Ok(mut job) => {
                 job.language_only = language_only;
                 state.mod_job = Some(job);
@@ -2728,6 +2764,7 @@ fn tick_and_render(
         (state.screen == ScreenState::InGame && state.walk.is_none()).then_some(&state.world),&state.camera,&state.models,
         Vec2::new(state.renderer.config.width as f32,state.renderer.config.height as f32),&state.renderer.mining_cut, &state.renderer.scene);
     let render_start = Instant::now();
+    let capture = state.screen == ScreenState::InGame && state.ui_state.feedback.capture;
     match state.renderer.render_frame(
         &state.world,
         &state.motion,
@@ -2746,10 +2783,14 @@ fn tick_and_render(
         &map_marks,
         &state.ui_state.vision,
         entering,
+        capture,
         full_output,
         &state.egui_ctx,
     ) {
         Ok(ready) => {
+            if capture {
+                state.ui_state.feedback.capture_frame(state.renderer.read_scene(Some(state.camera.proj_matrix())));
+            }
             if entering && ready {
                 state.loader = None;
                 state.screen = ScreenState::InGame;

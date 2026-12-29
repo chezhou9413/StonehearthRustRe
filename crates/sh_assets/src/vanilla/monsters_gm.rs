@@ -12,8 +12,10 @@ use super::treasure::{LootTable, TableReader};
 
 mod creatures;
 mod difficulty;
+mod mod_units;
 pub use creatures::{BodyVariants, Creatures, SpawnDef, SpawnRig};
 pub use difficulty::MonsterModifiers;
+pub use mod_units::{ModCritterDef, ModMonsterDef, ModUnitDef};
 
 //任务引用可能指向文件或目录，统一解析为怪物索引使用的相对路径。
 pub(super) fn template_key(registry: &ModRegistry, vfs: &ModVfs, uri: &str) -> crate::error::Result<String> {
@@ -119,6 +121,9 @@ pub struct MonstersAndGmCatalog {
     pub spawn_models: HashMap<String, Vec<String>>,
     pub spawn_outfits: HashMap<String, Vec<String>>,
     pub spawn_rigs: HashMap<String, SpawnRig>,
+    //模组单位目录：怪物另行写入 monsters/spawn_models，客户端与创造栏从这里取外观信息。
+    pub mod_monsters: Vec<ModMonsterDef>,
+    pub mod_critters: Vec<ModCritterDef>,
     pub shops: Vec<ShopEncounterDef>,
     pub campaigns: Vec<GmCampaignDef>,
     pub raids: [Option<super::raids::AmbientRaids>; 2],
@@ -130,8 +135,21 @@ impl MonstersAndGmCatalog {
         let (vfs, registry, resources) = (reader.vfs, reader.registry, reader.resources);
         let mut out = Self::default();
         let creatures = &resources.creatures;
-        out.load_monsters(reader, &creatures.templates)?;
+        let modes = [
+            difficulty::Difficulty::load(vfs, registry, "peaceful")?,
+            difficulty::Difficulty::load(vfs, registry, "normal")?,
+            difficulty::Difficulty::load(vfs, registry, "hard")?,
+        ];
+        out.load_monsters(reader, &creatures.templates, &modes)?;
         creatures.load_entities(reader, &mut out)?;
+        out.load_mod_units(reader, &modes)?;
+        let raids = resources.modifiers.raids;
+        for monster in out.monsters.values_mut() {
+            for (stats, rule) in monster.difficulty.iter_mut().zip([raids.peaceful, raids.normal, raids.hard]) {
+                if let Some(n) = rule.health { stats.health = n; }
+                if let Some(n) = rule.armor { stats.armor = n; }
+            }
+        }
         for template in creatures.templates.keys() {
             if !out.monsters.contains_key(template) {
                 return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.sh_core_creature_combat_unmounted", &[format_args!("{template}")])));
@@ -147,13 +165,9 @@ impl MonstersAndGmCatalog {
     }
 
     //同一物种的不同任务模板从核心包取得对应的实体。
-    fn load_monsters(&mut self, reader: &TableReader<'_>, rigs: &HashMap<String, String>) -> crate::error::Result<()> {
+    fn load_monsters(&mut self, reader: &TableReader<'_>, rigs: &HashMap<String, String>,
+        modes: &[difficulty::Difficulty; 3]) -> crate::error::Result<()> {
         let (vfs, registry) = (reader.vfs, reader.registry);
-        let modes = [
-            difficulty::Difficulty::load(vfs, registry, "peaceful")?,
-            difficulty::Difficulty::load(vfs, registry, "normal")?,
-            difficulty::Difficulty::load(vfs, registry, "hard")?,
-        ];
         let files = vfs.list_files("stonehearth", "data/monster_tuning", "json");
         let extra = reader.resources.creatures.spawns.iter().map(|(uri, def)| (def.tuning.as_str(), Some(uri.as_str())));
         for (path, spawn) in files.iter().map(|p| (p.as_str(), None)).chain(extra) {

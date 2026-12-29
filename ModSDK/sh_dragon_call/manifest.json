@@ -1,0 +1,17 @@
+{
+  "info": {
+    "name": "幼龙契约",
+    "namespace": "sh_dragon_call",
+    "version": "1.0.0",
+    "description": "在居民面板用 3 份金片召唤幼龙。四种属性分别限制 1 只，存活期间不可重复召唤。",
+    "dependencies": [
+      "stonehearth_ace"
+    ],
+    "default_enabled": false
+  },
+  "native": {
+    "library": "bin/sh_dragon_call.dll",
+    "defs": "data/native.json",
+    "min_api": 13
+  }
+}

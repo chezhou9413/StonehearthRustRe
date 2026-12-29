@@ -34,6 +34,7 @@ pub(super) fn show(
     hours_left: Option<u64>,
     targets: &[LocateTarget],
     current_idx: Option<usize>,
+    extension: impl FnOnce(&mut egui::Ui),
 ) {
     let available = stock.available;
     let reserve_available = available - stock.physical_available;
@@ -49,7 +50,7 @@ pub(super) fn show(
             ui.label(RichText::new(lang::trf("ui.hud.quality_total_items", &[format_args!("{}", quality.label()), format_args!("{total}")])).color(quality_color(quality)));
         });
 
-        crate::ui_hud::item::equipment_stats(ui, def);
+        crate::ui_hud::item::item_stats(ui, def);
         let ready_text = if reserve_available > 0 {
             lang::trf("ui.hud.s_available_city_immediately_kind", &[format_args!("{available}"),
                     format_args!("{}", stock.physical_available),
@@ -148,5 +149,6 @@ pub(super) fn show(
         } else {
             ui.weak(lang::tr("ui.hud.we_t_locate_city_now"));
         }
+        extension(ui);
     });
 }

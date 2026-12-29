@@ -153,7 +153,9 @@ pub fn step_citizens_and_jobs(
             let c = &mut world.citizens[i];
             let handling = c.anim_state.is_pickup() || matches!(c.anim_state, AnimState::CarryPutdown
                 | AnimState::CarryPutdownMid | AnimState::CarryPutdownHigh | AnimState::PickupFromTable | AnimState::PutdownOnTable);
-            c.anim_time += if handling { dt * c.gear.bonuses.handling } else { dt };
+            c.anim_time += if handling { dt * c.gear.bonuses.handling }
+                else if anim.is_melee_action() { dt * c.melee.action_speed.unwrap_or(1.0) }
+                else { dt };
         }
         if world.citizens[i].prev_anim_state.stride_speed().is_none() {
             world.citizens[i].prev_anim_time += dt;
@@ -294,6 +296,7 @@ pub fn step_citizens_and_jobs(
                 };
                 if !world.terrain.is_walkable(next_cell.x, next_cell.y, next_cell.z) {
                     match world.citizens[i].task {
+                        CitizenTask::MineWork { .. } => mining::retarget(world, i, pathfind_budget),
                         CitizenTask::SeekFood { .. } => crate::survival_tasks::reroute_meal(world, i),
                         CitizenTask::FarmWork { .. } => farm_work::reroute(world, i, pathfind_budget),
                         CitizenTask::AnimalWork(work) if work.fetching_feed() => {
@@ -597,7 +600,11 @@ pub fn step_citizens_and_jobs(
                         ) else { continue; };
                         workbench_pos = chosen;
                         //制作进度随工位保留，换人不再计算一次工速。
-                        duration = batch_seconds.unwrap_or_else(|| recipe.duration_for(&world.citizens[i], world));
+                        duration = batch_seconds.unwrap_or_else(|| {
+                            let bench = world.workshops[job.index()].orders.iter()
+                                .find(|o| o.id == order_id && o.owner == owner).and_then(|o| o.bench_id);
+                            recipe.duration_at(&world.citizens[i], world, bench)
+                        });
                         if batch_seconds.is_none() && let Some(first) = recipe.unattended_times.first() {
                             world.begin_processing(i, job, order_id, duration, first);
                             continue;
@@ -1733,9 +1740,10 @@ pub(crate) fn spawn_local_drops(world: &mut GameWorld, center: IVec3, kind: Reso
 }
 
 //物品生成时结合本地群系和原始保鲜区间确定到期时间。
-pub(crate) fn fresh_food(world: &mut GameWorld, kind: ResourceId) -> crate::storage::FoodState {
+pub(crate) fn fresh_food(world: &mut GameWorld, kind: ResourceId, quality: ItemQuality) -> crate::storage::FoodState {
     let roll = world.next_rand_f32();
-    crate::storage::FoodState::fresh_in_biome(&world.resources.get(kind).meta, world.tick_count, world.decay_per_hour(), roll)
+    crate::storage::FoodState::fresh_in_biome(&world.resources.get(kind).meta, world.tick_count, world.decay_per_hour(), roll,
+        world.resources.modifiers.for_item(kind).food_shelf_life[quality as usize - 1])
 }
 
 //物品保留归属、品质和剩余份数，地面拥挤时堆放在交接点。

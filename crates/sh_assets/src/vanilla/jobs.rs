@@ -406,8 +406,14 @@ fn parse_job_def(
         .filter_map(|(key, value)| Some((key.clone(), u32::try_from(value.as_u64()?).ok()?)))
         .collect();
 
-    let level_titles = (0..=max_level).map(|lv|
+    let mut level_titles: Vec<_> = (0..=max_level).map(|lv|
         doc["level_data"][lv.to_string()]["title"].as_str().map(titles::text_key)).collect();
+    //扩展上限后没有单独称号的等级沿用前一档称号，避免枪手等职业的专属称谓在 7 级后掉回普通称号。
+    let mut last_title = None;
+    for title in &mut level_titles {
+        if title.is_some() { last_title = title.clone(); }
+        else if let Some(prev) = &last_title { *title = Some(prev.clone()); }
+    }
 
     //自带装备同时提供军力和换装门槛，转职后按新职业的初始槽位判断。
     let mut panic = None;

@@ -59,7 +59,7 @@ fn join(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut U
     region(ui, footer, |ui| ui.vertical_centered(|ui| {
         if skin_button_variant(ui, tex, assets, caption, vec2(320.0, 48.0), SkinButtonStyle::Green).clicked() {
             split_join_address(state);
-            match sh_net::client::PendingConnection::start(&state.mp_join_addr, &state.mp_join_port) {
+            match sh_net::client::PendingConnection::start(&state.mp_join_addr, &state.mp_join_port, assets.resources.clone()) {
                 Ok(request) => {
                     state.mp_pending = Some(request);
                     state.mp_status_error = None;

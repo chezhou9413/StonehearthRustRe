@@ -83,12 +83,23 @@ impl GameWorld {
         if seconds == 0 { base } else { base + self.loot_count([1, seconds]) as f32 / 3600.0 }
     }
 
+    //只对自动袭击使用难度表中的等待倍率。
+    fn raid_settings(&self) -> sh_assets::modifiers::Raid {
+        let raids = self.resources.modifiers.raids;
+        match self.game_mode {
+            GameModeKind::Hard => raids.hard,
+            GameModeKind::Normal => raids.normal,
+            GameModeKind::Peaceful => raids.peaceful,
+        }
+    }
+
     //生成器决定档位，队伍在等待节点结束后才检查实际出发时段。
     pub(crate) fn step_ambient_threats(&mut self, dt: f32) {
         let Some(rules) = self.raid_rules() else { return };
         let [first, start] = rules.before_first;
         let interval = rules.interval;
         let generator_modifier = rules.generator_modifier;
+        let pace = self.raid_settings().pace;
         if !self.campaigns.raiders.is_empty() {
             let data = self.resources.vanilla.clone().expect_text("sim.campaigns_raids.field_teams_need_battle_data");
             let mut raids = std::mem::take(&mut self.campaigns.raiders);
@@ -118,16 +129,16 @@ impl GameWorld {
                 Some(hours) => hours,
                 None => {
                     //到达同一开局节点后，野外事件和进攻队伍各自计时。
-                    let gate = self.encounter_delay(first);
+                    let gate = self.encounter_delay(first) / pace;
                     self.town_mut(owner).story.wild.remaining = Some(gate);
-                    gate + self.encounter_delay(start)
+                    gate + self.encounter_delay(start) / pace
                 }
             } - dt / SIM_SECONDS_PER_HOUR;
             if remaining > 0.0 {
                 self.town_mut(owner).raid_hours_left = Some(remaining);
                 continue;
             }
-            let delay = self.encounter_delay(interval);
+            let delay = self.encounter_delay(interval) / pace;
             self.town_mut(owner).raid_hours_left = Some(delay + remaining);
             self.spawn_ambient_raid_for(owner, false);
         }
@@ -173,7 +184,7 @@ impl GameWorld {
         if manual {
             self.send_ambient_party(owner, tier, Some(metric));
         } else {
-            let delay = self.resources.vanilla.as_ref().unwrap().raid_parties.tiers[tier].delay;
+            let delay = self.resources.vanilla.as_ref().unwrap().raid_parties.tiers[tier].delay / self.raid_settings().pace;
             self.town_mut(owner).raid_pending = Some((tier, delay));
         }
     }

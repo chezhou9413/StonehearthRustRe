@@ -254,6 +254,24 @@ impl MaterialRegistry {
         (mask != 0 || !extras.is_empty()).then_some((MaterialMask(mask), extras))
     }
 
+    //只在加载时按配方使用的完整材质表达式生成属性说明，避免提示和可用原料不一致。
+    pub(crate) fn describe_herbs(&self, items: &mut [crate::defs::ResourceDef], constants: &super::VanillaConstants) {
+        let mut rules: Vec<_> = constants.stack_rules.values().filter_map(|rule| {
+            let name = rule.name.as_deref()?;
+            let (mask, tags) = self.query_mask(&rule.tag)?;
+            (mask.0 & MaterialMask::HERB != 0 && !tags.is_empty()).then_some((name, mask, tags))
+        }).collect();
+        rules.sort_unstable_by_key(|r| r.0);
+        for meta in items.iter_mut().map(|d| &mut d.meta).filter(|m| m.material_mask.0 & MaterialMask::HERB != 0) {
+            let mut labels: Vec<_> = rules.iter().filter_map(|(name, mask, tags)| {
+                (meta.material_mask.contains_all(*mask) && tags.iter().all(|t| meta.extra_tags.contains(t))).then_some(*name)
+            }).collect();
+            labels.dedup();
+            if !labels.is_empty() { meta.herb_properties = Some(labels.join(" · ").into_boxed_str()); }
+        }
+    }
+
+    //为未占用固定掩码的材质分配目录编号。
     pub fn intern_extra(&mut self, tag: &str) -> u16 {
         let low = tag.to_ascii_lowercase();
         if let Some(&id) = self.extra_tag_ids.get(&low) {

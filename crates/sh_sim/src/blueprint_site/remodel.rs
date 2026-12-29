@@ -47,7 +47,7 @@ impl GameWorld {
         let min = removed.iter().copied().reduce(IVec3::min).unwrap();
         let max = removed.iter().copied().reduce(IVec3::max).unwrap();
         let (min, max) = (glam::IVec2::new(min.x, min.z), glam::IVec2::new(max.x, max.z));
-        if let Some(error) = self.zone_placement_error(Area { min, max }, true, |p| removed.contains(&(p - IVec3::Y))) {
+        if let Some(error) = self.zone_placement_error(Area { min, max }, true, None, |p| removed.contains(&(p - IVec3::Y))) {
             return Err(error);
         }
         if self.citizens.iter().any(|c| removed.contains(&(c.cell_pos() - IVec3::Y)))

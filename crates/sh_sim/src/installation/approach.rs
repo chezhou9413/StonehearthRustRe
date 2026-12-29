@@ -234,6 +234,8 @@ impl GameWorld {
             self.ledger.mark_dirty();
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
+        //品质在交付时才写入，门窗血量上限要跟着品质重算。
+        self.furniture[index].refresh_quality(&self.resources);
         Some(AnimState::Work)
     }
 }

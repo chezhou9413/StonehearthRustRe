@@ -830,8 +830,12 @@ pub fn draw_mods_panel(
 }
 
 mod widgets;
+mod grid;
+pub(crate) mod slots;
 pub(crate) mod viewport;
+pub(crate) mod panels;
 pub(crate) mod map;
+pub(crate) mod placement;
 
 //地图拾取期间临时回到城镇，结束拾取后继续显示原场景。
 pub(crate) fn active_scene<'a>(runtime: &'a ModRuntime, state: &UiState) -> Option<&'a sh_assets::native::Hook> {
@@ -887,10 +891,12 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
     use sh_assets::native::Point;
     let hooks = runtime.native.hooks(Point::Action);
     let windows = runtime.native.hooks(Point::Ui);
-    if windows.is_empty() && hooks.is_empty() { return; }
+    let custom = assets.ui.panels.values().filter(|p| p.kind == sh_assets::ui::Kind::Window && !p.replaced);
+    let has_custom = custom.clone().next().is_some();
+    if windows.is_empty() && hooks.is_empty() && !has_custom { return; }
     let visible = |h: &sh_assets::native::Hook| !h.def.panel.is_empty() && (owner == 0 || h.def.remote);
     let mut changes = Vec::new();
-    if hooks.iter().any(visible) || windows.iter().any(|h| matches!(h.def.panel.as_str(), "window" | "scene" | "panel")) {
+    if has_custom || hooks.iter().any(visible) || windows.iter().any(|h| h.def.listed() || h.def.panel == "panel") {
         egui::Area::new("sh_native_launcher".into()).anchor(Align2::RIGHT_BOTTOM, [-16.0, -136.0])
             .movable(false).show(ctx, |ui| {
                 if ui.selectable_label(state.mod_panel_open, lang::tr("ui.mods.mod_panel")).clicked() {
@@ -903,7 +909,13 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
         egui::Window::new(lang::tr("ui.mods.mod_panel")).id("sh_native_panel".into()).open(&mut state.mod_panel_open)
             .default_size([380.0, 320.0]).vscroll(true).show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for h in windows.iter().filter(|h| matches!(h.def.panel.as_str(), "window" | "scene")) {
+                    for panel in custom.clone() {
+                        let active = state.mod_windows.contains(&panel.id);
+                        if ui.push_id(&panel.id, |ui| ui.selectable_label(active, lang::label(&panel.title))).inner.clicked() {
+                            changes.push((panel.id.clone(), !active));
+                        }
+                    }
+                    for h in windows.iter().filter(|h| h.def.listed()) {
                         let active = state.mod_windows.contains(&h.def.id);
                         if ui.push_id(&h.def.id, |ui| ui.selectable_label(active, lang::label(&h.def.label))).inner.clicked() {
                             changes.push((h.def.id.clone(), !active));
@@ -956,11 +968,18 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
         }
         _ => None,
     });
+    for panel in custom.filter(|p| state.mod_windows.contains(&p.id)) {
+        if !panels::window(ctx, tex, assets, world, panel, 0, "", actions) {
+            changes.push((panel.id.clone(), false));
+        }
+    }
     let mut hud_y = 120.0;
     for h in windows {
         let d = &h.def;
+        let switchable = d.switchable();
+        if switchable && !state.mod_windows.contains(&d.id) { continue; }
         let (actor, subject) = match d.panel.as_str() {
-            "window" if state.mod_windows.contains(&d.id) => (0, ""),
+            "window" => (0, ""),
             "workshop" if state.show_workshop_panel => (0, state.workshop_job.alias(&world.resources)),
             "citizen" => {
                 let Some(c) = state.character_sheet_citizen_id.and_then(|id| world.citizens.by_id(id)) else { continue };
@@ -1002,7 +1021,7 @@ pub fn draw_native_panel(ctx: &Context, tex: &mut UiTextures, assets: &AssetData
         let mut open = true;
         let mut window = egui::Window::new(lang::label(&d.label)).id(egui::Id::new(("mod_window", &d.id)))
             .vscroll(true).default_width(360.0).max_size(ctx.screen_rect().size() * 0.9);
-        if d.panel == "window" { window = window.open(&mut open); }
+        if switchable { window = window.open(&mut open); }
         window.show(ctx, |ui| {
             widgets::render(ui, tex, assets, world, owner, actor, subject, h, actions, &mut changes);
         });

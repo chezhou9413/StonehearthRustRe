@@ -1,4 +1,5 @@
 {
+  "storage": { "special": "Special items", "eggs": "Fertilized eggs", "rotten": "Rotten items", "other": "Other uncategorized items" },
   "fields": { "food": "Food crops", "flowers": "Flowers & fiber", "trees": "Trees" },
   "pet_beds": {
     "simple_bed_pet": "Simple Pet Bed",

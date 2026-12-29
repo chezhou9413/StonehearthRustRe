@@ -232,6 +232,9 @@ impl GameWorld {
     pub(crate) fn job_benefits(&self, c: &Citizen) -> JobBenefits {
         if c.golem.is_some() { return JobBenefits::NONE; }
         let mut perks = self.career_benefits(c.owner, c.job, c.job_level, &c.job_levels_history);
+        if let Some((growth, n)) = c.growth(&self.resources) {
+            perks.battle.damage += growth.damage * n;
+        }
         if c.buffs.fervor > 0 && let Some((t, _)) = &self.job_work(c).training {
             let n = f32::from(c.buffs.fervor);
             perks.battle.muscle += n * t.fervor.muscle;
@@ -260,6 +263,7 @@ impl GameWorld {
         self.workshops.resize_with(JobId::count(&resources), Default::default);
         self.job_levels = JobLevels::compile(&resources, &crops);
         self.equipment_dirty = true;
+        self.mod_catalog = Default::default();
         self.resources = resources;
         self.ledger.mark_dirty();
         self.water_work = Default::default();

@@ -24,9 +24,16 @@ impl RunningState {
         !focused.is_some_and(|id| egui::TextEdit::load_state(&self.egui_ctx, id).is_some())
     }
 
+    //鼠标和键盘取消均向放置处理器回传一次取消状态。
+    pub(super) fn cancel_mod_picker(&mut self) -> bool {
+        let Some(picker) = self.ui_state.mod_picker.take() else { return false };
+        if let Some(cmd) = picker.result(None) { super::dispatch_player_command(self, cmd); }
+        true
+    }
+
     //按工具、面板、选择、系统菜单的层次退回。
     pub(super) fn dismiss_top_layer(&mut self) {
-        if self.ui_state.mod_picker.take().is_some() { return; }
+        if self.cancel_mod_picker() { return; }
         if self.draft_drag.is_some() {
             self.clear_marquee();
             self.audio.play_ui(SfxKind::UiCancel);
@@ -214,7 +221,7 @@ impl RunningState {
             (ToolMode::Select, Some(crate::ui::SelectedTarget::CampProp(id))) if !self.ui_state.designing(self.tool) => Some(id),
             _ => None,
         };
-        let active = match self.tool {
+        let active = self.ui_state.mod_picker.as_ref().is_some_and(|p| p.placing()) || match self.tool {
             ToolMode::PlaceFurniture | ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_)
             | ToolMode::PlaceCampBanner | ToolMode::MoveCampProp(_) | ToolMode::PlaceTemplate
             | ToolMode::BuildPortal | ToolMode::BuildFixture | ToolMode::BuildStairs => true,
@@ -229,7 +236,8 @@ impl RunningState {
         }) else { return false };
         if self.editing_text() { return false; }
         if !repeat {
-            if let Some(id) = prop { self.rotate_camp_prop(id, step); }
+            if let Some(p) = &mut self.ui_state.mod_picker && p.placing() { p.rotate(step); }
+            else if let Some(id) = prop { self.rotate_camp_prop(id, step); }
             else { self.rotate_building(step, assets); }
         }
         true
@@ -357,6 +365,11 @@ impl RunningState {
         if self.egui_ctx.wants_keyboard_input() || self.egui_ctx.memory(|m| m.top_modal_layer().is_some()) { return false; }
         if repeat { return true; }
         let open = match row.3 {
+            Command::Feedback => {
+                if !matches!(self.screen, ScreenState::InGame | ScreenState::Title) { return false; }
+                self.ui_state.feedback.quick(self.screen == ScreenState::InGame);
+                true
+            }
             Command::Profiler => {
                 self.ui_state.show_profiler = !self.ui_state.show_profiler;
                 self.ui_state.show_profiler
@@ -479,6 +492,7 @@ impl RunningState {
                     ToolMode::ZoneTrapping => Some(sh_sim::JobId::Trapper),
                     ToolMode::ZonePasture => Some(sh_sim::JobId::Shepherd),
                     ToolMode::Forage if self.world.resources.activities.gathering.is_none() => return,
+                    ToolMode::Hunt if !self.world.can_mark_hunts(self.world.viewer) => return,
                     _ => None,
                 };
                 if !self.ui_state.dev_god_mode && job.is_some_and(|job| self.world.job_staff_stats(self.world.viewer, job).0 == 0) { return; }

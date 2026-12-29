@@ -5,6 +5,7 @@ use sh_mod_api::{Call, CONTINUE, LOADED};
 use sh_sim::GameWorld;
 
 mod events;
+mod activity;
 mod steps;
 mod host;
 mod inspect;
@@ -24,6 +25,7 @@ pub struct ModRuntime {
     pub last_dispatch_us: f32,
     pub total_calls: u64,
     listens: bool,
+    history: activity::History,
 }
 
 impl ModRuntime {
@@ -36,7 +38,7 @@ impl ModRuntime {
             | Point::FurnitureBuilt | Point::SeasonChanged | Point::CitizenPromoted | Point::CraftCompleted
             | Point::CitizenLevelUp | Point::GearEquipped | Point::TownTierUp | Point::TownAlertToggled | Point::ShopTraded
             | Point::QuestAccepted | Point::QuestCompleted | Point::QuestFailed | Point::WeatherChanged | Point::ClericHealed | Point::Work));
-        Self { native, listens, toasts: Vec::new(), last_dispatch_us: 0.0, total_calls: 0 }
+        Self { native, listens, history: Default::default(), toasts: Vec::new(), last_dispatch_us: 0.0, total_calls: 0 }
     }
 
     //回调失败时放弃本次排队的命令和状态写入。
@@ -44,6 +46,7 @@ impl ModRuntime {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::run"));
         let owner = call.owner as u8;
         let mut host = host::Host::new(world, &hook.namespace, owner, call.actor);
+        host.pos = call.pos;
         if hook.def.target == Point::Action { host.action = Some(&hook.def.id); }
         if hook.def.target == Point::Work { host.commands.start_products(call.actor); }
         if hook.def.target == Point::WorkStep {

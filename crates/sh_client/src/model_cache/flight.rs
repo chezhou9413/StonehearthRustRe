@@ -12,6 +12,8 @@ pub(crate) struct Visual {
     pub shot: Option<sh_assets::rig::RigAnimation>,
     pub effect: Option<String>,
     pub attachment: Vec3,
+    //模型沿局部正 Z（飞行方向）从枢轴伸出的长度，插地时用来把箭身回拉到地面之上。
+    pub reach: f32,
 }
 
 //模型导入已反转一次 Z 轴。让局部正 Z 指向运动方向，避免反向时绕长轴翻滚。
@@ -39,6 +41,7 @@ pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, uri: &str,
     let xyz = |axis: &str| data["mob"]["model_origin"][axis].as_f64().unwrap_or(0.0) as f32;
     let origin = Vec3::new(xyz("x"), xyz("y"), xyz("z"));
     let mut mesh = MeshData::default();
+    let mut reach: f32 = 0.0;
     for path in paths.iter().filter_map(|p| p.as_str()) {
         let model = match assets.load_qb(path) {
             Ok(model) => model,
@@ -54,10 +57,12 @@ pub(super) fn load(device: &wgpu::Device, assets: &AssetDatabase, uri: &str,
             let mut part = build_qb_matrix_mesh(matrix, Vec3::ZERO);
             for vertex in &mut part.vertices {
                 vertex.position = (Vec3::from_array(vertex.position) * scale + origin).to_array();
+                reach = reach.max(vertex.position[2]);
             }
             append_mesh(&mut mesh, &part);
         }
     }
+    visual.reach = reach;
     if !mesh.vertices.is_empty() {
         meshes.insert(uri.to_owned(), Some(Arc::new(GpuMesh::upload(device, &mesh, uri))));
         visual.mesh = Some(uri.to_owned());

@@ -153,6 +153,9 @@ impl GameWorld {
             self.push_bulletin_for(owner, crate::ecology::BulletinKind::Info,
                 sh_assets::i18n::tr("ace_title").into(), title, None, Vec::new());
             self.bulletins[0].zoom_to_citizen = Some(self.citizens[i].id);
+            if let Some(seconds) = self.resources.modifiers.title_notice_seconds {
+                self.bulletins[0].expires_at = Some(self.sim_time + f32::from(seconds));
+            }
         }
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }

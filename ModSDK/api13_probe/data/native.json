@@ -1,0 +1,146 @@
+[
+  {
+    "id": "api13_probe:max_hp",
+    "target": "max_hp",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:move_speed",
+    "target": "move_speed",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      1,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:attack_speed",
+    "target": "attack_speed",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      2,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:attack_range",
+    "target": "attack_range",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      3,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:armor_pierce",
+    "target": "armor_pierce",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      4,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:food_shelf_life",
+    "target": "food_shelf_life",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      5,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:food_satiety",
+    "target": "food_satiety",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      6,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:food_buff_duration",
+    "target": "food_buff_duration",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      7,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:gizmo_ammo",
+    "target": "gizmo_ammo",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      8,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:gizmo_damage",
+    "target": "gizmo_damage",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      9,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:gizmo_range",
+    "target": "gizmo_range",
+    "phase": "postfix",
+    "method": "probe",
+    "params": [
+      10,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "api13_probe:world",
+    "target": "world_init",
+    "method": "world"
+  },
+  {
+    "id": "api13_probe:report",
+    "target": "ui",
+    "panel": "window",
+    "label": "API 13 · 回调统计",
+    "method": "report"
+  }
+]

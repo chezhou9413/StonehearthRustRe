@@ -304,7 +304,7 @@ pub(super) fn step(world: &mut GameWorld, i: usize, dt: f32, data: &VanillaData)
     }
     world.journal_meal(i, food, satisfaction);
     world.grow_child(i, satisfaction);
-    if let Some(kind) = food { world.finish_meal_statuses(i, kind); }
+    if let Some(kind) = food { world.finish_meal_statuses(i, kind, item_quality); }
     let cat = &data.traits_thoughts;
     let c = &mut world.citizens[i];
     if let Some(kind) = food {

@@ -44,10 +44,12 @@ impl ModRuntime {
         let maps = !self.native.hooks(Point::MapTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
         let combat = !self.native.hooks(Point::CombatPlanner).is_empty();
+        let citizen_activity = !self.native.hooks(Point::CitizenActivity).is_empty();
+        let hostile_activity = !self.native.hooks(Point::HostileActivity).is_empty();
         let notices = [Point::SkillCast, Point::CombatHit, Point::StatusChanged, Point::NeedChanged,
             Point::CraftBatchCompleted, Point::PlanterTended].into_iter()
             .any(|point| !self.native.hooks(point).is_empty());
-        if !self.listens && !slow && !maps && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
+        if !citizen_activity && !hostile_activity && !self.listens && !slow && !maps && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
             && world.mod_state.timers.is_empty() && world.mod_state.notices.is_empty()
             && world.mod_state.component_events.is_empty() {
             return world.tick_observed(dt, before, |_| {});
@@ -80,6 +82,7 @@ impl ModRuntime {
                 call.pos = event.pos;
                 self.emit(w, event.point, &event.subject, call);
             }
+            if citizen_activity || hostile_activity { self.activities(w, citizen_activity, hostile_activity); }
             if self.listens {
                 self.collect(&w.events[cursor..], &mut queue);
                 cursor = w.events.len();

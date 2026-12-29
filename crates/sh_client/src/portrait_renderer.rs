@@ -16,6 +16,11 @@ const PORTRAIT_W: usize = 128;
 const PORTRAIT_H: usize = 128;
 const CAMERA_YAW: f32 = 0.36;
 const CAMERA_PITCH: f32 = 0.16;
+//地标画刷多是贴地的 64×64 / 128×128 地图，用俯视角度看整片地形，沿用近乎平视的角度只会压成一条薄片。
+const LANDMARK_YAW: f32 = 0.0;
+const LANDMARK_PITCH: f32 = 0.92;
+
+//单位/物品模型缩略图诊断：只记录前若干条失败与成功，其余保持静默。
 
 //按部件用途过滤矩阵，使同一 .qb 的不同裁切视图互不串键。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -267,9 +272,25 @@ impl PortraitRenderer {
         self.render_parts(ctx, parts, None, path.to_owned())
     }
 
+    //地标缩略图先还原地形标记颜色。
+    pub fn render_landmark(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
+        let landmarks = &assets.resources.vanilla.as_ref()?.landmarks;
+        let model = landmarks.preview_brush(path).ok()?;
+        let part = extract_surface_part(&model, MatrixFilter::Subject)?;
+        self.render_parts_with(ctx, vec![part], None, format!("landmark:{path}"), LANDMARK_YAW, LANDMARK_PITCH)
+    }
+
     //共用投影、深度缓冲与面光照，最后上传到界面纹理。
     fn render_parts(
         &mut self, ctx: &Context, parts: Vec<Arc<PortraitPart>>, remap: Option<ColorRemap>, name: String,
+    ) -> Option<TextureHandle> {
+        self.render_parts_with(ctx, parts, remap, name, CAMERA_YAW, CAMERA_PITCH)
+    }
+
+    //yaw/pitch 决定俯视角度：人物用写真式小俯角，贴地的地标画刷用大俯角。
+    fn render_parts_with(
+        &mut self, ctx: &Context, parts: Vec<Arc<PortraitPart>>, remap: Option<ColorRemap>, name: String,
+        yaw: f32, pitch: f32,
     ) -> Option<TextureHandle> {
         if parts.is_empty() {
             return None;
@@ -295,8 +316,8 @@ impl PortraitRenderer {
         self.rgba_buf.fill(0);
         self.z_buf.fill(f32::NEG_INFINITY);
 
-        let (sy, cyw) = CAMERA_YAW.sin_cos();
-        let (sp, cp) = CAMERA_PITCH.sin_cos();
+        let (sy, cyw) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
         let px_scale = (PORTRAIT_W as f32 * 0.78) / span;
 
         let ex = (px_scale * cyw, px_scale * sp * sy);

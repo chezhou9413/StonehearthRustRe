@@ -56,11 +56,14 @@ pub struct CatalogEntry {
     pub scale: f32,
     pub model_origin: Vec3,
     pub model_yaw: f32,
+    pub static_pivot: bool,
     pub is_chair: bool,
     pub is_portal: bool,
     pub is_wall_mounted: bool,
     pub blocks_walk: bool,
     pub footprint_xz: IVec3,
+    //家具材质的颜色替换和透明/发光样式，来自实体 render_info。
+    pub material_remap: Option<crate::color_map::MaterialRemap>,
 }
 
 // 从统一物品目录筛选出的可放置家具/门窗/容器/工坊列表
@@ -72,18 +75,19 @@ pub struct EntityCatalog {
 
 impl EntityCatalog {
     //复用已合并的物品表构建可放置目录。
-    pub fn from_resources(resources: &ResourceCatalog) -> Self {
+    pub fn from_resources(resources: &ResourceCatalog, chime: &str) -> Self {
         let mut entries = Vec::new();
         for def in &resources.items {
             let Some(furn) = &def.meta.furniture else {
                 continue;
             };
             let cat = classify_category(&def.uri, &def.meta.raw_category, furn);
-            //骨架按模型局部坐标减去挂点，先反向换算，避免磨坊、陶轮转向时偏出占地。
-            let mut model_origin = furn.model_origin;
-            if furn.workshop.as_ref().is_some_and(|w| w.animation_table.is_some()) {
-                model_origin = glam::Quat::from_rotation_y(-furn.model_yaw) * model_origin;
-            }
+            //组合模型先把挂点变回局部坐标，静态货位保留原坐标。
+            let in_mesh = def.meta.siege_gizmo.is_some() || furn.door.is_some() || def.uri == chime
+                || !furn.static_pivot && (furn.workshop.is_some() || furn.is_portal && def.meta.storage.is_none());
+            let model_origin = if in_mesh {
+                glam::Quat::from_rotation_y(-furn.model_yaw) * furn.model_origin
+            } else { furn.model_origin };
             entries.push(CatalogEntry {
                 resource_id: Some(def.id),
                 uri: def.uri.clone(),
@@ -94,11 +98,13 @@ impl EntityCatalog {
                 scale: def.scale,
                 model_origin,
                 model_yaw: furn.model_yaw,
+                static_pivot: furn.static_pivot,
                 is_chair: furn.is_chair,
                 is_portal: furn.is_portal,
                 is_wall_mounted: furn.placeable_on_walls && !furn.placeable_on_ground,
                 blocks_walk: furn.blocks_walk,
                 footprint_xz: furn.footprint,
+                material_remap: furn.material_remap.clone(),
             });
         }
 

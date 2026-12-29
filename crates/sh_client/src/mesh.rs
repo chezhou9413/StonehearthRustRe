@@ -129,7 +129,17 @@ pub fn build_chunk_mesh(
 
 //为单个 .qb 矩阵生成局部网格，转换到 Y 轴朝上的右手坐标系。
 pub fn build_qb_matrix_mesh(matrix: &QbMatrix, pivot_world: Vec3) -> MeshData {
+    build_qb_matrix_mesh_material(matrix, pivot_world, None).0
+}
+
+//按家具材质表重着色，并把透明材质的面拆到独立网格（顶点 ao_spec.y 存不透明度）。
+pub fn build_qb_matrix_mesh_material(
+    matrix: &QbMatrix,
+    pivot_world: Vec3,
+    remap: Option<&sh_assets::color_map::MaterialRemap>,
+) -> (MeshData, MeshData) {
     let mut mesh = MeshData::default();
+    let mut translucent = MeshData::default();
     let [sx, sy, sz] = matrix.size;
     let is_filled = |qx: i32, qy: i32, qz: i32| -> bool {
         if qx < 0 || qy < 0 || qz < 0 || qx >= sx as i32 || qy >= sy as i32 || qz >= sz as i32 {
@@ -145,7 +155,19 @@ pub fn build_qb_matrix_mesh(matrix: &QbMatrix, pivot_world: Vec3) -> MeshData {
                 if rgba[3] == 0 {
                     continue;
                 }
-                let color = srgb_to_linear([rgba[0], rgba[1], rgba[2]]);
+                let src = [rgba[0], rgba[1], rgba[2]];
+                let (mapped, style) = match remap {
+                    Some(map) => (map.remap_rgb(src), map.style(src)),
+                    None => (src, sh_assets::color_map::VoxelStyle::Opaque),
+                };
+                let color = srgb_to_linear(mapped);
+                let alpha = style.alpha();
+                let target = if alpha > 0.0 { &mut translucent } else { &mut mesh };
+                let material = match style {
+                    sh_assets::color_map::VoxelStyle::Glow => -0.25,
+                    sh_assets::color_map::VoxelStyle::Shiny => -0.125,
+                    _ => alpha,
+                };
                 let cell_min = Vec3::new(
                     (matrix.pos.x + qx) as f32,
                     (matrix.pos.y + qy) as f32,
@@ -156,17 +178,35 @@ pub fn build_qb_matrix_mesh(matrix: &QbMatrix, pivot_world: Vec3) -> MeshData {
                     //模型的 Z 轴与世界方向相反，邻格和四角采样一起反转。
                     let [dx, dy, dz] = face.normal;
                     let (nx, ny, nz) = (qx + dx, qy + dy, qz - dz);
-                    if is_filled(nx, ny, nz) { continue; }
+                    if is_filled(nx, ny, nz) {
+                        if alpha > 0.0 || remap.is_none() { continue; }
+                        let other = matrix.get(nx as u32, ny as u32, nz as u32);
+                        if !remap.is_some_and(|r| r.style([other[0], other[1], other[2]]).is_transparent()) { continue; }
+                    }
                     let aos = face.ao_levels(|d| is_filled(nx + d.x, ny + d.y, nz - d.z))
                         .map(ao_level_to_f32);
 
-                    emit_quad(&mut mesh, cell_min, cell_min + Vec3::ONE, face, color, aos, 0.0);
+                    emit_quad(target, cell_min, cell_min + Vec3::ONE, face, color, aos, material);
                 }
             }
         }
     }
 
-    mesh
+    (mesh, translucent)
+}
+
+//把透明顶点并回不透明网格时清除不透明度标记，避免被当成发光或高光。
+pub fn merge_translucent_as_opaque(dst: &mut MeshData, src: &MeshData) {
+    if src.indices.is_empty() {
+        return;
+    }
+    let base = dst.vertices.len() as u32;
+    dst.vertices.extend(src.vertices.iter().map(|v| {
+        let mut v = *v;
+        v.ao_spec[1] = 0.0;
+        v
+    }));
+    dst.indices.extend(src.indices.iter().map(|i| i + base));
 }
 
 //生成供体素悬停和选中高亮使用的外扩方块。
@@ -285,8 +325,82 @@ fn ao_level_to_f32(level: u8) -> f32 {
     }
 }
 
-//把引擎生成的几何与游戏材质写入客户端顶点缓冲。
-#[inline]
+//追加一个实心体素块，供平坦装饰底床使用。
+pub fn push_box(mesh: &mut MeshData, min: Vec3, max: Vec3, color_srgb: [u8; 3], spec: f32) {
+    let color = srgb_to_linear(color_srgb);
+    for face in &FACES {
+        if face.normal[1] < 0 {
+            continue;
+        }
+        emit_quad(mesh, min, max, face, color, [1.0; 4], spec);
+    }
+}
+
+//按高度场生成阶梯状起伏地形：每格一个顶面，和相邻格有高差时补竖直侧壁，边缘封到底面。
+//供水族箱的沙丘、火山锥、湖底盆地、沼泽泥包等非平地造景使用。
+pub fn push_heightmap(
+    mesh: &mut MeshData,
+    nx: usize,
+    nz: usize,
+    x0: f32,
+    z0: f32,
+    dx: f32,
+    dz: f32,
+    heights: &[f32],
+    bottom: f32,
+    base_srgb: [u8; 3],
+    top_srgb: [u8; 3],
+    jitter: &[f32],
+    spec: f32,
+) {
+    let base = srgb_to_linear(base_srgb);
+    let top = srgb_to_linear(top_srgb);
+    let hmin = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    let hmax = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let span = (hmax - hmin).max(1e-4);
+    let neighbor = |i: isize, j: isize| -> f32 {
+        if i < 0 || j < 0 || i >= nx as isize || j >= nz as isize {
+            bottom
+        } else {
+            heights[j as usize * nx + i as usize]
+        }
+    };
+    for j in 0..nz {
+        for i in 0..nx {
+            let idx = j * nx + i;
+            let h = heights[idx];
+            let x = x0 + i as f32 * dx;
+            let z = z0 + j as f32 * dz;
+            //越高越亮，露出浅色顶层颜色；每格再叠一点明暗抖动，看起来有颗粒感。
+            let t = ((h - hmin) / span).clamp(0.0, 1.0);
+            let jit = jitter.get(idx).copied().unwrap_or(1.0);
+            let col = [
+                (base[0] + (top[0] - base[0]) * t) * jit,
+                (base[1] + (top[1] - base[1]) * t) * jit,
+                (base[2] + (top[2] - base[2]) * t) * jit,
+            ];
+            emit_quad(mesh, Vec3::new(x, h, z), Vec3::new(x + dx, h, z + dz), &FACES[0], col, [1.0; 4], spec);
+            let side = [base[0] * 0.80 * jit, base[1] * 0.80 * jit, base[2] * 0.80 * jit];
+            let hp = neighbor(i as isize + 1, j as isize);
+            if hp < h {
+                emit_quad(mesh, Vec3::new(x + dx, hp, z), Vec3::new(x + dx, h, z + dz), &FACES[2], side, [1.0; 4], spec);
+            }
+            let hn = neighbor(i as isize - 1, j as isize);
+            if hn < h {
+                emit_quad(mesh, Vec3::new(x, hn, z), Vec3::new(x, h, z + dz), &FACES[3], side, [1.0; 4], spec);
+            }
+            let hz = neighbor(i as isize, j as isize + 1);
+            if hz < h {
+                emit_quad(mesh, Vec3::new(x, hz, z + dz), Vec3::new(x + dx, h, z + dz), &FACES[4], side, [1.0; 4], spec);
+            }
+            let hb = neighbor(i as isize, j as isize - 1);
+            if hb < h {
+                emit_quad(mesh, Vec3::new(x, hb, z), Vec3::new(x + dx, h, z), &FACES[5], side, [1.0; 4], spec);
+            }
+        }
+    }
+}
+
 fn emit_quad(
     mesh: &mut MeshData,
     min: Vec3,

@@ -27,7 +27,7 @@ pub enum Activity {
 
 //玩家仅提交操作，收益及冷却由房主结算。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Order { Study(usize), Capture(bool), Remove, Refit(Option<usize>), Unpack { all: bool }, CancelUnpack, ReleaseAquatic }
+pub enum Order { Study(usize), Capture(bool), Remove, Refit(Option<usize>), Unpack { all: bool }, CancelUnpack, ReleaseAquatic, Lure(u8) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Action { Practice, Repair, Study(usize, usize), Fish, Refit(usize), Unpack }
@@ -53,7 +53,7 @@ impl PlacedFurniture {
     pub(crate) fn valid_activity(&self, w: &GameWorld) -> bool {
         let d = &w.resources.activities;
         match self.activity.as_deref() {
-            None => !d.fishing.contains_key(&self.uri),
+            None => d.fishing.get(&self.uri).is_none_or(|f| f.bank_radius > 0),
             Some(Activity::Opening { .. }) => d.piles.contains_key(&self.uri) && self.built && !self.should_restock,
             Some(Activity::Servings(food)) => d.service.get(&self.uri).is_some_and(|s| food.portions <= s.count),
             Some(Activity::Refit(choice)) => d.refits.get(&self.uri).is_some_and(|v| choice.is_none_or(|n| n < v.len())),
@@ -63,9 +63,13 @@ impl PlacedFurniture {
             Some(Activity::Training { health }) => d.training.get(&self.uri).is_some_and(|t| *health <= t.health),
             Some(Activity::Research { mode, stage, completed, .. }) => d.research.get(&self.uri)
                 .is_some_and(|g| *completed < g.uses && g.modes.get(*mode).is_some_and(|m| *stage < m.stages.len())),
-            Some(Activity::Fishing(t)) => d.fishing.contains_key(&self.uri) && self.built && !self.should_restock
+            Some(Activity::Fishing(t)) => self.built && !self.should_restock
                 && w.terrain.in_bounds(t.water.x, t.water.y, t.water.z)
-                && (self.cell.x - t.water.x).abs() + (self.cell.z - t.water.z).abs() == 1,
+                && d.fishing.get(&self.uri).is_some_and(|def| {
+                    let distance = (self.cell.x - t.water.x).abs() + (self.cell.z - t.water.z).abs();
+                    t.installed == (def.bank_radius != 0) && (1..=i32::from(def.bank_radius.max(1))).contains(&distance)
+                        && usize::from(t.lure) < def.lures.len().max(1) && (!t.capture || def.lures.is_empty())
+                }),
         }
     }
 
@@ -91,7 +95,7 @@ impl PlacedFurniture {
             let m = &g.modes[mode];
             return (job == m.job && c.job_level >= m.level && w.tick_count >= ready).then_some(Action::Study(mode, stage));
         }
-        let trap = self.fish_trap()?;
+        let trap = self.fishery()?;
         (d.fishing[&self.uri].job == job && trap.due.is_some_and(|n| n <= w.tick_count)).then_some(Action::Fish)
     }
 
@@ -118,9 +122,15 @@ impl GameWorld {
                 if stage != 0 || mode >= g.modes.len() || f.reserved_by.is_some() { return; }
                 f.activity = Some(Box::new(Activity::Research { mode, stage, completed, ready }));
             }
+            Order::Lure(lure) => {
+                let Some(Activity::Fishing(trap)) = f.activity.as_deref_mut() else { return };
+                if f.reserved_by.is_some() || usize::from(lure) >= self.resources.activities.fishing[&f.uri].lures.len() { return; }
+                trap.lure = lure;
+            }
             Order::Capture(capture) => {
                 let Some(Activity::Fishing(trap)) = f.activity.as_deref_mut() else { return };
-                if trap.due.is_some_and(|n| n <= self.tick_count) { return; }
+                if !self.resources.activities.fishing[&f.uri].lures.is_empty()
+                    || trap.due.is_some_and(|n| n <= self.tick_count) { return; }
                 trap.capture = capture;
             }
             Order::Remove if f.fish_trap().is_some() => {
@@ -197,7 +207,7 @@ impl GameWorld {
                 Action::Practice => f32::from(d.training[&f.uri].seconds),
                 Action::Repair | Action::Unpack => c.fiddle_seconds(&self.resources),
                 Action::Study(m, s) => c.fiddle_seconds(&self.resources) * f32::from(d.research[&f.uri].modes[m].stages[s].actions),
-                Action::Fish => f32::from(d.fishing[&f.uri].seconds) * crate::calendar::SIM_SECONDS_PER_HOUR / 3600.0,
+                Action::Fish => d.fishing[&f.uri].duration_ms() as f32 * 0.001,
             };
             let plan = if let Action::Refit(n) = action && !d.refits[&f.uri][n].materials.is_empty() {
                 let allowed = &d.refits[&f.uri][n].materials;
@@ -251,6 +261,14 @@ impl Work {
             Action::Practice if w.attack_reach(c).launch.is_some() => AnimState::BowShot,
             Action::Practice => AnimState::MeleeSwing,
             Action::Study(..) => AnimState::Hoe,
+            Action::Fish if w.resources.activities.fishing[&w.furniture[idx].uri].rod => {
+                let d = &w.resources.activities;
+                let end = d.fishing[&w.furniture[idx].uri].duration_ms() as f32;
+                let [cast, reel] = d.angling.as_ref().unwrap().phases_ms.map(f32::from);
+                if self.remaining * 1000. > end - cast { AnimState::FishCast }
+                else if self.remaining * 1000. > reel { AnimState::FishWait }
+                else { AnimState::FishReel }
+            }
             Action::Fish | Action::Unpack => AnimState::Fiddle,
         };
         self.remaining -= dt;
@@ -269,7 +287,9 @@ impl Work {
             }
         }
         let c = &mut w.citizens[i];
-        work_supplies::face(c, w.furniture[idx].pos);
+        let f = &w.furniture[idx];
+        let target = f.fishery().filter(|t| t.installed).map_or(f.pos, |t| t.water.as_vec3() + glam::Vec3::splat(0.5));
+        work_supplies::face(c, target);
         c.set_anim(anim, c.anim_state != anim);
         if anim == AnimState::BowShot { w.practice_shot(i, w.furniture[idx].pos, dt); }
         if self.remaining > 0.0 { w.citizens[i].task = CitizenTask::Activity(self); return; }

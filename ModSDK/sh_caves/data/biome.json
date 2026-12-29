@@ -1,0 +1,10 @@
+{
+  "map_ecology": [
+    {
+      "site": "entrance",
+      "kind": "plant",
+      "uri": "stonehearth:plants:brightbell",
+      "weight": 2
+    }
+  ]
+}

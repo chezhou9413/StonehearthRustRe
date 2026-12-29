@@ -11,6 +11,9 @@ use crate::{AnimState, Citizen, CitizenRace, CitizenTask, CombatEffect, GameWorl
 //保存冷却、接触帧和最近一次来袭。取消自己的动作不会抹去反击机会。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MeleeState {
+    //开始动作时锁定速度，期间换状态也不会丢失出手帧。
+    #[serde(default)]
+    pub(crate) action_speed: Option<f32>,
     pub(crate) cooldowns: Vec<(u64, f32)>,
     pub(super) bow_mode: Option<sh_assets::vanilla::jobs::ArrowMode>,
     contact: Option<(CombatTarget, u64, f32)>,
@@ -69,6 +72,13 @@ pub fn animation(motion: MeleeMotion) -> AnimState {
         MeleeMotion::Claws => AnimState::Claws,
         MeleeMotion::Twist => AnimState::Twist,
         MeleeMotion::PowerStrike => AnimState::PowerStrike,
+        MeleeMotion::Explosion => AnimState::DragonExplosion,
+        MeleeMotion::ChromaticBreath => AnimState::DragonChromaticBreath,
+        MeleeMotion::FireBreath => AnimState::DragonFireBreath,
+        MeleeMotion::IceBreath => AnimState::DragonIceBreath,
+        MeleeMotion::NatureBreath => AnimState::DragonNatureBreath,
+        MeleeMotion::EmoteCute => AnimState::DragonEmoteCute,
+        MeleeMotion::SpeciesBite => AnimState::DragonBite,
     }
 }
 
@@ -139,17 +149,22 @@ impl GameWorld {
         let Some(action) = self.choose_melee(i, target) else { return };
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.close_action_loaded_yet").constants.melee;
         let clip = rules.clips[action.motion as usize];
+        //攻速数值补丁加快出手时，整段动画和命中帧按同一倍率缩短。
+        let speed = self.mod_attack_speed(&self.citizens[i]);
         let c = &mut self.citizens[i];
-        let end = c.melee_clip_end(clip);
+        let end = c.melee_clip_end(clip) / speed;
+        let contact = self.resources.modifiers.melee_contact.get(&action.motion)
+            .map_or(action.contact / speed, |&frame| f32::from(frame) / sh_assets::rig::FRAMES_PER_SECOND / speed).min(end);
+        c.melee.action_speed = Some(speed);
         c.path.clear();
         c.set_anim(animation(action.motion), true);
         c.attack_cd = end;
         if action.cooldown > 0.0 { c.melee.cooldowns.push((action.id, action.cooldown)); }
-        c.melee.contact = (action.contact > 0.0).then_some((target, action.id, end - action.contact));
-        c.melee.defense = if matches!(target, CombatTarget::Monster(_)) && action.contact > 0.0 {
+        c.melee.contact = (contact > 0.0).then_some((target, action.id, end - contact));
+        c.melee.defense = if matches!(target, CombatTarget::Monster(_)) && contact > 0.0 {
             Response::Incoming
         } else { Response::None };
-        if action.contact == 0.0 { self.melee_contact(i, target, action, nearby); }
+        if contact == 0.0 { self.melee_contact(i, target, action, nearby); }
     }
 
     //动作期间不追击、不改选目标。撤令、换装或失去目标会取消尚未发生的接触。
@@ -236,7 +251,7 @@ impl GameWorld {
     //主目标和波及目标共用伤害、仇恨和嘲讽，受击火花只由主目标的接触帧触发。
     fn strike_monster(&mut self, i: usize, j: usize, base: f32, hit: MeleeHit) {
         let attacker = self.citizens[i].id;
-        let pierce = if self.citizens[i].buffs.fervor > 0 { self.armor_pierce(&self.citizens[i]) } else { 0.0 };
+        let pierce = self.armor_pierce(&self.citizens[i]);
         let damage = self.damage_after_armor(base * hit.damage, self.hostiles[j].armor * (1.0 - pierce), hit.minimum);
         let taunt = hit.taunt_chance >= 1.0 || (hit.taunt_chance > 0.0 && self.next_rand_f32() < hit.taunt_chance);
         let damage = self.monster_hit(j, attacker, sh_assets::native::abi::HIT_MELEE, damage);

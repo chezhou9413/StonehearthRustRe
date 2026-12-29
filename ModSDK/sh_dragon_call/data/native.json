@@ -1,0 +1,22 @@
+[
+  {
+    "id": "sh_dragon_call:bind_cost",
+    "method": "bind_cost",
+    "target": "definition",
+    "subject": "sh_core:creature_combat"
+  },
+  {
+    "id": "sh_dragon_call:dragon",
+    "method": "dragon",
+    "target": "ui",
+    "label": "幼龙契约",
+    "panel": "citizen"
+  },
+  {
+    "id": "sh_dragon_call:summon",
+    "method": "summon",
+    "target": "action",
+    "label": "召唤幼龙",
+    "remote": true
+  }
+]

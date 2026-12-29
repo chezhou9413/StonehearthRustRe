@@ -1,0 +1,32 @@
+{
+  "info": {
+    "name": "火枪与强弩",
+    "namespace": "sh_marksman",
+    "version": "1.0.0",
+    "description": "配合群组中的枪手和 ACE 使用。六级后枪手继续成长，弩按目标原始护甲和射手体魄获得伤害加成。",
+    "dependencies": [
+      "sh_overhaul",
+      "gunner",
+      "stonehearth_ace"
+    ],
+    "default_enabled": false
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/modifiers.json)",
+    "gunner:jobs:gunner": "file(data/gunner.json)",
+    "gunner:weapons:jay": "file(data/firearms.json)",
+    "gunner:weapons:echo": "file(data/firearms.json)",
+    "gunner:weapons:falcon": "file(data/firearms.json)",
+    "gunner:weapons:sparrow": "file(data/firearms.json)",
+    "stonehearth_ace:weapons:bronze_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:ea_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:na_bronze_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:na_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:na_steel_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:rc_bronze_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:rc_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:rc_steel_crossbow": "file(data/crossbows.json)",
+    "stonehearth_ace:weapons:steel_crossbow": "file(data/steel_crossbow.json)"
+  }
+}

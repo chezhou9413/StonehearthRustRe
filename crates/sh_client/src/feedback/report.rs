@@ -1,7 +1,9 @@
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, atomic::{AtomicUsize, Ordering}};
+use std::io::{self, Cursor};
+use super::materials::{self, Save, MIB};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -13,8 +15,7 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 use super::Kind;
 
 //只允许向发布时指定的 HTTPS 接收端发送报告，模组和存档不能覆盖地址。
-const ENDPOINT: &str = "https://stonehearth-rust-feedback.tonehearth-ust-e.workers.dev/feedback";
-pub(super) const ISSUES: &str = "https://github.com/chezhou9413/StonehearthRustRe/issues";
+pub(super) const SITE: &str = "https://110.42.63.59:18443";
 const LOG_BYTES: usize = 96 * 1024;
 
 //截取最后一段完整日志，不将从中间截断的路径或凭据带入报告。
@@ -68,45 +69,26 @@ pub(crate) fn environment(
     redact(&info)
 }
 
-//预览、导出和提交共用一份勾选后的快照，日志永不拼接进公开正文。
+
+//结构化联系信息只发给开发者，公开摘要不包含任何诊断字段。
 #[derive(Serialize)]
 pub(super) struct Report {
+    pub nonce: String,
     pub kind: Kind,
     pub description: String,
     pub version: &'static str,
+    pub contact: String,
     pub environment: String,
-    pub log: String,
     pub previous: bool,
-}
-
-//提交成功后客户端只接受编号，浏览器地址固定为项目仓库。
-#[derive(Deserialize)]
-struct Receipt {
-    number: u64,
-}
-
-//连接阶段还没发送报告，等待回执超时则可能已经创建了问题。
-fn request_error(error: ureq::Error) -> String {
-    use std::io::ErrorKind;
-    match error {
-        ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve)
-        | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed
-        | ureq::Error::InvalidProxyUrl | ureq::Error::ConnectProxyFailed(_) => tr("ui.feedback.unreachable").into(),
-        ureq::Error::Io(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable
-            | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown) => tr("ui.feedback.unreachable").into(),
-        ureq::Error::Timeout(_) => tr("ui.feedback.no_receipt").into(),
-        _ => error.to_string(),
-    }
+    #[serde(skip)]
+    pub log: String,
+    #[serde(skip)]
+    pub mods: Vec<u8>,
 }
 
 impl Report {
-    //复制报告只包含可公开的摘要。
-    pub fn summary(&self) -> String {
-        format!("[{}] v{}\n\n{}\n\n{}", self.kind.label(), self.version, self.description, self.environment)
-    }
-
-    //离线反馈包和游戏日志放在同一目录下，文件名不使用玩家输入。
-    pub fn export(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    //离线包保留本机复现资料，联系方式单独保存。
+    pub fn export(&self, summary: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
         let dir = logger::log_path().parent().unwrap().join("feedback");
         fs::create_dir_all(&dir)?;
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
@@ -114,7 +96,11 @@ impl Report {
         let mut zip = ZipWriter::new(File::create_new(&path)?);
         let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         zip.start_file("Report.txt", options)?;
-        zip.write_all(self.summary().as_bytes())?;
+        zip.write_all(summary.as_bytes())?;
+        zip.start_file("environment.txt", options)?;
+        zip.write_all(self.environment.as_bytes())?;
+        zip.start_file("mods.json", options)?;
+        zip.write_all(&self.mods)?;
         if !self.log.is_empty() {
             zip.start_file(if self.previous { "Player.prev.log" } else { "Player.log" }, options)?;
             zip.write_all(self.log.as_bytes())?;
@@ -122,28 +108,109 @@ impl Report {
         zip.finish()?.flush()?;
         Ok(path)
     }
+}
 
-    //后台线程只做一次提交，不跟随跳转，也不因超时自动重复发帖。
-    pub fn send(&self) -> Result<u64, String> {
-        let tls = TlsConfig::builder().provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier).build();
-        let agent = ureq::Agent::config_builder().https_only(true).tls_config(tls)
-            .timeout_resolve(Some(Duration::from_secs(5))).timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(25))).max_redirects(0)
-            .http_status_as_error(false).build().new_agent();
-        let data = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        let mut response = agent.post(ENDPOINT).header("Content-Type", "application/json")
-            .send(data.as_slice()).map_err(request_error)?;
-        match response.status().as_u16() {
-            201 => {
-                let body = response.body_mut().with_config().limit(1024).read_to_string().map_err(request_error)?;
-                let receipt: Receipt = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-                if receipt.number == 0 { return Err(tr("ui.feedback.invalid").into()); }
-                Ok(receipt.number)
+//提交和公示共用固定站点，不允许跳转到其他主机。
+pub(super) fn agent() -> ureq::Agent {
+    let root = ureq::tls::Certificate::from_pem(include_bytes!("../../assets/feedback-ca.crt"))
+        .expect("反馈站公钥证书格式错误");
+    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::new_with_certs(&[root])).build();
+    ureq::Agent::config_builder().https_only(true).tls_config(tls)
+        .timeout_resolve(Some(Duration::from_secs(6))).timeout_connect(Some(Duration::from_secs(12)))
+        .timeout_global(Some(Duration::from_secs(600))).max_redirects(0)
+        .http_status_as_error(false).build().new_agent()
+}
+
+//固定长度的多段请求按需从已打开的文件读取，避免将视频全部加载到内存。
+struct Body {
+    chunks: std::collections::VecDeque<Box<dyn Read>>,
+    total: u64,
+    sent: u64,
+    progress: Arc<AtomicUsize>,
+}
+
+impl Body {
+    //将协议头和数据流加入发送队列。
+    fn text(&mut self, text: String) {
+        self.total += text.len() as u64;
+        self.chunks.push_back(Box::new(Cursor::new(text.into_bytes())));
+    }
+}
+
+impl Read for Body {
+    //送达服务器后还需等待校验与发布，界面进度保留最后一个百分点。
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while let Some(front) = self.chunks.front_mut() {
+            let n = front.read(buf)?;
+            if n != 0 {
+                self.sent += n as u64;
+                self.progress.store((self.sent * 99 / self.total) as usize, Ordering::Relaxed);
+                return Ok(n);
             }
-            429 => Err(tr("ui.feedback.limited").into()),
-            413 => Err(tr("ui.feedback.large").into()),
-            status => Err(format!("HTTP {status}")),
+            self.chunks.pop_front();
         }
+        Ok(0)
+    }
+}
+
+pub(super) struct Upload {
+    pub report: Report,
+    pub frame: Option<Arc<[u8]>>,
+    pub media: Vec<PathBuf>,
+    pub diagnostics: Vec<(&'static str, PathBuf)>,
+    pub save: Option<Save>,
+    pub progress: Arc<AtomicUsize>,
+}
+
+#[derive(Deserialize)]
+struct Receipt { number: u64 }
+
+impl Upload {
+    //先在工作线程生成临时存档，核对本次总量后再发起唯一一次请求。
+    pub fn send(self) -> Result<u64, Box<dyn std::error::Error>> {
+        let r = self.report;
+        let boundary = format!("sh-{}", r.nonce);
+        let mut body = Body { chunks:Default::default(), total:0, sent:0, progress:self.progress };
+        body.text(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"report\"\r\n\r\n{}", serde_json::to_string(&r)?));
+        let mut size = 0;
+        let mut add = |key: &str, n: u64, stream: Box<dyn Read>| -> Result<(), String> {
+            size += n;
+            if size > 200*MIB || (key == "image" && n > 15*MIB) { return Err(tr("ui.feedback.large").into()); }
+            body.text(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"; filename=\"{key}\"\r\nContent-Type: application/octet-stream\r\n\r\n"));
+            body.total += n;
+            body.chunks.push_back(Box::new(stream.take(n)));
+            Ok(())
+        };
+        if !r.log.is_empty() { add("log", r.log.len() as u64, Box::new(Cursor::new(r.log.into_bytes())))?; }
+        add("mods", r.mods.len() as u64, Box::new(Cursor::new(r.mods)))?;
+        if let Some(frame) = self.frame { add("image", frame.len() as u64, Box::new(Cursor::new(frame)))?; }
+        for p in self.media {
+            let (kind,n) = materials::media(&p)?;
+            add(kind,n,Box::new(File::open(&p)?))?;
+        }
+        for (key,p) in self.diagnostics {
+            add(key, materials::metadata(&p)?.len(), Box::new(File::open(&p)?))?;
+        }
+        if let Some(save) = self.save {
+            let zip = save.pack()?;
+            add("save", zip.metadata()?.len(), Box::new(zip))?;
+        }
+        body.text(format!("\r\n--{boundary}--\r\n"));
+        let mut result = agent().post(format!("{SITE}/api/upload"))
+            .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+            .header("Content-Length", body.total.to_string()).send(ureq::SendBody::from_reader(&mut body))?;
+        let status = result.status().as_u16();
+        let raw = result.body_mut().with_config().limit(4096).read_to_string()?;
+        if status != 201 {
+            if status == 429 { return Err(tr("ui.feedback.limited").into()); }
+            if status == 413 { return Err(tr("ui.feedback.large").into()); }
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw)
+                && let Some(msg) = json["error"].as_str() { return Err(msg.into()); }
+            return Err(format!("HTTP {status}").into());
+        }
+        let receipt: Receipt = serde_json::from_str(&raw)?;
+        if receipt.number == 0 { return Err(tr("ui.feedback.invalid").into()); }
+        Ok(receipt.number)
     }
 }

@@ -1,5 +1,6 @@
 use sh_assets::i18n as lang;
 mod controls;
+mod groups;
 mod links;
 mod orders;
 mod outputs;
@@ -50,8 +51,9 @@ pub(crate) struct WorkshopPage {
     focus_recipe: bool,
     make_quantity: u32,
     maintain_quantity: u32,
-    orders_view: bool,
+    tab: u8,
     maintain: bool,
+    list_maintain: bool,
     queue_anyway: bool,
     preview: Option<plan::Preview>,
     sorting: Option<orders::Sorting>,
@@ -61,7 +63,7 @@ impl Default for WorkshopPage {
     //初次打开工坊显示配方并定量制作一批。
     fn default() -> Self {
         Self { search: String::new(), selected_recipe: None, source_order: None, focus_recipe: false, make_quantity: 1, maintain_quantity: 1,
-            orders_view: false, maintain: false, queue_anyway: false, preview: None, sorting: None }
+            tab: 0, maintain: false, list_maintain: false, queue_anyway: false, preview: None, sorting: None }
     }
 }
 
@@ -89,7 +91,7 @@ impl UiState {
         if recipe.is_some() {
             let page = self.workshop_pages.entry(job).or_default();
             page.search.clear();
-            page.orders_view = false;
+            page.tab = 0;
             page.select_recipe(recipe);
             page.focus_recipe = true;
         }
@@ -155,6 +157,14 @@ pub fn draw_original_workshop_window(
         return;
     }
     let job = state.workshop_job;
+    use crate::ui_mods::panels;
+    let panel = &assets.ui.panels["stonehearth:ui:workshop"];
+    let subject = job.alias(&world.resources);
+    if visible && let Some(open) = panels::takeover(ctx, tex, assets, world, &panel.id, job.index() as u32, subject, actions) {
+        state.show_workshop_panel = open;
+        return;
+    }
+    if panel.replaced { return; }
     let (directory, tool) = workshop_art(job);
     let atlas_path = format!("stonehearth/jobs/{directory}/skin/skin.png");
     let atlas = tex.get_or_load_icon(ctx, assets, &atlas_path);
@@ -167,7 +177,8 @@ pub fn draw_original_workshop_window(
         JobId::Mason | JobId::Potter => 915.0,
         _ => 900.0,
     };
-    let size = egui::vec2(1258.0, height);
+    let split = world.ace_enabled();
+    let size = egui::vec2(if split { 1334.0 } else { 1258.0 }, height);
     fitted_area(
         ctx,
         "stonehearth_team_workshop",
@@ -208,10 +219,36 @@ pub fn draw_original_workshop_window(
             let orders: Vec<_> = queue.visible_orders(owner).collect();
             let source = page.refresh_source(&orders);
             let focus_order = page.focus_recipe && source.is_some();
+            let groups = split.then(|| groups::split(&orders));
+            if focus_order && let Some(order) = source { page.list_maintain = order.mode.is_maintain(); }
             if page.focus_recipe && visible { ui.ctx().move_to_top(ui.layer_id()); }
             let count = orders.len();
             if !visible || page.sorting.as_ref().is_some_and(|s| !s.valid(ui, &orders)) {
                 page.cancel_sorting();
+            }
+            let tab_y = match job {
+                JobId::Engineer => 831.0,
+                JobId::Mason | JobId::Potter => 869.0,
+                JobId::Blacksmith | JobId::Geomancer => 879.0,
+                _ => 845.0,
+            };
+            skin::region(ui, at(48.0, tab_y, if state.workshop_history.is_empty() { 683.0 } else { 425.0 }, 46.0), |ui| {
+                tabs(ui, tex, assets, world, job, page, actions, teach_bench && !bench_queued, count)
+            });
+            if !state.workshop_history.is_empty() {
+                skin::region(ui, at(482.0, tab_y, 240.0, 46.0), |ui| {
+                    let btn = skin_tab(ui, tex, assets, lang::tr("ui.workshop.return_parent_recipe"), egui::vec2(240.0, 46.0), false);
+                    hover_sound(&btn, actions);
+                    back = btn.clicked();
+                });
+            }
+            if let Some((_, tab)) = panels::tabs(panel, subject, 2).find(|(id, w)| *id == page.tab && w.native.is_none()) {
+                let list = at(49.0, 136.0, 1100.0, 650.0);
+                skin::well(ui, tex, assets, list);
+                skin::region(ui, list.shrink(12.0), |ui| {
+                    panels::content(ui, tex, assets, world, panel, Some(tab), job.index() as u32, subject, actions);
+                });
+                return;
             }
             let (staff, level) = world.job_staff_stats(owner, job);
             let (stock, placement) = world.workshop_panel_stock(owner);
@@ -226,6 +263,7 @@ pub fn draw_original_workshop_window(
                 }
             } else { None };
             let view = RecipeView {
+                station_id: match selected { Some(SelectedTarget::Furniture(id)) if station.is_some() => Some(id), _ => None },
                 station, search: if world.ace_enabled() { settings.recipe_search } else { [true, false, true] },
                 world, owner, job, staff, level, stock: stock.including_transit(world), sources: &stock, placement: &placement,
                 full: count >= world.resources.workshop_rules().max_orders,
@@ -248,12 +286,16 @@ pub fn draw_original_workshop_window(
                     crate::ui_tutorial::highlight(ui, sign, lang::tr("ui.workshop.click_resume_creation_card"), lang::tr("ui.workshop.workstation_lined_up_carpenter_will"), 80.0);
                 }
             }
-            if page.orders_view {
-                let list = at(49.0, 136.0, 1100.0, 650.0);
+            if page.tab == 1 {
+                let mut list = at(49.0, 136.0, 1100.0, 650.0);
+                let rows = if let Some(groups) = &groups {
+                    groups::tabs(ui, tex, assets, &mut list, groups, page, actions);
+                    &groups[page.list_maintain as usize]
+                } else { &orders };
                 ui.painter().rect_filled(list, 0.0, Color32::from_black_alpha(128));
                 ui.painter().rect_stroke(list, 0.0, (2.0, Color32::BLACK), egui::StrokeKind::Inside);
                 skin::region(ui, list.shrink(2.0), |ui| {
-                    orders::order_list(ui, tex, assets, &view, &orders, page, actions);
+                    orders::order_list(ui, tex, assets, &view, rows, page, actions);
                 });
             } else {
                 if matches!(job, JobId::Weaver | JobId::Cook) {
@@ -294,7 +336,7 @@ pub fn draw_original_workshop_window(
                         follow = bench.or(preview);
                     } else {
                         let ingredient = paper::draw(ui, tex, assets, at(750.0, 136.0, 400.0, 555.0), &view,
-                            recipe, page, source.filter(|o| Some(o.id) == page.source_order));
+                            recipe, page, source.filter(|o| Some(o.id) == page.source_order), actions);
                         let product = outputs::placement(ui, tex, assets, at(49.0 + shift, 800.0, 685.0, 29.0),
                             &view, recipe, actions);
                         follow = bench.or(ingredient).or(product);
@@ -305,22 +347,11 @@ pub fn draw_original_workshop_window(
                     }
                 }
             }
-            orders::sidebar(ui, tex, assets, at(1188.0, 136.0, 70.0, 620.0), &view, &orders, page, focus_order, actions);
-            let tab_y = match job {
-                JobId::Engineer => 831.0,
-                JobId::Mason | JobId::Potter => 869.0,
-                JobId::Blacksmith | JobId::Geomancer => 879.0,
-                _ => 845.0,
-            };
-            skin::region(ui, at(48.0, tab_y, 683.0, 46.0), |ui| {
-                tabs(ui, tex, assets, page, actions, teach_bench && !bench_queued, count)
-            });
-            if !state.workshop_history.is_empty() {
-                skin::region(ui, at(482.0, tab_y, 240.0, 46.0), |ui| {
-                    let btn = skin_tab(ui, tex, assets, lang::tr("ui.workshop.return_parent_recipe"), egui::vec2(240.0, 46.0), false);
-                    hover_sound(&btn, actions);
-                    back = btn.clicked();
-                });
+            let strip = at(1188.0, 136.0, 70.0, 620.0);
+            if let Some(groups) = &groups {
+                groups::columns(ui, tex, assets, strip, &view, groups, page, focus_order, actions);
+            } else {
+                orders::sidebar(ui, tex, assets, strip, &view, &orders, page, focus_order, actions);
             }
         },
     );
@@ -362,32 +393,41 @@ pub fn draw_original_workshop_window(
 //读取工作台实体标明的职业，扩展工位与基础工位共用同一入口。
 pub fn workbench_job_for_uri(world: &GameWorld, uri: &str) -> Option<JobId> {
     let id = world.resources.find(uri)?;
-    let alias = world.resources.get(id).meta.furniture.as_ref()?.workshop.as_ref()?.job_alias.as_str();
+    let spec = world.resources.get(id).meta.furniture.as_ref()?;
+    let Some(workshop) = &spec.workshop else { return world.filling_job(uri) };
+    let alias = workshop.job_alias.as_str();
     JobId::by_alias(&world.resources, alias).filter(|j| j.is_crafter(&world.resources))
 }
 
 //配方与订单共用底部两个标签。
-fn tabs(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut WorkshopPage, actions: &mut UiActions, teaching: bool, count: usize) {
+fn tabs(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, job: JobId,
+        state: &mut WorkshopPage, actions: &mut UiActions, teaching: bool, count: usize) {
+    use crate::ui_mods::panels;
+    let panel = &assets.ui.panels["stonehearth:ui:workshop"];
+    let tabs = panels::tabs(panel, job.alias(&world.resources), 2);
+    let Some((first, _)) = tabs.clone().next() else { return };
+    if !tabs.clone().any(|(id, _)| state.tab == id) { state.tab = first; }
     ui.horizontal(|ui| {
-        let w = (ui.available_width() * 0.47).min(182.0);
-        let tabs = [label("recipe_tab"), format!("{} ({count})", label("orders_tab"))];
-        for (orders, label) in [(false, &tabs[0]), (true, &tabs[1])] {
-            let response = skin_tab(
-                ui,
-                tex,
-                assets,
-                label,
-                egui::vec2(w, 46.0),
-                orders == state.orders_view,
-            );
+        let gap = ui.spacing().item_spacing.x;
+        let width = ((ui.available_width() + gap) / tabs.clone().count() as f32 - gap).clamp(1.0, 182.0);
+        let labels = [label("recipe_tab"), format!("{} ({count})", label("orders_tab"))];
+        for (id, w) in tabs {
+            let name = if w.title.is_empty() { labels[id as usize].as_str() } else { lang::label(&w.title) };
+            let title = if w.icon.is_empty() { name } else { "" };
+            let response = skin_tab(ui, tex, assets, title, egui::vec2(width, 46.0), id == state.tab).on_hover_text(name);
+            panels::tab_icon(ui, tex, assets, response.rect, w);
             hover_sound(&response, actions);
-            if teaching && !orders && state.orders_view {
+            if teaching && id == 0 && state.tab != 0 {
                 crate::ui_tutorial::highlight(ui, response.rect, lang::tr("ui.workshop.cutback_recipe_page"), lang::tr("ui.workshop.here_choose_what_want_make"), -250.0);
             }
-            if response.clicked() && state.orders_view != orders {
-                state.orders_view = orders;
-                state.preview = None;
-                actions.sfx.push(SfxKind::WorkshopHighlight);
+            if response.clicked() {
+                panels::click(assets, world, panel, w, job.index() as u32, actions);
+                if state.tab != id {
+                    state.tab = id;
+                    state.preview = None;
+                    state.cancel_sorting();
+                    actions.sfx.push(SfxKind::WorkshopHighlight);
+                }
             }
         }
     });

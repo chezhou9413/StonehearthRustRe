@@ -1,0 +1,19 @@
+{
+  "info": {
+    "name": "洞内生态",
+    "namespace": "sh_cave_wildlife",
+    "version": "1.0.0",
+    "description": "地下水域、岸边和干燥洞壁的鱼群、蟹、蛙、花朵、菌丛与晶簇。",
+    "dependencies": [
+      "sh_caves",
+      "stonehearth_ace",
+      "swamp_goblins",
+      "reedfolk",
+      "archipelago_biome"
+    ],
+    "default_enabled": false
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/biome.json)"
+  }
+}

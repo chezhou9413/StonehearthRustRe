@@ -21,6 +21,8 @@ image.workspace = true
 log.workspace = true
 rayon.workspace = true
 regex = "1"
+tempfile = "3"
+getrandom = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
@@ -33,6 +35,6 @@ sh_sim = { path = "../sh_sim" }
 sh_mods = { path = "../sh_mods" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_UI_Input_XboxController"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Time", "Win32_UI_Input_XboxController", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }
 object = { version = "0.37", default-features = false, features = ["read_core", "pe", "std"] }
 rustc-demangle = "0.1"

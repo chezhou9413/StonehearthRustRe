@@ -43,7 +43,7 @@ pub(super) fn on_support(terrain: &VoxelWorld, cell: IVec3) -> bool {
 }
 
 //索敌结果按怪物顺序收集。破门和守护目标可能需要第二次搜索，事先为它们预留额度。
-pub(super) fn take_batch(routes: &mut Vec<Route>, cursor: &mut usize, targets: &[Option<usize>]) {
+pub(super) fn take_batch(routes: &mut Vec<Route>, cursor: &mut usize, targets: &[Option<Vec3>]) {
     const SEARCHES_PER_TICK: usize = 16;
     if routes.is_empty() { return; }
     let first = routes.partition_point(|r| r.mi < *cursor);
@@ -64,7 +64,7 @@ pub(super) fn take_batch(routes: &mut Vec<Route>, cursor: &mut usize, targets: &
 }
 
 //只有追击确实失败时才收集可破坏设施的作业位，同一批的破门者共用。
-pub(super) fn solve(world: &GameWorld, routes: &[Route], targets: &[Option<usize>]) -> Vec<Option<Vec<IVec3>>> {
+pub(super) fn solve(world: &GameWorld, routes: &[Route], targets: &[Option<Vec3>]) -> Vec<Option<Vec<IVec3>>> {
     if routes.is_empty() { return Vec::new(); }
     let _timing = sh_assets::profile::system("sim.world_gameplay.enemy_pursues_path");
     let data = world.resources.vanilla.as_deref().expect_text("sim.world_gameplay.we_need_monster_template_pursuit");
@@ -72,8 +72,8 @@ pub(super) fn solve(world: &GameWorld, routes: &[Route], targets: &[Option<usize
         let m = &world.hostiles[r.mi];
         let weapon = m.ranged(data);
         let target = targets[r.mi];
-        let chase = if (weapon.is_some() || r.zone.is_some()) && let Some(ci) = target {
-            AttackArea::enemy(weapon, m.range(data), r.zone).path(world, r.start, world.citizens[ci].pos, true)
+        let chase = if (weapon.is_some() || r.zone.is_some()) && let Some(at) = target {
+            AttackArea::enemy(weapon, m.range(data), r.zone).path(world, r.start, at, true)
         } else if r.castle.is_some() && target.is_none() { None }
             else { r.goal.and_then(|g| find_path_hostile(&world.terrain, r.start, g)) };
         chase.or_else(|| {

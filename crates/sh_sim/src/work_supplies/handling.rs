@@ -267,8 +267,6 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
         }
     }
     world.award_craft_xp(i, &recipe, products.len());
-    let c = &mut world.citizens[i];
-    c.held_tool = None;
     let queue = &mut world.workshops[job.index()];
     queue.record_completed(idx);
     let order = &mut queue.orders[idx];
@@ -278,8 +276,15 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
     order.laid = 0;
     order.batch_seconds = None;
     order.sealed = false;
+    order.materials_waived = false;
     order.progress = 1.0;
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
+    if order.installation.is_some() {
+        world.supply_crafted_fixture(job, idx, recipe.primary_item(), world.citizens[i].cell_pos());
+    }
+    let c = &mut world.citizens[i];
+    c.held_tool = None;
+    let order = &world.workshops[job.index()].orders[idx];
     if !CraftHandling::at_workshop(c, job, order, bench) {
         finish_batch(world, i, job, id);
     }

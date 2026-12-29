@@ -15,6 +15,9 @@ pub struct Creatures {
     pub spawns: BTreeMap<String, SpawnDef>,
     #[serde(default)]
     pub spawn_chance: Option<[f32; 3]>,
+    //模组扩展单位（怪物/中立活体）声明，由引擎按实体 JSON 解析成可生成目录。
+    #[serde(default)]
+    pub mod_units: Vec<super::ModUnitDef>,
 }
 
 //困难模式小型城镇的普通袭击倍率，剧情首领不使用。

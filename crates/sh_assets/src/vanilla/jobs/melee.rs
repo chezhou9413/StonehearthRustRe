@@ -17,8 +17,9 @@ pub(in crate::vanilla) fn action_id(name: &str) -> u64 {
 }
 
 //动作名决定冷却，效果名决定播放的剪辑。骑士的几种嘲讽共用正手动作。
-#[derive(Clone, Copy, Debug, Serialize)]
-pub enum MeleeMotion { Forehand, Backhand, Spin, Power, TwoHanded, Stomp, Cast, Slam, Thrust, Bite, Claws, Twist, PowerStrike }
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum MeleeMotion { Forehand, Backhand, Spin, Power, TwoHanded, Stomp, Cast, Slam, Thrust, Bite, Claws, Twist, PowerStrike, Explosion, ChromaticBreath, FireBreath, IceBreath, NatureBreath, EmoteCute, SpeciesBite }
 
 impl MeleeMotion {
     //客户端骨架对应的效果文件名。
@@ -37,7 +38,20 @@ impl MeleeMotion {
             Self::Claws => "combat_claws",
             Self::Twist => "combat_twist",
             Self::PowerStrike => "combat_power",
+            Self::Explosion => "explosion",
+            Self::ChromaticBreath => "chromatic_breath",
+            Self::FireBreath => "fire_breath",
+            Self::IceBreath => "ice_breath",
+            Self::NatureBreath => "nature_breath",
+            Self::EmoteCute => "emote_cute",
+            Self::SpeciesBite => "bite",
         }
+    }
+
+    //模组大型生物的动作剪辑可能短于标记帧，按剪辑长度收势而不再按核心人形动作校验。
+    pub fn is_species_effect(self) -> bool {
+        matches!(self, Self::Explosion | Self::ChromaticBreath | Self::FireBreath | Self::IceBreath
+            | Self::NatureBreath | Self::EmoteCute | Self::SpeciesBite)
     }
 }
 

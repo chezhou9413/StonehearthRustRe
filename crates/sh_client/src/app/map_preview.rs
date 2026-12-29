@@ -24,11 +24,11 @@ impl RunningState {
             && let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())
         {
             let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-            let pieces = f.pieces().filter_map(|(uri, cell)| {
+            let pieces = f.pieces().filter_map(|(uri, cell, yaw)| {
                 let piece = if uri == f.uri { spec } else { catalog.get(catalog.find(uri)?).meta.furniture.as_ref()? };
-                Some((piece, cell))
+                Some((piece, cell, yaw.to_degrees().round() as i32))
             });
-            marks.fixture_row(pieces, angle, f.problem.is_some());
+            marks.fixture_row(pieces, f.problem.is_some());
             if f.problem.is_some() {
                 let paint = Paint::new([255, 55, 38], 30, 185, 0.0);
                 for (a, b) in spec.exact_regions(angle) {
@@ -126,8 +126,8 @@ impl RunningState {
             scene.terrain_previews.draw(&mut marks, &self.world, kind, f.cell, angle, Some(f.owner));
         }
         if self.tool == ToolMode::PlaceFurniture && let Some(f) = preview {
-            let angle = (f.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-            for (uri, cell) in f.pieces() {
+            for (uri, cell, yaw) in f.pieces() {
+                let angle = yaw.to_degrees().round() as i32;
                 if let Some(kind) = self.world.resources.find(uri) {
                     scene.terrain_previews.draw(&mut marks, &self.world, kind, cell, angle, Some(self.world.viewer));
                 }
@@ -360,6 +360,7 @@ impl RunningState {
             }
             ToolMode::Harvest
             | ToolMode::Forage
+            | ToolMode::Hunt
             | ToolMode::ClearItem
             | ToolMode::LootItem
             | ToolMode::Cancel
@@ -372,6 +373,7 @@ impl RunningState {
                 let rgb = match self.tool {
                     ToolMode::Harvest => [0, 255, 0],
                     ToolMode::Forage => [224, 224, 0],
+                    ToolMode::Hunt => [255, 114, 36],
                     ToolMode::ClearItem => [188, 52, 43],
                     ToolMode::LootItem => [255, 235, 0],
                     ToolMode::Cancel => [180, 180, 180],

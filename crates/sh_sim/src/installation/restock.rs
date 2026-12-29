@@ -41,6 +41,7 @@ impl GameWorld {
             return false;
         };
         let mark = !self.furniture[idx].should_restock;
+        if mark && self.furniture[idx].fishery().is_some() { self.furniture[idx].activity = None; }
         self.furniture[idx].should_restock = mark;
         if mark {
             self.request_hauling(owner);

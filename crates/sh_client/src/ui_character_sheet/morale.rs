@@ -86,10 +86,22 @@ fn build_summary<'a>(world: &GameWorld, c: &'a Citizen) -> MoraleSummary<'a> {
 }
 
 //每段先留四十五像素，再按个人阈值分配余下宽度。指针在当前段内插值。
-pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, c: &Citizen, r: Rect) {
+pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, c: &Citizen, r: Rect, actions: &mut crate::ui::UiActions) {
     image(ui, tex, assets, "thoughts_parchment", r);
     let summary = build_summary(world, c);
-    let entries = Rect::from_min_size(r.min + vec2(16.0, 14.0), vec2(r.width() - 32.0, 240.0));
+    let extra = c.owner == world.viewer && assets.ui.slots.contains_key("slot:morale");
+    let entries = Rect::from_min_size(r.min + vec2(16.0, 14.0), vec2(r.width() - 32.0, if extra { 182.0 } else { 240.0 }));
+    if extra {
+        use crate::ui_mods::slots::{self, Detail};
+        let area = Rect::from_min_size(entries.left_bottom() + vec2(0., 4.), vec2(entries.width(), 54.));
+        super::sh_clipped_child(ui, area, |ui| {
+            egui::ScrollArea::vertical().id_salt("extra_morale").show(ui, |ui| {
+                slots::draw(ui, tex, assets, world, c.id, c.job.alias(&world.resources), Detail {
+                    slot: "slot:morale", kind: "citizen", ..Default::default()
+                }, actions);
+            });
+        });
+    }
     thoughts(ui, world, c, &summary, entries);
 
     let [a, b, d, e] = c.mood_thresholds(&world.resources);

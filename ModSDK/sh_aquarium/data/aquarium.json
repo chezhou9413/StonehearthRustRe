@@ -1,0 +1,796 @@
+{
+  "decorations": {
+    "archipelago_biome:decoration:aquarium": {
+      "anchor": [
+        0.5,
+        0.7222222,
+        0.5
+      ],
+      "half_extent": [
+        0.86,
+        0.55,
+        0.62
+      ],
+      "themes": [
+        {
+          "name": "沙滩",
+          "weight": 1,
+          "bed": {
+            "height": 0.15,
+            "relief": 0.14,
+            "colors": [
+              [
+                214,
+                193,
+                140
+              ],
+              [
+                232,
+                214,
+                165
+              ]
+            ],
+            "profile": [
+              [
+                253,
+                199,
+                146,
+                98,
+                62
+              ],
+              [
+                202,
+                120,
+                67,
+                92,
+                56
+              ],
+              [
+                123,
+                82,
+                18,
+                21,
+                50
+              ],
+              [
+                143,
+                96,
+                16,
+                36,
+                16
+              ],
+              [
+                165,
+                128,
+                85,
+                117,
+                57
+              ]
+            ]
+          },
+          "layers": [
+            {
+              "models": [
+                "/stonehearth_ace/entities/boulders/small_highlands_boulder/small_highlands_boulder_1.qb",
+                "/archipelago_biome/entities/beach/oyster/oyster_empty.qb",
+                "/archipelago_biome/entities/beach/starfish/starfish_blue.qb",
+                "/archipelago_biome/entities/beach/starfish/starfish_pink.qb",
+                "/archipelago_biome/entities/beach/starfish/starfish_yellow.qb"
+              ],
+              "count": 5,
+              "size": [
+                0.1,
+                0.23
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/beach/seaweed/seaweed.qb",
+                "/archipelago_biome/entities/beach/seaweed/seaweed2.qb",
+                "/stonehearth_ace/entities/algae/green_medium_algae/green_medium_algae.qb",
+                "/reedfolk/models/tide_medium.qb",
+                "/reedfolk/models/tide_small.qb",
+                "/stonehearth_ace/entities/algae/green_algae/green_algae.qb",
+                "/reedfolk/models/tide_large.qb",
+                "/stonehearth_ace/entities/algae/green_small_algae/green_small_algae.qb",
+                "/stonehearth_ace/entities/algae/green_large_algae/green_large_algae.qb"
+              ],
+              "count": 7,
+              "size": [
+                0.15,
+                0.34
+              ],
+              "motion": "sway",
+              "speed": 1
+            },
+            {
+              "models": [
+                "/reedfolk/models/opal_small.qb",
+                "/reedfolk/models/pyrite.qb",
+                "/reedfolk/models/azurite.qb",
+                "/archipelago_biome/entities/beach/oyster/oyster_pearl.qb"
+              ],
+              "count": 4,
+              "size": [
+                0.09,
+                0.18
+              ],
+              "glow": 0.16
+            },
+            {
+              "models": [
+                "/stonehearth_ace/entities/aquatic/fish_silver/fish_silver.qb",
+                "/stonehearth_ace/entities/aquatic/fish_salmon/fish_salmon.qb",
+                "/stonehearth_ace/entities/aquatic/fish_trout/fish_trout.qb",
+                "/stonehearth_ace/entities/aquatic/fish_carp/fish_carp.qb"
+              ],
+              "count": 3,
+              "size": [
+                0.145,
+                0.207
+              ],
+              "motion": "swim",
+              "speed": 1.17,
+              "altitude": [
+                0.23,
+                0.82
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/sea_turtle/sea_turtle.qb"
+              ],
+              "count": 1,
+              "size": [
+                0.162,
+                0.186
+              ],
+              "motion": "swim",
+              "speed": 0.49,
+              "altitude": [
+                0.25,
+                0.64
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/crab/crab.qb"
+              ],
+              "count": 2,
+              "size": [
+                0.097,
+                0.133
+              ],
+              "motion": "patrol",
+              "speed": 0.52
+            }
+          ]
+        },
+        {
+          "name": "火山",
+          "weight": 1,
+          "bed": {
+            "height": 0.11,
+            "relief": 0.14,
+            "colors": [
+              [
+                56,
+                50,
+                58
+              ],
+              [
+                74,
+                66,
+                78
+              ]
+            ],
+            "profile": [
+              [
+                88,
+                196,
+                230,
+                81,
+                53
+              ],
+              [
+                124,
+                214,
+                255,
+                155,
+                87
+              ],
+              [
+                71,
+                151,
+                175,
+                135,
+                33
+              ],
+              [
+                103,
+                77,
+                80,
+                50,
+                135
+              ],
+              [
+                21,
+                28,
+                27,
+                80,
+                140
+              ]
+            ]
+          },
+          "layers": [
+            {
+              "models": [
+                "/stonehearth_ace/entities/boulders/small_underwater_boulder/small_underwater_boulder_1.qb",
+                "/stonehearth_ace/entities/boulders/small_highlands_boulder/small_highlands_boulder_1.qb",
+                "/reedfolk/models/pyrite.qb"
+              ],
+              "count": 5,
+              "size": [
+                0.1,
+                0.23
+              ]
+            },
+            {
+              "models": [
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/algae_red/algae_red_4.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/algae_brown/algae_brown_4.qb",
+                "/stonehearth_ace/entities/algae/red_small_algae/red_small_algae.qb",
+                "/stonehearth_ace/entities/algae/red_medium_algae/red_medium_algae.qb",
+                "/stonehearth_ace/entities/algae/red_large_algae/red_large_algae.qb",
+                "/stonehearth_ace/entities/algae/red_algae/red_algae.qb",
+                "/reedfolk/models/blushroot.qb"
+              ],
+              "count": 7,
+              "size": [
+                0.15,
+                0.34
+              ],
+              "motion": "sway",
+              "speed": 1
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/decoration/magma/magma.qb",
+                "/archipelago_biome/entities/decoration/magma/magma.qb",
+                "/reedfolk/models/rose_large.qb",
+                "/reedfolk/models/rose_medium.qb",
+                "/reedfolk/models/rose_small.qb"
+              ],
+              "count": 4,
+              "size": [
+                0.09,
+                0.18
+              ],
+              "glow": 0.75
+            },
+            {
+              "models": [
+                "/stonehearth_ace/entities/aquatic/fish_dark/fish_dark.qb",
+                "/stonehearth_ace/entities/aquatic/fish_catfish/fish_catfish.qb",
+                "/stonehearth_ace/entities/aquatic/fish_long/fish_long.qb",
+                "/stonehearth_ace/entities/aquatic/fish_silver/fish_silver.qb"
+              ],
+              "count": 3,
+              "size": [
+                0.145,
+                0.207
+              ],
+              "motion": "swim",
+              "speed": 1.17,
+              "altitude": [
+                0.23,
+                0.82
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/sea_turtle/sea_turtle.qb"
+              ],
+              "count": 1,
+              "size": [
+                0.162,
+                0.186
+              ],
+              "motion": "swim",
+              "speed": 0.49,
+              "altitude": [
+                0.25,
+                0.64
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/crab/crab.qb"
+              ],
+              "count": 2,
+              "size": [
+                0.097,
+                0.133
+              ],
+              "motion": "patrol",
+              "speed": 0.52
+            }
+          ]
+        },
+        {
+          "name": "湖泊",
+          "weight": 1,
+          "bed": {
+            "height": 0.13,
+            "relief": 0.14,
+            "colors": [
+              [
+                108,
+                122,
+                102
+              ],
+              [
+                128,
+                142,
+                120
+              ]
+            ],
+            "profile": [
+              [
+                92,
+                124,
+                92,
+                124,
+                188
+              ],
+              [
+                201,
+                86,
+                67,
+                118,
+                172
+              ],
+              [
+                170,
+                100,
+                21,
+                68,
+                102
+              ],
+              [
+                167,
+                83,
+                34,
+                51,
+                79
+              ],
+              [
+                148,
+                68,
+                1,
+                35,
+                84
+              ]
+            ]
+          },
+          "layers": [
+            {
+              "models": [
+                "/stonehearth_ace/entities/boulders/small_underwater_boulder/small_underwater_boulder_1.qb",
+                "/stonehearth_ace/entities/boulders/small_forest_boulder/small_forest_boulder_1_mossy.qb",
+                "/stonehearth_ace/entities/plants/bog_myrtle_plant/bog_myrtle_plant.qb"
+              ],
+              "count": 5,
+              "size": [
+                0.1,
+                0.23
+              ]
+            },
+            {
+              "models": [
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/algae_green/algae_green_4.qb",
+                "/reedfolk/models/starfern.qb",
+                "/stonehearth_ace/entities/algae/green_algae/green_algae.qb",
+                "/reedfolk/models/tide_medium.qb"
+              ],
+              "count": 7,
+              "size": [
+                0.15,
+                0.34
+              ],
+              "motion": "sway",
+              "speed": 1
+            },
+            {
+              "models": [
+                "/reedfolk/models/opal_large.qb",
+                "/reedfolk/models/opal_medium.qb",
+                "/reedfolk/models/azurite.qb"
+              ],
+              "count": 4,
+              "size": [
+                0.09,
+                0.18
+              ],
+              "glow": 0.21
+            },
+            {
+              "models": [
+                "/stonehearth_ace/entities/aquatic/fish_carp/fish_carp.qb",
+                "/stonehearth_ace/entities/aquatic/fish_trout/fish_trout.qb",
+                "/stonehearth_ace/entities/aquatic/fish_silver/fish_silver.qb",
+                "/stonehearth_ace/entities/aquatic/fish_salmon/fish_salmon.qb",
+                "/stonehearth_ace/entities/aquatic/fish_big/fish_big.qb"
+              ],
+              "count": 3,
+              "size": [
+                0.145,
+                0.207
+              ],
+              "motion": "swim",
+              "speed": 1.17,
+              "altitude": [
+                0.23,
+                0.82
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/sea_turtle/sea_turtle.qb"
+              ],
+              "count": 1,
+              "size": [
+                0.162,
+                0.186
+              ],
+              "motion": "swim",
+              "speed": 0.49,
+              "altitude": [
+                0.25,
+                0.64
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/crab/crab.qb"
+              ],
+              "count": 2,
+              "size": [
+                0.097,
+                0.133
+              ],
+              "motion": "patrol",
+              "speed": 0.52
+            },
+            {
+              "models": [
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/water_lily_pad/water_lily_pad_3.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/water_lily_pad/water_lily_pad_4.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/water_lily_pink/water_lily_pink_4.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/water_lily_purple/water_lily_purple_4.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/water_lily_white/water_lily_white_4.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/water_lily_yellow/water_lily_yellow_4.qb"
+              ],
+              "count": 4,
+              "size": [
+                0.128,
+                0.18
+              ],
+              "motion": "sway",
+              "speed": 0.36,
+              "altitude": [
+                0.964,
+                0.994
+              ]
+            }
+          ]
+        },
+        {
+          "name": "沼泽",
+          "weight": 1,
+          "bed": {
+            "height": 0.15,
+            "relief": 0.14,
+            "colors": [
+              [
+                67,
+                56,
+                42
+              ],
+              [
+                82,
+                74,
+                50
+              ]
+            ],
+            "profile": [
+              [
+                85,
+                67,
+                173,
+                135,
+                193
+              ],
+              [
+                119,
+                81,
+                174,
+                84,
+                60
+              ],
+              [
+                198,
+                66,
+                55,
+                85,
+                22
+              ],
+              [
+                93,
+                34,
+                51,
+                65,
+                37
+              ],
+              [
+                96,
+                53,
+                80,
+                136,
+                238
+              ]
+            ]
+          },
+          "layers": [
+            {
+              "models": [
+                "/reedfolk/models/root_3.qb",
+                "/reedfolk/models/root_4.qb",
+                "/stonehearth_ace/entities/boulders/small_forest_boulder/small_forest_boulder_1_mossy.qb",
+                "/reedfolk/models/cap_cluster.qb",
+                "/reedfolk/models/cap_3.qb",
+                "/reedfolk/models/cap_4.qb"
+              ],
+              "count": 5,
+              "size": [
+                0.1,
+                0.23
+              ]
+            },
+            {
+              "models": [
+                "/stonehearth_ace/entities/plants/bog_myrtle_plant/bog_myrtle_plant.qb",
+                "/stonehearth_ace/entities/algae/brown_algae/brown_algae.qb",
+                "/stonehearth_ace/entities/algae/brown_large_algae/brown_large_algae.qb",
+                "/stonehearth_ace/entities/algae/brown_medium_algae/brown_medium_algae.qb",
+                "/stonehearth_ace/entities/algae/brown_small_algae/brown_small_algae.qb",
+                "/archipelago_biome/entities/beach/seaweed/seaweed.qb",
+                "/archipelago_biome/entities/beach/seaweed/seaweed2.qb"
+              ],
+              "count": 7,
+              "size": [
+                0.15,
+                0.34
+              ],
+              "motion": "sway",
+              "speed": 1
+            },
+            {
+              "models": [
+                "/reedfolk/models/rose_small.qb",
+                "/reedfolk/models/blushroot.qb",
+                "/reedfolk/models/starfern.qb"
+              ],
+              "count": 4,
+              "size": [
+                0.09,
+                0.18
+              ],
+              "glow": 0.08
+            },
+            {
+              "models": [
+                "/stonehearth_ace/entities/aquatic/fish_catfish/fish_catfish.qb",
+                "/stonehearth_ace/entities/aquatic/fish_dark/fish_dark.qb",
+                "/stonehearth_ace/entities/aquatic/fish_long/fish_long.qb",
+                "/stonehearth_ace/entities/aquatic/fish_carp/fish_carp.qb"
+              ],
+              "count": 3,
+              "size": [
+                0.145,
+                0.207
+              ],
+              "motion": "swim",
+              "speed": 1.17,
+              "altitude": [
+                0.23,
+                0.82
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/sea_turtle/sea_turtle.qb"
+              ],
+              "count": 1,
+              "size": [
+                0.162,
+                0.186
+              ],
+              "motion": "swim",
+              "speed": 0.49,
+              "altitude": [
+                0.25,
+                0.64
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/crab/crab.qb"
+              ],
+              "count": 2,
+              "size": [
+                0.097,
+                0.133
+              ],
+              "motion": "patrol",
+              "speed": 0.52
+            }
+          ]
+        },
+        {
+          "name": "溶洞",
+          "weight": 1,
+          "bed": {
+            "height": 0.11,
+            "relief": 0.14,
+            "colors": [
+              [
+                50,
+                52,
+                80
+              ],
+              [
+                112,
+                110,
+                148
+              ]
+            ],
+            "profile": [
+              [
+                215,
+                254,
+                205,
+                171,
+                215
+              ],
+              [
+                207,
+                71,
+                34,
+                93,
+                239
+              ],
+              [
+                152,
+                52,
+                26,
+                34,
+                99
+              ],
+              [
+                82,
+                58,
+                32,
+                79,
+                129
+              ],
+              [
+                122,
+                88,
+                91,
+                141,
+                157
+              ]
+            ]
+          },
+          "layers": [
+            {
+              "models": [
+                "/stonehearth_ace/entities/boulders/small_forest_boulder/small_forest_boulder_1_mossy.qb",
+                "/reedfolk/models/root_3.qb",
+                "/reedfolk/models/root_4.qb",
+                "/reedfolk/models/cap_cluster.qb",
+                "/reedfolk/models/cap_3.qb",
+                "/reedfolk/models/cap_4.qb"
+              ],
+              "count": 5,
+              "size": [
+                0.1,
+                0.23
+              ]
+            },
+            {
+              "models": [
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/algae_green/algae_green_4.qb",
+                "/stonehearth_ace/data/herbalist_planters/crops/water_planter/algae_brown/algae_brown_4.qb",
+                "/reedfolk/models/tide_small.qb",
+                "/reedfolk/models/starfern.qb"
+              ],
+              "count": 7,
+              "size": [
+                0.15,
+                0.34
+              ],
+              "motion": "sway",
+              "speed": 1
+            },
+            {
+              "models": [
+                "/reedfolk/models/opal_large.qb",
+                "/reedfolk/models/opal_medium.qb",
+                "/reedfolk/models/opal_small.qb",
+                "/reedfolk/models/rose_medium.qb",
+                "/reedfolk/models/azurite.qb",
+                "/reedfolk/models/duskshard.qb",
+                "/reedfolk/models/pyrite.qb"
+              ],
+              "count": 4,
+              "size": [
+                0.09,
+                0.18
+              ],
+              "glow": 0.84
+            },
+            {
+              "models": [
+                "/stonehearth_ace/entities/aquatic/fish_silver/fish_silver.qb",
+                "/stonehearth_ace/entities/aquatic/fish_long/fish_long.qb",
+                "/stonehearth_ace/entities/aquatic/fish_dark/fish_dark.qb",
+                "/stonehearth_ace/entities/aquatic/fish_catfish/fish_catfish.qb"
+              ],
+              "count": 3,
+              "size": [
+                0.145,
+                0.207
+              ],
+              "motion": "swim",
+              "speed": 1.17,
+              "altitude": [
+                0.23,
+                0.82
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/sea_turtle/sea_turtle.qb"
+              ],
+              "count": 1,
+              "size": [
+                0.162,
+                0.186
+              ],
+              "motion": "swim",
+              "speed": 0.49,
+              "altitude": [
+                0.25,
+                0.64
+              ]
+            },
+            {
+              "models": [
+                "/archipelago_biome/entities/critters/crab/crab.qb"
+              ],
+              "count": 2,
+              "size": [
+                0.097,
+                0.133
+              ],
+              "motion": "patrol",
+              "speed": 0.52
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

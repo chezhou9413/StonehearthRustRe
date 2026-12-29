@@ -15,6 +15,7 @@ pub struct Catalog {
     pub research: BTreeMap<String, Research>,
     pub native: BTreeMap<String, BTreeSet<String>>,
     pub fishing: BTreeMap<String, Fishing>,
+    pub angling: Option<Angling>,
     pub aquatic: Vec<Aquatic>,
     pub vines: BTreeMap<String, crate::vanilla::landmarks::Vine>,
     pub gathering: Option<Gathering>,
@@ -146,7 +147,17 @@ pub struct Discovery {
 
 pub type Pools = BTreeMap<String, BTreeMap<String, Vec<Pool>>>;
 
-//水量档位依次为最低、较低和丰富，模型依次为岸上的支架与水中的笼体。
+//按抛竿、等待、收线的顺序提供各骨架的动作路径，首尾时长以毫秒计。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Angling {
+    pub male: [String; 3],
+    pub female: [String; 3],
+    pub rabbit: [String; 3],
+    pub phases_ms: [u16; 2],
+}
+
+//水量档位依次为最低、较低和丰富。鱼笼提供桩与笼模型，岸边家具可选浮标。
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fishing {
@@ -155,10 +166,23 @@ pub struct Fishing {
     pub hours: [u16; 2],
     pub seconds: u16,
     pub volumes: [u32; 3],
-    pub models: [String; 2],
+    #[serde(default)]
+    pub bank_radius: u8,
+    #[serde(default)]
+    pub rod: bool,
+    #[serde(default)]
+    pub models: Vec<String>,
     pub scale: u16,
     pub harvest: Pools,
+    #[serde(default)]
     pub capture: Pools,
+    #[serde(default)]
+    pub lures: Vec<String>,
+}
+
+impl Fishing {
+    //游戏内每秒对应 9 毫秒模拟时间，校验动作和实际派工使用相同的时间单位。
+    pub fn duration_ms(&self) -> u32 { u32::from(self.seconds) * 9 }
 }
 
 //每个产物组独立抽取次数，再按水量筛选权重。
@@ -175,6 +199,13 @@ pub struct Pool {
 pub struct Catch {
     pub uri: String,
     pub weight: u16,
+    //每级一组权重和经验，超出表长后继续使用末档。
+    #[serde(default)]
+    pub levels: Vec<[u16; 2]>,
+    #[serde(default)]
+    pub lure_weights: Vec<u8>,
+    #[serde(default)]
+    pub max_limit: u16,
     pub minimum: u32,
     pub count: u8,
     #[serde(default)]
@@ -267,23 +298,41 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
         for (biome, keys) in data.native {
             out.native.entry(biome).or_default().extend(keys);
         }
+        if let Some(clips) = data.angling {
+            if out.angling.is_some() || clips.phases_ms.contains(&0)
+                || clips.male.iter().chain(&clips.female).chain(&clips.rabbit).any(|p| !p.ends_with(".json") || !vfs.contains_file(p)) {
+                return Err(error("angling", "重复的垂钓动作、时长为零或找不到动画文件"));
+            }
+            out.angling = Some(clips);
+        }
         for (id, f) in &mut data.fishing {
+            let valid_site = if f.bank_radius == 0 {
+                !f.rod && items.find(id).is_none() && f.models.len() == 2
+            } else {
+                f.bank_radius <= 8 && furniture(id) && f.models.len() <= usize::from(f.rod)
+            };
             if !keys.insert(id.clone()) || id.split_once(':').is_none_or(|(ns, _)| ns != package.namespace)
-                || items.find(id).is_some() || !(1..=32).contains(&f.radius) || !f.volumes.is_sorted()
+                || !valid_site || !(1..=32).contains(&f.radius) || !f.volumes.is_sorted()
                 || f.hours[0] == 0 || f.seconds == 0 || f.job.is_empty() || f.scale == 0
+                || f.lures.len() > 12 || f.lures.iter().any(String::is_empty)
+                || (!f.lures.is_empty() && (!f.rod || !f.capture.is_empty()))
                 || f.models.iter().any(|v| !model(v)) {
                 return Err(error(id, lang::tr("assets.activities.ineffective_identification_range_timing_model")));
             }
-            for pools in [&mut f.capture, &mut f.harvest] {
+            for pools in std::iter::once(&mut f.harvest).chain(f.lures.is_empty().then_some(&mut f.capture)) {
                 if !pools.contains_key("*") || pools.values().any(|s| !s.contains_key("*")) {
                     return Err(error(id, lang::tr("assets.activities.lack_default_group_seasonal_catch")));
                 }
                 for group in pools.values_mut().flat_map(|s| s.values_mut()).flatten() {
-                    if !group.rolls.is_sorted() || group.entries.is_empty() {
+                    if !group.rolls.is_sorted() || !(1..=512).contains(&group.entries.len()) {
                         return Err(error(id, lang::tr("assets.activities.invalid_number_catches_list_candidates")));
                     }
                     for row in &mut group.entries {
-                        if row.item.is_some() || row.count == 0 { return Err(error(id, lang::tr("assets.activities.catch_entry_invalid"))); }
+                        if row.item.is_some() || row.count == 0 || row.levels.len() > 255
+                            || (!row.lure_weights.is_empty() && row.lure_weights.len() != f.lures.len())
+                            || row.lure_weights.iter().any(|&n| n > 100) || (row.max_limit > 0 && row.uri.is_empty()) {
+                            return Err(error(id, lang::tr("assets.activities.catch_entry_invalid")));
+                        }
                         if !row.uri.is_empty() {
                             row.item = Some(items.find(&row.uri).ok_or_else(|| error(&row.uri, lang::tr("assets.activities.unregistered_fishing_items")))?);
                         }
@@ -292,6 +341,12 @@ pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry, items: &ResourceCatalog
             }
         }
         out.fishing.extend(data.fishing);
+    }
+    for (id, f) in &out.fishing {
+        if f.rod && out.angling.as_ref().is_none_or(|a|
+            f.duration_ms() <= a.phases_ms.iter().copied().map(u32::from).sum::<u32>()) {
+            return Err(AssetError::Definition(format!("{id} 缺少 angling 动作，或垂钓时间短于抛竿和收线时长")));
+        }
     }
     Ok(out)
 }

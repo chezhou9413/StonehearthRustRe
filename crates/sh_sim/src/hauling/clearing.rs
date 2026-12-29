@@ -16,9 +16,13 @@ impl GameWorld {
             (inside(node.cell) && !node.uproot && !node.clear_permanently && node.can_clear(owner)).then_some(i)
         }).collect();
         let items = self.dropped_items.iter().enumerate().filter_map(|(i, item)| {
-            if !inside(item.cell) || item.reserved_by.is_some() { return None; }
-            let slot = &self.stockpile_slots[item.stored_slot?];
-            (slot.occupied_by == Some(item.id) && slot.reserved_by.is_none() && self.drop_owner(item) == Some(owner)).then_some(i)
+            if !inside(item.cell) || item.reserved_by.is_some() || self.drop_owner(item) != Some(owner)
+                || item.loot_requested_by.is_some_and(|player| player != owner) { return None; }
+            if let Some(index) = item.stored_slot {
+                let slot = &self.stockpile_slots[index];
+                if slot.occupied_by != Some(item.id) || slot.reserved_by.is_some() { return None; }
+            }
+            Some(i)
         }).collect();
         (nodes, items)
     }

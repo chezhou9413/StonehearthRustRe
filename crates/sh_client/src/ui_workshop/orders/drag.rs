@@ -14,7 +14,7 @@ pub(super) fn emit_queue_op(job: JobId, owner: u8, orders: &[&CraftOrder], op: C
         CraftQueueOp::PlaceAt { order, target } => order != target && present(*order) && present(*target),
         CraftQueueOp::SetPaused { order, paused } => orders.iter().any(|o|
             o.id == *order && o.owner == owner && o.paused != *paused && !o.awaiting_final_pickup()),
-        CraftQueueOp::TogglePause => true,
+        CraftQueueOp::TogglePause | CraftQueueOp::SetGroupPaused { .. } => true,
     };
     if !valid || actions.craft_queue_action.is_some() { return false; }
     actions.craft_queue_action = Some((job, op));
@@ -176,7 +176,8 @@ pub(super) fn preview(
     spacing: f32,
     trash_rect: Option<Rect>,
 ) -> Option<Preview> {
-    let sorting_here = state.sorting.as_ref().is_some_and(|d| d.strip == trash_rect.is_some());
+    let sorting_here = state.sorting.as_ref().is_some_and(|d|
+        d.strip == trash_rect.is_some() && orders.iter().any(|o| o.id == d.order_id));
     if !sorting_here {
         return None;
     }

@@ -336,7 +336,9 @@ fn banner(
     let zoom = scale * pulse(age);
     let alert = b.is_alert();
     let y = if above { 150.0 } else { 274.0 };
-    let top = screen.right_top() + vec2(-598.0, y) * scale;
+    //同时出现两条通知时，上方的警报给日期和反馈按钮留出位置。
+    let inset = if above { (screen.width() - 598.0 * scale).clamp(0.0, 125.0) } else { 0.0 };
+    let top = screen.right_top() + vec2(-598.0, y) * scale - vec2(inset, 0.0);
     let area = Rect::from_min_size(top - vec2(0.0, 25.0) * scale, vec2(587.0, 117.0) * scale);
     egui::Area::new(Id::new(("sh_notice", b.id))).order(Order::Background)
         .fixed_pos(area.min).default_size(area.size()).constrain(false).movable(false).fade_in(false)

@@ -84,7 +84,7 @@ impl GameWorld {
         true
     }
 
-    //更换畜种或撤销围栏时放归原动物，保留幼畜成长和剪毛后的恢复进度。
+    //更换畜种或撤销围栏时先转入同类牧场，只有无处安置的动物才放归。
     pub fn release_pasture_livestock(&mut self, pasture_id: u32) {
         let Some(owner) = self.pasture_zones.iter().find(|p| p.id == pasture_id).map(|p| p.owner) else { return };
         //先取消旧围栏的领养、屠宰和送料，释放动物及物资预约。
@@ -98,6 +98,7 @@ impl GameWorld {
             };
             if affected { self.stop_work(i); }
         }
+        self.rehome_livestock(owner, pasture_id);
         self.free_livestock(owner, |a| a.pasture_id == pasture_id);
     }
 
@@ -125,7 +126,7 @@ impl GameWorld {
                 pos: a.pos,
                 yaw: a.yaw,
                 wander_target: a.pos,
-                pet_of: None,
+                pet_combat: None, pet_of: None, summoned_by: None,
                 identity: None,
                 pet: None,
                 handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,

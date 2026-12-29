@@ -223,7 +223,7 @@ impl RunningState {
         match self.tool {
             ToolMode::Select | ToolMode::PlaceCampBanner | ToolMode::PartyDefend | ToolMode::PartyAttack
             | ToolMode::PartyMove | ToolMode::Teleport(_) | ToolMode::SignalPing => "default",
-            ToolMode::Harvest => "harvest",
+            ToolMode::Harvest | ToolMode::Hunt => "harvest",
             ToolMode::Forage => "terrain",
             ToolMode::MineTunnel | ToolMode::MineCustom => "mine",
             ToolMode::LootItem => "loot",

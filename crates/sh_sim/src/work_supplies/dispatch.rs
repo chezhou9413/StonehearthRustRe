@@ -63,32 +63,39 @@ pub(super) fn order_goals(
 }
 
 //备料后优先回到计划工位，台面已有物品时只能使用原工位。
+//同时返回“有没有连通但缺燃料的工位”，供界面区分缺燃料和真的走不到。
 pub(super) fn workbench(
     world: &GameWorld, owner: u8, order: Option<&CraftOrder>, rec: &ResolvedRecipe, start: IVec3,
     plan: Option<&super::BenchPlan>, preferred: Option<Vec3>,
-) -> Option<BenchChoice> {
+) -> (Option<BenchChoice>, bool) {
     let Some(req) = &rec.workshop_uri else {
         //备料前尚无台面，出发格旁能否站人不能决定整片区域能否手工制作。
         let cell = if let Some(batch) = order.filter(|o| o.on_bench()) {
-            let cell = batch.supply_cell?;
+            let Some(cell) = batch.supply_cell else { return (None, false); };
             if !super::placement::temporary_site(world, cell)
-                || !world.topology.any_connected(start, &super::placement::temporary_stands(world, cell)) { return None; }
+                || !world.topology.any_connected(start, &super::placement::temporary_stands(world, cell)) { return (None, false); }
             cell
         } else {
-            if world.topology.region_of(start) == 0 { return None; }
+            if world.topology.region_of(start) == 0 { return (None, false); }
             start
         };
         let center = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-        return Some(BenchChoice { id: None, pos: center, load: BenchLoad::Free });
+        return (Some(BenchChoice { id: None, pos: center, load: BenchLoad::Free }), false);
     };
     let mut best = None;
+    let mut dry_reachable = false;
     let mut rank = (BenchLoad::Busy, true, i32::MAX, u32::MAX);
-    let fixed = order.filter(|o| o.on_bench());
+    let fixed = order.filter(|o| o.requested_bench.is_some() || o.on_bench());
     for f in world.workshop_fixtures(owner, req) {
-        if fixed.is_some_and(|o| o.bench_id != Some(f.id)) { continue; }
-        if fixed.is_none_or(|o| o.products.is_empty()) && !f.has_fuel(&world.resources) { continue; }
+        if fixed.is_some_and(|o| o.station() != Some(f.id)) { continue; }
+        if fixed.is_none_or(|o| o.products.is_empty()) && !f.has_fuel(&world.resources) {
+            if !dry_reachable && world.topology.any_connected(start, &bench_goals(world, f, None).0) {
+                dry_reachable = true;
+            }
+            continue;
+        }
         //短时寻路冷却只挡新领料。带料工匠优先换台，仍连通却暂无空台时保留整批原料等候。
-        let cooling = fixed.is_none() && world.bench_cooling(f.id);
+        let cooling = !fixed.is_some_and(CraftOrder::on_bench) && world.bench_cooling(f.id);
         if cooling && !(preferred.is_some() && order.is_some_and(CraftOrder::carrying_inputs)) { continue; }
         let load = if cooling || f.reserved_by.is_some() {
             BenchLoad::Busy
@@ -107,7 +114,7 @@ pub(super) fn workbench(
             rank = score;
         }
     }
-    best
+    (best, dry_reachable)
 }
 
 impl GameWorld {
@@ -128,11 +135,10 @@ impl GameWorld {
             .find(|o| o.bench_id == Some(id) && o.on_bench())
     }
 
-    //条目从前往工位开始独占该台，离开时留有材料或产品的工位仍属于原订单。
+    //指定设备的订单从下单时独占工位，其余订单从备齐原料后开始独占。
     pub(crate) fn bench_claim(&self, id: u32, current: Option<u32>) -> Option<&CraftOrder> {
         self.workshops.iter().flat_map(|q| &q.orders).find(|o|
-            o.bench_id == Some(id) && Some(o.id) != current
-                && (o.assigned_to.is_some() || o.on_bench()))
+            o.station() == Some(id) && Some(o.id) != current)
     }
 
     //检查本城能否接手原工位。成品可以由低级工匠代收，未完成的配方仍需达到等级。
@@ -146,7 +152,7 @@ impl GameWorld {
                 && c.working_for.is_none() && !self.on_expedition(c)
                 && self.job_work(c).groups.has(TaskGroupMask::CRAFTING)
                 && self.departure_cell(i).is_some_and(|start|
-                    workbench(self, c.owner, Some(order), rec, start, None, None).is_some())
+                    workbench(self, c.owner, Some(order), rec, start, None, None).0.is_some())
         })
     }
 
@@ -169,10 +175,10 @@ impl GameWorld {
         let queue = &self.workshops[rec.job.index()];
         let mut running = queue.family(order.id).filter(|o| o.assigned_to.is_some() || o.on_bench());
         let Some(first) = running.next() else {
-            if order.paused { return (lang::tr("sim.work_supplies.list_suspended_will_continue_produced").into(), false); }
+            if queue.order_paused(order) { return (lang::tr("sim.work_supplies.list_suspended_will_continue_produced").into(), false); }
             return self.batch_status(order, rec, stock);
         };
-        let prefix = if order.paused { lang::tr("sim.work_supplies.list_suspended_new_batch_being") } else { "" };
+        let prefix = if queue.order_paused(order) { lang::tr("sim.work_supplies.list_suspended_new_batch_being") } else { "" };
         let Some(second) = running.next() else {
             let (mut status, blocked) = self.batch_status(first, rec, stock);
             status.insert_str(0, prefix);
@@ -191,7 +197,7 @@ impl GameWorld {
     }
 
     //暂停、等待空闲工位和库存达标都无需显示警告。
-    fn batch_status(&self, order: &CraftOrder, rec: &ResolvedRecipe, stock: &super::WorkshopStock) -> (String, bool) {
+    pub fn batch_status(&self, order: &CraftOrder, rec: &ResolvedRecipe, stock: &super::WorkshopStock) -> (String, bool) {
         if let Some((_, until)) = order.unattended_period() {
             if order.seasonal_pause() { return (lang::tr("sim.work_supplies.s_closed_during_season_s").into(), false); }
             let left = super::search::minutes_left(self, until);
@@ -208,7 +214,7 @@ impl GameWorld {
         }
         let owner = order.owner;
         let received = order.supplies.len();
-        let needed: u32 = rec.ingredients.iter().filter(|ing| !ing.currency).map(|ing| ing.amount).sum();
+        let needed: u32 = if self.waive_materials(owner, Some(order)) { 0 } else { rec.ingredients.iter().filter(|ing| !ing.currency).map(|ing| ing.amount).sum() };
         let paused = self.workshops[rec.job.index()].paused(owner) || !self.town(owner).work_enabled.job;
         if order.assigned_to.is_none() && !paused && !self.town(owner).town_alert
             && let Some(IngredientWait::Searching { deadline, .. }) = order.ingredient_wait
@@ -217,6 +223,7 @@ impl GameWorld {
                 .then_some(stock);
             let reason = match self.craft_access(owner, rec, Some(order), materials) {
                 Access::NoBench => Some(lang::tr("sim.work_supplies.craftsmen_t_reach_their_original").to_owned()),
+                Access::NoFuel => Some(lang::tr("ui.hud.fuel_shortage").to_owned()),
                 Access::NoSupply => Some(lang::tr("sim.work_supplies.lack_available_materials_original_workplace").to_owned()),
                 Access::Blocked(lack) => Some(lang::trf("sim.work_supplies.i_t_get", &[format_args!("{}", rec.ingredients[lack.row].label), format_args!("{}", lack.shortage)])),
                 Access::Ready | Access::NoWorker | Access::Preparing | Access::Busy => None,
@@ -282,8 +289,11 @@ impl GameWorld {
             }
         }
         //搬运预约已从可领库存扣除，入库前只提示等待，不把同一件货再次派给工匠。
-        let missing = self.ingredient_shortages(owner, &rec.ingredients, Some(order), stock.including_transit(self));
-        let waiting = missing.iter().all(|&n| n == 0)
+        let waived = self.waive_materials(owner, Some(order));
+        let missing = if waived { Vec::new() } else {
+            self.ingredient_shortages(owner, &rec.ingredients, Some(order), stock.including_transit(self))
+        };
+        let waiting = !waived && missing.iter().all(|&n| n == 0)
             && self.ingredient_shortages(owner, &rec.ingredients, Some(order), &stock.totals).iter().any(|&n| n > 0);
         if !waiting && order.ingredient_wait == Some(IngredientWait::Stuck) {
             return (lang::tr("sim.work_supplies.accessible_raw_materials_were_found").into(), true);
@@ -331,6 +341,7 @@ impl GameWorld {
             Access::Busy => (lang::tr("sim.work_supplies.workspace_occupied_waiting_free_time").into(), false),
             Access::NoWorker => (lang::tr("sim.work_supplies.trades_craftsmen_who_temporarily_unable").into(), true),
             Access::NoBench => (lang::tr("sim.work_supplies.i_t_reach_position").into(), true),
+            Access::NoFuel => (lang::tr("ui.hud.fuel_shortage").into(), true),
             Access::NoSupply => (lang::tr("sim.work_supplies.unable_collect_raw_materials_check").into(), true),
             Access::Blocked(lack) => (lang::trf("sim.work_supplies.s_inventory_s_still_stock", &[format_args!("{}", rec.ingredients[lack.row].label), format_args!("{}", lack.shortage)]), true),
         }

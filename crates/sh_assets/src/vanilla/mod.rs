@@ -107,14 +107,14 @@ pub use crops_ecology::{
 };
 pub use trapping::TrappingConfigDef;
 pub use items::{
-    ConsumableHealSpec, EquipmentSpec, FoodSpec, FurnitureSpec, ItemMeta, SiegeGizmoSpec,
+    ConsumableHealSpec, DrinkSpec, EquipmentSpec, FoodSpec, FurnitureSpec, ItemMeta, SiegeGizmoSpec,
     StorageSpec,
 };
 pub use jobs::{JobCatalog, JobPerkDef, TaskGroupMask, VanillaJobDef};
 pub use materials::{MaterialMask, MaterialRegistry, StockpileFilterCategory, StockpileFilterGroup};
 pub use monsters_gm::{
-    GmArcDef, GmCampaignDef, GmEncounterDef, MonsterTuningDef, MonstersAndGmCatalog,
-    ShopEncounterDef,
+    GmArcDef, GmCampaignDef, GmEncounterDef, ModCritterDef, ModMonsterDef, ModUnitDef,
+    MonsterTuningDef, MonstersAndGmCatalog, ShopEncounterDef,
 };
 pub use recipes::{RecipeCatalog, RecipeId, RecipeIngredientMatcher, VanillaIngredient, VanillaRecipeDef};
 pub use traits_thoughts::{ThoughtId, TraitsAndThoughtsCatalog, VanillaThoughtDef, VanillaTraitDef};
@@ -209,6 +209,15 @@ impl VanillaData {
         let (town_trials, celebrations) = town_trials::load(&monsters_gm, &ecology, &reader, &jobs, &constants, crops)?;
         let races = races::load(vfs, registry, &jobs)?;
         let kingdoms = kingdoms::load(vfs, registry, resources, &ecology, &jobs, &town_trials, &materials, &traits_thoughts, &mut seeds, &races)?;
+        //配方目录比自定义王国先编译，此时再核对王国标识及其基础职业表。
+        for recipe in &recipes.recipes {
+            let Some(id) = &recipe.required_kingdom else { continue };
+            let slot = kingdoms.iter().find(|k| k.id == *id).map(|k| k.base)
+                .or_else(|| ecology.kingdoms.iter().find(|k| k.kingdom_uri == *id).map(|k| k.kingdom_idx));
+            if slot.is_none_or(|n| recipe.kingdom_mask & (1 << n) == 0) {
+                return Err(crate::error::AssetError::Definition(format!("配方 {} 不在王国 {id} 的职业表中", recipe.full_id)));
+            }
+        }
         let tribute = goblin_tribute::Rules::load(&monsters_gm, &reader, &materials)?;
         let hestia = hestia::Rules::load(&reader)?;
         let visits = visits::Visits::load(&reader)?;

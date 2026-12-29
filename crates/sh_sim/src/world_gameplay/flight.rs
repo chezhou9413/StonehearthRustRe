@@ -34,7 +34,7 @@ impl GameWorld {
             let from = origin(spec, c.pos, c.yaw);
             let pos = target + Vec3::Y * spec.height;
             let id = launch(&mut self.next_entity_id, &mut self.events, from, self.sim_time);
-            self.events.push(SimEvent::FlightEnd { id, kind: spec.kind, contact: true,
+            self.events.push(SimEvent::FlightEnd { id, kind: spec.kind, contact: true, stuck: None,
                 launched_at: self.sim_time, from, from_at: self.sim_time, pos,
                 at: self.sim_time + from.distance(pos) / spec.speed });
         }
@@ -111,6 +111,81 @@ pub(super) fn aim(spec: FlightSpec, start: Vec3, feet: Vec3) -> ([f32; 3], Fligh
     (velocity.to_array(), FlightDefense { remaining, response: Response::Incoming })
 }
 
+//求解发射速度和接触预告，提前量只在发射时估算两次。
+pub(super) fn aim_at(spec: FlightSpec, start: Vec3, feet: Vec3, velocity: Vec3) -> ([f32; 3], FlightDefense) {
+    use sh_assets::modifiers::Trajectory;
+    let solve = |p| match spec.rules.mode {
+        Trajectory::Tracking | Trajectory::Direct => aim(spec, start, p),
+        Trajectory::Low => lob(spec, start, p + Vec3::Y * spec.height, spec.rules.gravity),
+        Trajectory::High => lob_high_arc(start, p + Vec3::Y * spec.height, spec.rules.angle_deg, spec.rules.gravity),
+    };
+    let mut out = solve(feet);
+    if spec.rules.lead && velocity != Vec3::ZERO {
+        for _ in 0..2 { out = solve(feet + velocity * out.1.remaining); }
+    }
+    out
+}
+
+//朝目标身体点抛射：取低弧解；超出射程时按 45° 极限角尽力抛出，落点自然打空。
+//target 已包含受击高度偏移（脚底 + spec.height）。
+pub(super) fn lob(spec: FlightSpec, start: Vec3, target: Vec3, gravity: f32) -> ([f32; 3], FlightDefense) {
+    let delta = target - start;
+    let flat = Vec3::new(delta.x, 0.0, delta.z);
+    let d = flat.length();
+    let v = spec.speed;
+    if v <= 0.0 {
+        return ([0.0; 3], FlightDefense { remaining: 0.0, response: Response::Incoming });
+    }
+    let g = gravity.max(0.001);
+    if d <= 1e-3 {
+        let len = delta.length();
+        let velocity = if len > 1e-4 { delta / len * v } else { Vec3::Y * v };
+        return (velocity.to_array(), FlightDefense { remaining: len / v, response: Response::Incoming });
+    }
+    let v2 = v * v;
+    let disc = v2 * v2 - g * (g * d * d + 2.0 * delta.y * v2);
+    let (sin, cos) = if disc >= 0.0 {
+        let tan = (v2 - disc.sqrt()) / (g * d);
+        let cos = 1.0 / (1.0 + tan * tan).sqrt();
+        (tan * cos, cos)
+    } else {
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        (c, c)
+    };
+    let dir = flat / d;
+    let velocity = dir * (v * cos) + Vec3::Y * (v * sin);
+    let remaining = d / (v * cos).max(1e-4);
+    (velocity.to_array(), FlightDefense { remaining, response: Response::Incoming })
+}
+
+//投石式高抛弹道：固定仰角，按落点反解初速，箭矢先冲上高空再砸到目标点。
+//目标比起点高过这个仰角能到达的坡度时自动抬高仰角，始终保证有实数初速。
+pub(super) fn lob_high_arc(start: Vec3, target: Vec3, angle_deg: f32, gravity: f32) -> ([f32; 3], FlightDefense) {
+    let delta = target - start;
+    let flat = Vec3::new(delta.x, 0.0, delta.z);
+    let d = flat.length();
+    let g = gravity.max(0.001);
+    if d <= 1e-3 {
+        let rise = delta.y.max(0.0);
+        let vy = (2.0 * g * rise + 1.0).sqrt();
+        return ([0.0, vy, 0.0], FlightDefense { remaining: 2.0 * vy / g, response: Response::Incoming });
+    }
+    //默认取数据里的仰角；目标高于这个坡度时抬到刚够得着（多留 0.2 的余量），最高 83 度。
+    let tan = angle_deg.to_radians().tan().max(delta.y / d + 0.2).min(8.0);
+    let reach = d * tan - delta.y;
+    if reach <= 0.05 {
+        //坡度超过上限（几乎在头顶正上方的高处），竖直上抛兜底。
+        let vy = (2.0 * g * delta.y.max(0.0)).sqrt().max(1.0);
+        return ([0.0, vy, 0.0], FlightDefense { remaining: 2.0 * vy / g, response: Response::Incoming });
+    }
+    let cos = (1.0 + tan * tan).sqrt().recip();
+    let v = (g * d * d / (2.0 * cos * cos * reach)).sqrt();
+    let dir = flat / d;
+    let velocity = dir * (v * cos) + Vec3::Y * (v * tan * cos);
+    let remaining = d / (v * cos).max(1e-4);
+    (velocity.to_array(), FlightDefense { remaining, response: Response::Incoming })
+}
+
 impl GameWorld {
     //沿用出手时的预计时间。来袭者已经离场或由机关发射时，转向飞行物所在的位置。
     pub(super) fn advance_flight_defense(&mut self, shot: &mut CombatProjectile, dt: f32, clock_offset: f32) {
@@ -118,13 +193,21 @@ impl GameWorld {
         if matches!(guard.response, Response::None | Response::Deflected(_)) { return; }
         let (actor, source) = match shot.target {
             CombatTarget::Citizen(id) => {
-                let i = self.citizens.index_of(id).expect_text("sim.world_gameplay.s_confirmed_hearthlings_still_present");
+                //目标可能在本步命中结算中被移出（例如被别的伤害打死），此时不再有防御反应。
+                let Some(i) = self.citizens.index_of(id) else {
+                    guard.response = Response::None;
+                    return;
+                };
                 if self.citizens[i].is_incapacitated() { return; }
                 let from = self.hostiles.index_of(shot.shooter_id).map(|j| Vec3::from_array(self.hostiles[j].pos));
                 (Defender::Resident(i), from)
             }
             CombatTarget::Monster(id) => {
-                let j = self.hostiles.index_of(id).expect_text("sim.world_gameplay.we_have_confirmation_monster_still");
+                //抛物线箭矢击杀目标后怪物已从场上移除，飞行中的其它箭矢到这一步只清掉防御预告。
+                let Some(j) = self.hostiles.index_of(id) else {
+                    guard.response = Response::None;
+                    return;
+                };
                 if self.hostiles[j].hp <= 0.0 { return; }
                 let from = self.citizens.by_id(shot.shooter_id).map(|c| c.pos);
                 (Defender::Enemy(j), from)
@@ -151,6 +234,9 @@ impl GameWorld {
     pub(super) fn combat_target_position(&self, target: CombatTarget, truce: &[u32], from: Vec3) -> Option<Vec3> {
         match target {
             CombatTarget::Wildlife { id, .. } => self.hunt_position(id),
+            CombatTarget::Pet(id) => self.wild_critters.iter()
+                .find(|w| w.id == id && w.pet_combat.is_some_and(|p| p.hp > 0.0))
+                .map(|w| Vec3::from_array(w.pos)),
             CombatTarget::Siege(target) => self.siege_position(target),
             CombatTarget::Citizen(id) => self.citizens.by_id(id)
                 .filter(|c| !c.is_incapacitated()).map(|c| c.pos),
@@ -186,7 +272,7 @@ impl GameWorld {
                 let Some(root) = self.campaigns.titan.roots.iter_mut().find(|r| r.id == id) else { return };
                 (&mut root.hp, None)
             }
-            CombatTarget::Monster(_) | CombatTarget::Citizen(_) | CombatTarget::Wildlife { .. } => unreachable!("{}", lang::tr("sim.world_gameplay.target_demolition_must_camp_component")),
+            CombatTarget::Monster(_) | CombatTarget::Citizen(_) | CombatTarget::Wildlife { .. } | CombatTarget::Pet(_) => unreachable!("{}", lang::tr("sim.world_gameplay.target_demolition_must_camp_component")),
         };
         if *hp <= 0.0 { return; }
         *hp = (*hp - damage).max(0.0);
@@ -236,14 +322,39 @@ pub(super) fn time_contacts(events: &mut [SimEvent], at: f32) {
 }
 
 impl CombatProjectile {
-    //返回接触时刻和末段飞行用时，防御预告与画面使用同一段距离。
-    pub(super) fn finish(&self, events: &mut Vec<SimEvent>, pos: Vec3, now: f32, dt: f32, contact: bool) -> (f32, f32) {
+    //机关与技能弹矢记录开火方城镇；普通弓矢和敌军弹矢没有归属。
+    pub fn owner(&self) -> Option<u8> {
+        match self.attack {
+            crate::combat::ProjectileAttack::Gizmo { owner, .. } => Some(owner),
+            crate::combat::ProjectileAttack::Skill { owner, .. } => Some(owner),
+            _ => None,
+        }
+    }
+
+    //接触时刻和末段飞行用时，防御预告与画面使用同一段距离。
+    pub(super) fn arrival_time(&self, pos: Vec3, now: f32, dt: f32) -> (f32, f32) {
         let from = Vec3::from_array(self.pos);
         let speed = Vec3::from_array(self.vel).length();
         let travel = if speed > 0.0 { (from.distance(pos) / speed).min(dt) } else { 0.0 };
-        let at = now - (dt - travel);
+        (now - (dt - travel), travel)
+    }
+
+    //返回接触时刻和末段飞行用时，防御预告与画面使用同一段距离。
+    pub(super) fn finish(&self, events: &mut Vec<SimEvent>, pos: Vec3, now: f32, dt: f32, contact: bool) -> (f32, f32) {
+        let from = Vec3::from_array(self.pos);
+        let (at, travel) = self.arrival_time(pos, now, dt);
         events.push(SimEvent::FlightEnd {
-            id: self.id, kind: self.kind, contact, launched_at: self.launched_at, from, from_at: now - dt, pos, at,
+            id: self.id, kind: self.kind, contact, stuck: None, launched_at: self.launched_at, from, from_at: now - dt, pos, at,
+        });
+        (at, travel)
+    }
+
+    //穿透弹矢抛出后扎进地形：结束事件带插地标记，客户端据落点和末段方向保留箭模型。
+    pub(super) fn plant(&self, events: &mut Vec<SimEvent>, pos: Vec3, now: f32, dt: f32) -> (f32, f32) {
+        let from = Vec3::from_array(self.pos);
+        let (at, travel) = self.arrival_time(pos, now, dt);
+        events.push(SimEvent::FlightEnd {
+            id: self.id, kind: self.kind, contact: true, stuck: Some([self.rules.stick_seconds, self.rules.embed]), launched_at: self.launched_at, from, from_at: now - dt, pos, at,
         });
         (at, travel)
     }

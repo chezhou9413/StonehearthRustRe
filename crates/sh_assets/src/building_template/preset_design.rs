@@ -105,6 +105,7 @@ impl PresetDesign {
         let b = parse_point2_xz(val.get("p2")) + origin + IVec3::Y * base;
         self.plan.walls.push(Wall {
             a: a.min(b), b: a.max(b), normal: parse_ivec3(val.get("normal")),
+            view_normal: None,
             owner, peer: None, peer_side: None, free: id == owner, height: val["height"].as_i64().unwrap_or(5) as i32,
             brush: brush.into(), column: column.into(),
         });

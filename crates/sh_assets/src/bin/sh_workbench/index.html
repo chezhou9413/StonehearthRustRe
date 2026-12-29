@@ -1,0 +1,49 @@
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>石炉 · 模组数据工作台</title>
+</head>
+<body>
+<header>
+  <svg width="43" height="44" viewBox="0 0 42 44" role="img" aria-label="方块箱">
+    <path fill="#ffdc82" d="m1 11 20-10 20 10-20 10z"/>
+    <path fill="#eaa440" d="m1 13 19 10v20L1 33z"/>
+    <path fill="#b9742a" d="m22 23 19-10v20L22 43z"/>
+    <path fill="#253951" d="m6 8 3-2 20 10v10l-3 2V18zm9-4 3-2 20 10v10l-3 2V14zM5 21l10 5v3L5 24z"/>
+  </svg>
+  <div class="name"><h1>模组数据工作台</h1><span>石炉 Rust · 静态定义</span></div>
+  <div class="export"><label for="ns">补丁命名空间</label><input id="ns" value="my_balance" spellcheck="false" maxlength="48" autocomplete="off">
+    <button id="download" class="gold" disabled>导出 ZIP</button></div>
+</header>
+<main>
+  <nav aria-label="定义目录">
+    <div class="filters">
+      <input type="search" aria-label="搜索名称、标识或路径" id="query" placeholder="搜索中文名、URI 或文件路径">
+      <div class="pair"><select id="pack" aria-label="所属包"><option value="">全部来源</option></select>
+        <select id="kind" aria-label="定义类型"><option value="">所有类型</option></select></div>
+      <div class="pair"><span id="total" role="status"></span><label><input id="fold" type="checkbox" checked>合并款式</label></div>
+    </div>
+    <div id="results"></div>
+    <div class="pages"><button id="prev" aria-label="上一页">‹</button><span id="page"></span><button id="next" aria-label="下一页">›</button></div>
+    <button id="diagnose"></button>
+  </nav>
+  <section id="detail" aria-label="编辑定义" tabindex="-1">
+    <div id="heading"></div>
+    <div id="fields"></div>
+    <details id="raw"><summary>合并后的原始定义</summary><pre></pre></details>
+  </section>
+  <aside aria-label="补丁内容">
+    <div class="pair"><h2>修改记录 <small id="count"></small></h2><button id="undo" disabled>撤销上一步</button></div>
+    <p id="hint">选中左侧定义，修改中间的字段。这里只导出改动的内容。</p>
+    <div id="changes"></div>
+    <div id="error" role="alert"></div>
+    <section id="preview" hidden>
+      <h2>补丁预览</h2>
+      <select id="file" aria-label="选择输出文件"></select><pre id="diff"></pre>
+    </section>
+    <p class="note">只读取已启用的静态定义。DLL 的动态调整不会显示。导出包默认关闭，启用后生效。</p>
+  </aside>
+</main>
+<dialog id="issues"><form method="dialog"><div class="pair"><h2>加载诊断</h2><button autofocus>关闭</button></div></form><div id="issueList"></div></dialog>

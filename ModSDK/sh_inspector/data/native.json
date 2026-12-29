@@ -1,0 +1,88 @@
+[
+  {
+    "id": "sh_inspector:menu",
+    "target": "ui",
+    "panel": "window",
+    "method": "menu",
+    "label": "i18n(sh_inspector:bindings.menu)"
+  },
+  {
+    "id": "sh_inspector:citizen_view",
+    "target": "ui",
+    "panel": "citizen",
+    "visibility": "hidden",
+    "method": "citizen_panel",
+    "label": "i18n(sh_inspector:bindings.citizen)"
+  },
+  {
+    "id": "sh_inspector:hostile_view",
+    "target": "ui",
+    "panel": "hostile",
+    "visibility": "manual",
+    "method": "hostile_panel",
+    "label": "i18n(sh_inspector:bindings.hostile)"
+  },
+  {
+    "id": "sh_inspector:building_view",
+    "target": "ui",
+    "panel": "building",
+    "visibility": "manual",
+    "method": "building_panel",
+    "label": "i18n(sh_inspector:bindings.building)"
+  },
+  {
+    "id": "sh_inspector:furniture_view",
+    "target": "ui",
+    "panel": "furniture",
+    "visibility": "manual",
+    "method": "furniture_panel",
+    "label": "i18n(sh_inspector:bindings.furniture)"
+  },
+  {
+    "id": "sh_inspector:object_view",
+    "target": "ui",
+    "panel": "object",
+    "visibility": "manual",
+    "method": "object_panel",
+    "label": "i18n(sh_inspector:bindings.object)"
+  },
+  {
+    "id": "sh_inspector:apply",
+    "target": "action",
+    "method": "apply",
+    "remote": false,
+    "label": "i18n(sh_inspector:bindings.apply)"
+  },
+  {
+    "id": "sh_inspector:detail",
+    "target": "ui",
+    "method": "detail",
+    "label": "i18n(sh_inspector:bindings.menu)",
+    "panel": "inline",
+    "subject": "slot:equipment|slot:workshop_output|slot:storage_hover"
+  },
+  {
+    "id": "sh_inspector:character",
+    "target": "ui",
+    "method": "character",
+    "label": "i18n(sh_inspector:bindings.menu)",
+    "panel": "inline",
+    "subject": "slot:citizen_header|slot:morale"
+  },
+  {
+    "id": "sh_inspector:selection",
+    "target": "ui",
+    "method": "selection",
+    "label": "i18n(sh_inspector:bindings.menu)",
+    "panel": "inline",
+    "subject": "slot:selection"
+  },
+  {
+    "id": "sh_inspector:tools",
+    "target": "ui",
+    "method": "tools",
+    "label": "i18n(sh_inspector:bindings.menu)",
+    "panel": "inline",
+    "subject": "slot:developer"
+  }
+]

@@ -206,7 +206,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             growth_left: 0.0, wool_left: 0.0,
-            id, kind, pos, yaw: 0.0, wander_target: pos, pet_of: companion, identity, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
+            id, kind, pos, yaw: 0.0, wander_target: pos, pet_combat: None, pet_of: companion, summoned_by: None, identity, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
             pet: Some(crate::PetState::new(&self.resources, id, false)),
             idle_timer: 0.0, anim_time: 0.0, moving: false, path: Default::default(),
         });

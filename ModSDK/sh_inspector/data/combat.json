@@ -1,0 +1,22 @@
+{
+  "statuses": [
+    {
+      "id": "sh_inspector:swift",
+      "label": "i18n(sh_inspector:status.swift)",
+      "ticks": 200000,
+      "max_stacks": 1,
+      "resident": {
+        "speed": 2
+      }
+    },
+    {
+      "id": "sh_inspector:joy",
+      "label": "i18n(sh_inspector:status.joy)",
+      "ticks": 200000,
+      "max_stacks": 1,
+      "resident": {
+        "happiness": 30
+      }
+    }
+  ]
+}

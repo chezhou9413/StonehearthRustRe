@@ -6,6 +6,7 @@ use crate::CraftOrder;
 pub(super) struct WorkshopChanges {
     job: usize,
     paused: Vec<u8>,
+    paused_groups: [Vec<u8>; 2],
     len: usize,
     rows: Vec<(usize, CraftOrder)>,
     progress: Vec<(u32, f32)>,
@@ -32,12 +33,14 @@ impl WorkshopChanges {
             }
             rows.push((i, order.clone()));
         }
-        if !reordered && rows.is_empty() && progress.is_empty() && old.paused_owners == queue.paused_owners {
+        if !reordered && rows.is_empty() && progress.is_empty()
+            && old.paused_owners == queue.paused_owners && old.paused_groups == queue.paused_groups {
             return None;
         }
         if reordered { old.orders.clone_from(&queue.orders); }
         old.paused_owners.clone_from(&queue.paused_owners);
-        Some(Self { job, paused: queue.paused_owners.clone(), len, rows, progress })
+        old.paused_groups.clone_from(&queue.paused_groups);
+        Some(Self { job, paused: queue.paused_owners.clone(), paused_groups: queue.paused_groups.clone(), len, rows, progress })
     }
 
     //队列变更先更新编号索引，再定位没有换位的生产批次。
@@ -48,6 +51,7 @@ impl WorkshopChanges {
             queue.orders.patch(self.len, self.rows)?;
         }
         queue.paused_owners = self.paused;
+        queue.paused_groups = self.paused_groups;
         for (id, value) in self.progress {
             queue.orders.by_id_mut(id).ok_or(invalid)?.progress = value;
         }

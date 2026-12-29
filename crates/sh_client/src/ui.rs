@@ -101,6 +101,7 @@ pub enum AboutTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CraftQueueOp {
     TogglePause,
+    SetGroupPaused { maintain: bool, paused: bool },
     SetPaused { order: u32, paused: bool },
     PlaceAt { order: u32, target: u32 },
     Remove(u32),
@@ -221,6 +222,7 @@ pub struct UiState {
     pub show_build_panel: bool,
     pub selected_template_idx: Option<usize>,
     pub blueprint_problem: Option<String>,
+    pub template_pasture: bool,
     //未指定地基高度时采用所选模板的下沉提示。
     pub template_sunk: Option<bool>,
     //未手动调整地基时，落到已有楼板会自动放在表面。
@@ -313,6 +315,7 @@ pub struct UiState {
     pub mod_reload_error: Option<String>,
     pub mod_panel_open: bool,
     pub mod_windows: std::collections::HashSet<String>,
+    pub(crate) visible_panels: Vec<(String, u32)>,
     pub(crate) mod_picker: Option<crate::ui_mods::map::Picker>,
     pub mod_selected_ns: Option<String>,
     pub mod_search: String,
@@ -399,6 +402,7 @@ impl Default for UiState {
             show_build_panel: false,
             selected_template_idx: None,
             blueprint_problem: None,
+            template_pasture: false,
             template_sunk: None,
             template_on_floor: false,
             template_adjusted: false,
@@ -485,6 +489,7 @@ impl Default for UiState {
             mod_reload_error: None,
             mod_panel_open: false,
             mod_windows: Default::default(),
+            visible_panels: Vec::new(),
             mod_picker: None,
             mod_selected_ns: None,
             mod_search: String::new(),
@@ -520,6 +525,8 @@ pub enum DebugScene {
 
 #[derive(Default)]
 pub struct UiActions {
+    pub(crate) panel_windows: Vec<(String, bool)>,
+    pub(crate) visible_panels: Vec<(String, u32)>,
     pub(crate) scene_frame: bool,
     pub(crate) mod_picker: Option<crate::ui_mods::map::Picker>,
     pub sfx: Vec<crate::audio::SfxKind>,
@@ -685,12 +692,12 @@ pub fn build_ui(
             return actions;
         }
         ScreenState::SelectRoster => {
-            draw_roster_screen(ctx, tex, assets, ui_state, embark, remote_status.is_some(), &mut actions);
+            draw_roster_screen(ctx, tex, assets, ui_state, embark, settings, remote_status.is_some(), &mut actions);
             draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
             return actions;
         }
         ScreenState::SelectLoadout => {
-            draw_loadout_screen(ctx, tex, assets, ui_state, embark, &mut actions);
+            draw_loadout_screen(ctx, tex, assets, ui_state, embark, settings, &mut actions);
             draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
             return actions;
         }
@@ -716,6 +723,7 @@ pub fn build_ui(
     }
 
     if crate::ui_mods::draw_scene(ctx, tex, assets, scripts, world, local_player_id, ui_state, &mut actions) {
+        crate::ui_mods::panels::finish(assets, scripts, world, ui_state, &mut actions);
         actions.scene_frame = true;
         draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
         return actions;
@@ -882,6 +890,7 @@ pub fn build_ui(
     draw_calendar_controls(ctx, tex, assets, ui_state, world, &mut actions);
     draw_quit_confirm(ctx, tex, assets, ui_state, screen, &mut actions, can_save);
     draw_stress_report_modal(ctx, tex, assets, stress_bench, gpu_name, &mut actions);
+    crate::ui_mods::panels::finish(assets, scripts, world, ui_state, &mut actions);
 
     actions
 }

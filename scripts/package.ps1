@@ -42,7 +42,7 @@ $destination = [IO.Path]::TrimEndingDirectorySeparator((Get-ItemPropertyValue -L
 if (!(Test-Path -LiteralPath "$destination\uninstall\unins000.exe")) {
     throw "未找到已安装的试玩版，请检查安装记录 $destination"
 }
-$busy = Get-Process -Name StonehearthRustRe,sh_server,sh_patch -ErrorAction SilentlyContinue |
+$busy = Get-Process -Name StonehearthRustRe,sh_server,sh_patch,sh_workbench -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and (Split-Path -Parent $_.Path) -in $destination,"$destination\ModSDK\tools" }
 if ($busy) { throw "请先关闭占用安装文件的程序 $($busy.Name -join '、')" }
 
@@ -56,9 +56,25 @@ if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -ne $version)
     throw "安装版本与 $version 不符，日志 $log"
 }
 $files = 'StonehearthRustRe.exe','sh_server.exe','assets\core\bin\sh_core.dll',
+    'assets\core\manifest.json','assets\core\data\ui.json','ModSDK\Interface.md',
+    'ModSDK\examples\town_notes\manifest.json','ModSDK\examples\town_notes\data\ui.json',
     'assets\core\definitions\stonehearth.zip','assets\core\definitions\rayyas_children.zip',
     'assets\core\definitions\northern_alliance.zip',
-    'ModSDK\gunner\bin\sh_gunner.dll','ModSDK\tools\sh_patch.exe'
+    'ModSDK\gunner\bin\sh_gunner.dll','ModSDK\tools\sh_patch.exe',
+    'ModSDK\tools\sh_workbench.exe',
+    'ModSDK\include\sh_mod.h',
+    'ModSDK\API13.md',
+    'assets\core\data\defs\modifiers.json',
+    'ModSDK\sh_inspector\bin\sh_inspector.dll',
+    'ModSDK\api13_probe\bin\api13_probe.dll',
+    'ModSDK\sh_caves\bin\sh_caves.dll',
+    'ModSDK\sh_dragon_call\bin\sh_dragon_call.dll',
+    'ModSDK\sh_banter\bin\sh_banter.dll',
+    'ModSDK\sh_aquarium\manifest.json',
+    'ModSDK\sh_capacity\manifest.json',
+    'ModSDK\sh_cave_wildlife\manifest.json',
+    'ModSDK\sh_marksman\manifest.json',
+    'ModSDK\sh_overhaul\manifest.json'
 if (Test-Path -LiteralPath "$root\$translation") { $files += $translation }
 foreach ($file in $files) {
     if ((Get-FileHash -LiteralPath "$root\$file").Hash -ne (Get-FileHash -LiteralPath "$destination\$file").Hash) {

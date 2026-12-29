@@ -101,6 +101,7 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     //切换语言仅替换带译文的目录，保留地图选项、模组状态和正在进行的世界事件。
     if language_only {
         restore_template(state, assets, &db);
+        state.world.mod_catalog = Default::default();
         state.world.resources = db.resources.clone();
         state.world.crops = db.crops.clone();
         state.world.recipe_book = recipe_book;
@@ -112,6 +113,13 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
         state.settings.save(&state.project_root);
         return Ok(());
     }
+    install(state, assets, (db, locales), Some(recipe_book), true)
+}
+
+//先准备所有图形和脚本资源。读档时新世界自带配方和索引，不能用新编号刷新即将退出的旧世界。
+pub(super) fn install(state: &mut RunningState, assets: &mut AssetDatabase, loaded: super::loading::Loaded,
+    recipe_book: Option<sh_sim::crafting::RecipeBook>, persist: bool) -> Result<(), String> {
+    let (db, locales) = loaded;
     let scripts = ModRuntime::load(&db);
     super::loading::draw_reload(state, assets, 85, lang::tr("client.app.loading_models_skeletal_animations"));
     let models = ModelCache::load(&state.renderer.device, &db)?;
@@ -120,7 +128,7 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     let textures = UiTextures::load(&state.egui_ctx, &db)?;
     let activity_overlays = state.renderer.prepare_activity_overlays(&db)?;
     super::loading::draw_reload(state, assets, 97, lang::tr("client.app.saving_load_order_applying_content"));
-    db.mod_config.save(&state.project_root)?;
+    if persist { db.mod_config.save(&state.project_root)?; }
     locales.commit();
 
     restore_template(state, assets, &db);
@@ -161,8 +169,10 @@ pub(super) fn apply(state: &mut RunningState, assets: &mut AssetDatabase, loaded
     state.brush_cache = assets.brushes.cache();
     state.removal_preview = None;
     state.template_preview = None;
-    state.world.replace_resources(assets.resources.clone(), assets.crops.clone(), recipe_book);
-    state.world.ledger.mark_dirty();
+    if let Some(recipe_book) = recipe_book {
+        state.world.replace_resources(assets.resources.clone(), assets.crops.clone(), recipe_book);
+        state.world.ledger.mark_dirty();
+    }
     state.scripts = scripts;
     if state.screen == ScreenState::InGame && state.remote_client.is_none() {
         state.scripts.fire_world_loaded(&mut state.world);

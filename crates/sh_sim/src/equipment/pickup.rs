@@ -196,7 +196,7 @@ impl GameWorld {
         let def = self.resources.get(trip.kind);
         let has_effect = def.meta.equipment.as_ref().is_some_and(|eq| eq.equip_effect.is_some());
         let mut gear = GearSlotItem::from_resource(def, item.quality, item.maker);
-        gear.component_id = item.component_id;
+        gear.identify(&self.resources, item.component_id);
         let c = &mut self.citizens[i];
         let offhand = if gear.blocks_offhand { c.gear.slots[GearSlot::LeftArm as usize].take() } else { None };
         let helmet = if gear.blocks_helmet { c.gear.slots[GearSlot::Helmet as usize].take() } else { None };
@@ -213,6 +213,7 @@ impl GameWorld {
         c.task = CitizenTask::Idle;
         c.set_anim(AnimState::Idle, true);
         c.idle_timer = 0.0;
+        self.refresh_citizen_health(i);
         if slot == GearSlot::Torso { self.refresh_gear_outfit(i); }
         for old in [old, offhand, helmet, back].into_iter().flatten() { self.return_gear(i, old); }
         self.workshop_item_used(owner, trip.kind);

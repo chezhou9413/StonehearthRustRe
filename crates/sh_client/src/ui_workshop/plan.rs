@@ -191,7 +191,9 @@ fn describe(world: &GameWorld, owner: u8, order: &PlannedCraft, benches: &BenchP
     }
     let (bench, ready) = super::bench_status(world, recipe, &benches.overview(world, owner, recipe));
     if !ready { warnings.push(bench); }
-    if world.workshops[job.index()].paused(owner) { warnings.push(lang::tr("ui.workshop.workshop_suspended_so_we_t").into()); }
+    if world.workshops[job.index()].paused_for(owner, order.mode.is_maintain()) {
+        warnings.push(lang::tr("ui.workshop.workshop_suspended_so_we_t").into());
+    }
     (text, warnings)
 }
 

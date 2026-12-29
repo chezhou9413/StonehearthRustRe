@@ -56,8 +56,24 @@ impl GameWorld {
         (chance >= 1.0 || (chance > 0.0 && self.next_rand_f32() < chance)).then_some(kind)
     }
 
+    //检视器展示已锁定的动作速度。未出手时按当前武器的常规动作估算。
+    pub fn attack_speed(&self, c: &Citizen) -> f32 {
+        if c.attack_cd > 0.0 && (c.anim_state.is_bow_action() || c.anim_state.is_melee_action())
+            && let Some(speed) = c.melee.action_speed { return speed; }
+        let base = self.mod_attack_speed(c);
+        let Some(spec) = self.attack_reach(c).launch else { return base };
+        let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery;
+        let duration = match spec.kind {
+            ProjectileKind::Weapon(id) => rules.weapons[&id].clip.end,
+            _ if c.job == JobId::Archer && c.job_level >= rules.fast.level => rules.fast.clip.end,
+            _ => rules.normal.clip.end,
+        };
+        spec.rules.action_speed(base, c.condition_body(&self.resources), duration)
+    }
+
     //速射替代普通射击，双发和单发按冷却与优先级竞争，同级等概率选招。
-    pub(super) fn begin_archer_action(&mut self, i: usize, kind: ProjectileKind) {
+    pub(super) fn begin_archer_action(&mut self, i: usize, spec: FlightSpec) {
+        let kind = spec.kind;
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery;
         let c = &self.citizens[i];
         //其他远程职业可以使用普通弓，但速射和双发只按弓箭手的职业等级解锁。
@@ -66,11 +82,16 @@ impl GameWorld {
             _ if c.job != JobId::Archer => Some(rules.normal.clip.end),
             _ => None,
         };
+        let base = self.mod_attack_speed(c);
+        let body = c.condition_body(&self.resources);
+        let speed = |duration| spec.rules.action_speed(base, body, duration);
         if let Some(duration) = ordinary {
+            let speed = speed(duration);
             let c = &mut self.citizens[i];
             c.path.clear();
             c.set_anim(AnimState::BowShot, true);
-            c.attack_cd = duration;
+            c.melee.action_speed = Some(speed);
+            c.attack_cd = duration / speed;
             c.melee.bow_mode = None;
             return;
         }
@@ -86,10 +107,12 @@ impl GameWorld {
         let count = top.clone().count() as u32;
         let pick = if count == 1 { 0 } else { Self::draw_u32(&mut self.rng_state) % count };
         let (state, action) = top.nth(pick as usize).expect_text("sim.world_gameplay.highest_priority_shot_accounted");
+        let speed = speed(action.clip.end);
         let c = &mut self.citizens[i];
         c.path.clear();
         c.set_anim(state, true);
-        c.attack_cd = action.clip.end;
+        c.melee.action_speed = Some(speed);
+        c.attack_cd = action.clip.end / speed;
         c.melee.bow_mode = c.arrow_command(&rules.arrows).map(|(_, cmd, _)| cmd.mode);
         if action.cooldown > 0.0 { c.melee.cooldowns.push((action.id, action.cooldown)); }
     }
@@ -113,7 +136,8 @@ impl GameWorld {
             };
             (action.clip.end, &action.release)
         };
-        self.citizens[i].anim_time = end - self.citizens[i].attack_cd;
+        let speed = self.citizens[i].melee.action_speed.unwrap_or(1.0);
+        self.citizens[i].anim_time = end - self.citizens[i].attack_cd * speed;
         //目标提前死亡时跳过剩余箭矢，保留动作的收势时间。
         let Some(feet) = feet else { return self.citizens[i].attack_cd > 0.0 };
         if matches!(target, CombatTarget::Wildlife { .. }) && !self.terrain_visible(feet) { return false; }
@@ -121,7 +145,7 @@ impl GameWorld {
         if offset.x != 0.0 || offset.z != 0.0 { self.citizens[i].yaw = offset.x.atan2(offset.z); }
         let c = &self.citizens[i];
         for &at in release {
-            let Some(launched_at) = flight::release_time(previous_cd, end - at, self.sim_time, dt)
+            let Some(launched_at) = flight::release_time(previous_cd, (end - at) / speed, self.sim_time, dt)
                 else { continue };
             let mode = c.melee.bow_mode.unwrap_or(ArrowMode::Plain);
             let kind = match mode {
@@ -130,16 +154,21 @@ impl GameWorld {
                 ArrowMode::Plain => None,
             }.unwrap_or(launch.kind);
             let from = flight::origin(launch, c.pos, c.yaw);
-            let (vel, defense) = flight::aim(launch, from, feet);
+            let velocity = if launch.rules.lead { self.target_velocity(target) } else { Vec3::ZERO };
+            let (vel, defense) = flight::aim_at(launch, from, feet, velocity);
             self.events.push(SimEvent::Combat(CombatEffect::Attack {
                 from, to: feet + Vec3::Y * launch.height, ranged: true,
             }));
+            let mut rules = launch.rules;
+            if rules.armor_per_body > 0. {
+                rules.armor_bonus += rules.armor_per_body * f32::from(c.condition_body(&self.resources));
+            }
             launched.push(CombatProjectile {
                 id: flight::launch(&mut self.next_entity_id, &mut self.events, from, launched_at),
                 launched_at,
                 pos: from.to_array(), vel, defense,
                 target, target_height: launch.height, kind, attack: ProjectileAttack::Archer,
-                shooter_id: c.id,
+                shooter_id: c.id, rules, pierced: Vec::new(),
             });
         }
         c.attack_cd > 0.0

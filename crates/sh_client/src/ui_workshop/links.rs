@@ -125,7 +125,7 @@ impl WorkshopPage {
     //直达配方时取消搜索遮挡，下一次绘制将目标滚动到可见区域。
     pub(super) fn inspect(&mut self, target: WorkshopTarget) {
         self.search.clear();
-        self.orders_view = false;
+        self.tab = 0;
         self.select_recipe(Some(target.recipe));
         self.source_order = target.order;
         self.focus_recipe = true;

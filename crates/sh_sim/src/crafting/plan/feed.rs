@@ -18,7 +18,7 @@ impl GameWorld {
         //先按现货与排队产量计算要追加的饲料，避免通用食谱提前用掉指定作物。
         let extra = choices.iter().fold(bags, |n, f| n.saturating_sub(planner.stock[f.0 as usize]));
         if extra > 0 && let Some((recipe, _)) = supplier::choose(&planner, &[feed], extra)
-            && !self.workshops[recipe.job.index()].paused(owner) {
+            && !self.workshops[recipe.job.index()].paused_for(owner, false) {
             planner.reserves.include(self, recipe, None, recipe.batches_for(feed, extra));
         }
         planner.assign_orders(None);
@@ -29,7 +29,7 @@ impl GameWorld {
         planner.supply_linked();
         if missing > 0 && planner.plan.full.is_empty() {
             if let Some((recipe, _)) = supplier::choose(&planner, &[feed], missing) {
-                if self.workshops[recipe.job.index()].paused(owner) {
+                if self.workshops[recipe.job.index()].paused_for(owner, false) {
                     planner.plan.gap(&self.resources.get(feed).display_name, missing, &[feed], Some(recipe.job));
                     return Ok(planner.plan);
                 }

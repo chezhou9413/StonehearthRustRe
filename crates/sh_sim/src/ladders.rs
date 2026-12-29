@@ -82,14 +82,16 @@ impl GameWorld {
         self.standalone_ladders[index].reserved_by = None;
     }
 
-    //从选中的墙面向下寻找永久支撑面，顶部须留出攀爬净空。
-    fn ladder_span(&self, wall: IVec3, normal: IVec2) -> Option<(IVec3, i32)> {
+    //选中悬空的旧梯节时保留原梯顶，从现有梯脚向下补到永久支撑面。
+    fn ladder_span(&self, owner: u8, wall: IVec3, normal: IVec2) -> Option<(IVec3, i32)> {
         if ![IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y].contains(&normal)
-            || !self.terrain.fixture_support_at(wall)
-        {
-            return None;
-        }
-        let top = wall + IVec3::new(normal.x, 0, normal.y);
+            || !self.terrain.in_bounds(wall.x, wall.y, wall.z) { return None; }
+        let hit = wall + IVec3::new(normal.x, 0, normal.y);
+        let top = if let Some(l) = self.standalone_ladders.iter().find(|l| l.owner == owner
+            && l.normal_xz == normal && standalone_covers_built(l, hit)
+            && !self.terrain.fixture_support_at(l.base - IVec3::Y)) {
+            l.base + IVec3::Y * (l.height - 1)
+        } else if self.terrain.fixture_support_at(wall) { hit } else { return None };
         if !self.terrain.in_bounds(top.x, top.y + 2, top.z) || self.terrain.is_blocked(top.x, top.y + 1, top.z)
             || self.cell_obstructed_for_column(top) {
             return None;
@@ -115,7 +117,7 @@ impl GameWorld {
 
     //同墙同向且属于本城的木梯可沿原高度继续延长。
     fn ladder_plan(&self, owner: u8, wall: IVec3, normal: IVec2) -> Option<(IVec3, i32, Option<usize>)> {
-        let (base, height) = self.ladder_span(wall, normal)?;
+        let (base, height) = self.ladder_span(owner, wall, normal)?;
         if self.building_uses_column(base, height) { return None; }
         let mut extend_idx = None;
         for (idx, ladder) in self.standalone_ladders.iter().enumerate() {
@@ -127,7 +129,7 @@ impl GameWorld {
                 continue;
             }
             if extend_idx.is_some()
-                || ladder.base != base
+                || ladder.base.y < base.y || base.y + height < ladder.base.y + ladder.height
                 || ladder.normal_xz != normal
                 || ladder.owner != owner
                 || height <= ladder.height
@@ -144,13 +146,13 @@ impl GameWorld {
         let (base, height, extend_idx) = self.ladder_plan(owner, wall, normal)?;
         self.labor_requests[owner as usize].ladder += 1;
         if let Some(idx) = extend_idx {
-            if self.standalone_ladders[idx].teardown {
-                self.interrupt_ladder_worker(idx);
-            }
+            self.interrupt_ladder_worker(idx);
             let ladder = &mut self.standalone_ladders[idx];
             ladder.teardown = false;
             ladder.height = height;
             ladder.built.resize(height as usize, false);
+            ladder.built.rotate_right((ladder.base.y - base.y) as usize);
+            ladder.base = base;
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
             return Some(ladder.id);
         }

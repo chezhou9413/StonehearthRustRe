@@ -83,6 +83,7 @@ impl ResolvedRecipe {
     fn accepts_batch(&self, other: &Self) -> bool {
         self.ingredients == other.ingredients && self.produces == other.produces
             && self.unattended_times == other.unattended_times && self.variable_yields == other.variable_yields
+            && self.required_kingdom == other.required_kingdom
             && self.workshop_uri == other.workshop_uri && self.talisman_job == other.talisman_job
     }
 }
@@ -98,9 +99,15 @@ impl GameWorld {
         self.players.iter().find(|p| p.player_id == owner).map_or(self.kingdom, |p| p.kingdom())
     }
 
-    //共享基础王国的派系仍按本城职业表筛选配方和自动补料来源。
+    //共享同一职业表的两个城镇也可以有不同的专属配方。
+    fn recipe_for_kingdom(&self, owner: u8, rec: &ResolvedRecipe) -> bool {
+        rec.required_kingdom.as_deref().is_none_or(|id| self.kingdom_id(owner) == Some(id))
+    }
+
+    //下单、库存提示和自动补料都按本城已学会的配方筛选。
     fn recipe_unlocked(&self, owner: u8, rec: &ResolvedRecipe) -> bool {
-        (!matches!(rec.job, JobId::Extension { .. }) || self.job_definition(owner, rec.job).is_some())
+        self.recipe_for_kingdom(owner, rec)
+            && (!matches!(rec.job, JobId::Extension { .. }) || self.job_definition(owner, rec.job).is_some())
             && (!rec.manual_unlock || self.town(owner).unlocked_recipes.contains(&rec.id))
     }
 
@@ -108,7 +115,7 @@ impl GameWorld {
     pub(crate) fn learnable_recipe_job(&self, owner: u8, id: &str) -> Option<JobId> {
         let kingdom = self.player_kingdom(owner);
         JobId::crafters(&self.resources).find(|&job| self.recipe_book.get(kingdom, job, id)
-            .is_some_and(|r| r.manual_unlock && self.job_definition(owner, job).is_some()))
+            .is_some_and(|r| r.manual_unlock && self.recipe_for_kingdom(owner, r) && self.job_definition(owner, job).is_some()))
     }
 
     //界面只借用当前城镇可见的配方，搜索时不复制图标路径和原料列表。
@@ -121,7 +128,7 @@ impl GameWorld {
     pub fn trial_recipes(&self, owner: u8, job: JobId) -> impl Iterator<Item = (&ResolvedRecipe, usize)> {
         let trials = &self.town_trials(owner).trials;
         self.recipe_book.jobs[self.player_kingdom(owner) as usize][job.index()].rows.iter()
-            .map(AsRef::as_ref).filter(move |r| r.manual_unlock && !self.recipe_unlocked(owner, r))
+            .map(AsRef::as_ref).filter(move |r| r.manual_unlock && self.recipe_for_kingdom(owner, r) && !self.recipe_unlocked(owner, r))
             .filter_map(move |r| trials.iter().position(|paths| paths.iter()
                 .any(|trial| trial.rewards.on_choice.contains(&r.id))).map(|i| (r, i + 2)))
     }
@@ -130,7 +137,7 @@ impl GameWorld {
     pub fn dev_locked_recipes(&self) -> impl Iterator<Item = &ResolvedRecipe> {
         self.recipe_book.jobs[self.player_kingdom(0) as usize].iter()
             .flat_map(|job| &job.rows).map(AsRef::as_ref)
-            .filter(|r| r.manual_unlock && self.job_definition(0, r.job).is_some()
+            .filter(|r| r.manual_unlock && self.recipe_for_kingdom(0, r) && self.job_definition(0, r.job).is_some()
                 && !self.town(0).unlocked_recipes.contains(&r.id))
     }
 
@@ -162,10 +169,10 @@ impl GameWorld {
                 returned.push(name);
             }
             let queue = &mut self.workshops[job.index()];
-            let paused = queue.paused(former);
+            let paused = [queue.paused_for(former, false), queue.paused_for(former, true)];
             for order in queue.orders.iter_mut().filter(|o| o.owner == former) {
                 order.owner = 0;
-                if paused && order.parent_id.is_none() { order.paused = true; }
+                if order.parent_id.is_none() && paused[order.mode.is_maintain() as usize] { order.paused = true; }
             }
         }
         //原城的账面材料也包含刚从工单退回的份额。

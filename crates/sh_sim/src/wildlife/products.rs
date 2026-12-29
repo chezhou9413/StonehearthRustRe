@@ -39,6 +39,9 @@ impl WildCritter {
             CritterKind::ShopPet(..) | CritterKind::CopperWhelp => return self.pet_move_speed(resources),
             CritterKind::Aquatic { species, fry, .. } =>
                 f32::from(resources.activities.aquatic[species as usize].stages[fry as usize].speed),
+            CritterKind::Modded(index) => resources.vanilla.as_deref()
+                .and_then(|v| v.monsters_gm.mod_critters.get(index as usize))
+                .map_or(20.0, |d| d.speed),
             kind => kind.hunt_species(animals).expect_text("sim.wildlife.wildlife_species_missing_moving_properties").speed,
         };
         speed * crate::animal_work::SPEED_UNIT * self.hunt.as_ref().map_or(1.0, |s| s.buffs.move_speed_mult(resources))

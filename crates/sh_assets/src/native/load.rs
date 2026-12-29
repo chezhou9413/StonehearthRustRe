@@ -45,7 +45,7 @@ impl NativeMods {
     pub(crate) fn load(vfs: &ModVfs, registry: &mut ModRegistry, cfg: &ModConfig,
         progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut out = Self { stamp: 0xcbf29ce484222325, ..Default::default() };
-        out.groups.resize_with(Point::MapColumns as usize + 1, Vec::new);
+        out.groups.resize_with(Point::MapSpans as usize + 1, Vec::new);
         for summary in registry.summaries() {
             let Some(spec) = &summary.native else { continue };
             let ns = &summary.namespace;
@@ -82,8 +82,11 @@ impl NativeMods {
                     || (def.target == Point::Definition && def.subject.is_empty())
                     || (def.remote && def.target != Point::Action)
                     || (def.target == Point::Ui && (def.label.is_empty()
-                        || !matches!(def.panel.as_str(), "window" | "scene" | "hud" | "panel" | "workshop" | "citizen" | "building" | "furniture" | "object" | "hostile"))) {
+                        || !matches!(def.panel.as_str(), "window" | "scene" | "hud" | "panel" | "workshop" | "citizen" | "building" | "furniture" | "object" | "hostile" | "inline" | "event"))) {
                     return Err(invalid(lang::trf("assets.native.invalid_def_name_mandatory_parameter", &[format_args!("{file}"), format_args!("{}", def.id)])));
+                }
+                if def.visibility != super::Visibility::Auto && !def.switchable() {
+                    return Err(invalid(format!("{file} 的 {} 只允许对独立窗、场景或关联窗口指定 visibility", def.id)));
                 }
                 if (def.target == Point::Work) != def.work.is_some()
                     || (def.target == Point::Work && def.label.trim().is_empty()) {

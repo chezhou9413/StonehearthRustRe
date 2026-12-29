@@ -92,6 +92,7 @@ impl GameWorld {
         } else {
             self.replace_fixture(idx, opt.to.clone());
             self.furniture[idx].quality = quality;
+            self.furniture[idx].refresh_quality(&self.resources);
             if let Some(r) = &opt.after {
                 let hours = f32::from(r.hours[0]) + self.next_rand_f32() * f32::from(r.hours[1]);
                 let ready = self.tick_count + (hours * TICKS_PER_HOUR as f32).ceil() as u64;

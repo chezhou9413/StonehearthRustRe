@@ -1,0 +1,70 @@
+{
+  "panels": [
+    {
+      "id": "town_notes:book",
+      "title": "i18n(town_notes:name)",
+      "style": {
+        "size": [460, 350],
+        "position": [80, 90],
+        "spacing": 10,
+        "font_size": 16,
+        "text_color": [250, 232, 196, 255]
+      },
+      "widgets": [
+        {"id":"materials","type":"heading","title":"i18n(town_notes:materials)"},
+        {"id":"supply","type":"label","title":"i18n(town_notes:supply)"},
+        {"id":"divider","type":"separator"},
+        {"id":"fences","type":"heading","title":"i18n(town_notes:fences)"},
+        {"id":"place","type":"label","title":"i18n(town_notes:place)"}
+      ]
+    }
+  ],
+  "patches": [
+    {
+      "target": "stonehearth:ui:menu:place",
+      "operation": "insert_after",
+      "anchor": "build_ladder",
+      "widget": {
+        "id": "town_notes:guide",
+        "icon": "stonehearth/ui/game/start_menu/images/build.png",
+        "tooltip": "i18n(town_notes:name)",
+        "open": "town_notes:book"
+      }
+    },
+    {
+      "target": "stonehearth:ui:citizen",
+      "operation": "add_tab",
+      "tab": {
+        "id": "town_notes:work",
+        "title": "i18n(town_notes:work)",
+        "widgets": [
+          {"id":"guide","type":"label","title":"i18n(town_notes:access)"},
+          {"id":"book","title":"i18n(town_notes:name)","open":"town_notes:book"}
+        ]
+      }
+    },
+    {
+      "target": "stonehearth:ui:workshop",
+      "operation": "add_tab",
+      "tab": {
+        "id": "town_notes:stock",
+        "subject": ["stonehearth:jobs:carpenter"],
+        "title": "i18n(town_notes:materials)",
+        "widgets": [
+          {"id":"supplies","type":"label","title":"i18n(town_notes:supply)"},
+          {"id":"book","title":"i18n(town_notes:name)","open":"town_notes:book"}
+        ]
+      }
+    },
+    {
+      "target": "stonehearth:ui:building",
+      "operation": "append",
+      "widget": {
+        "id": "town_notes:help",
+        "icon": "stonehearth/ui/game/start_menu/images/build.png",
+        "title": "i18n(town_notes:name)",
+        "open": "town_notes:book"
+      }
+    }
+  ]
+}

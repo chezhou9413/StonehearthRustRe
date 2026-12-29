@@ -63,6 +63,7 @@ impl OreDeposit {
 pub struct Landmarks {
     vfs: Arc<ModVfs>,
     pub terrain_tags: HashMap<[u8; 3], String>,
+    tag_colors: HashMap<String, [u8; 3]>,
     pub entities: BTreeMap<[u8; 3], LandmarkEntity>,
     pub(crate) local_colors: std::collections::BTreeSet<[u8; 3]>,
     pub(crate) palettes: BTreeMap<String, BTreeMap<[u8; 3], [u8; 3]>>,
@@ -98,7 +99,7 @@ impl Landmarks {
             .filter(|&n| n >= 0.0).map(|n| n / 100.0)
             .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.s_density_invalid", &[format_args!("{index}"), format_args!("{key}")])));
         let mut out = Self {
-            vfs: Arc::clone(vfs), terrain_tags: HashMap::new(), entities: BTreeMap::new(),
+            vfs: Arc::clone(vfs), terrain_tags: HashMap::new(), tag_colors: HashMap::new(), entities: BTreeMap::new(),
             aquatic_roe: Vec::new(), vines: BTreeMap::new(), gathering: BTreeMap::new(), foraging_spots: Default::default(),
             stumps: BTreeMap::new(),
             local_colors: Default::default(), palettes: BTreeMap::new(), flora: Vec::new(), saplings: BTreeMap::new(), entries: Vec::new(),
@@ -117,6 +118,7 @@ impl Landmarks {
                 let Some(c) = color(key) else { continue };
                 if let Some(tag) = entry["terrain_tag"].as_str() {
                     out.terrain_tags.insert(c, tag.into());
+                    out.tag_colors.entry(tag.to_owned()).or_insert(c);
                 } else if entry.get("loot_bag").is_some() {
                     markers.insert(c, entry);
                 }
@@ -199,6 +201,16 @@ impl Landmarks {
                 out.flora.push(flora);
             }
         }
+        //地图生态表可以引用没有出现在地表植被表里的矿晶与洞穴植物。
+        for entry in &reader.resources.modifiers.map_ecology {
+            if entry.kind != crate::modifiers::habitats::Kind::Plant || out.flora.iter().any(|f| f.node.uri == entry.uri) {
+                continue;
+            }
+            let doc = registry.load_merged_json(vfs, &entry.uri)?;
+            let plant = LandmarkFlora::read(&entry.uri, &doc, reader)
+                .ok_or_else(|| AssetError::Definition(format!("地图生态植株 {} 没有可用模型或采集定义", entry.uri)))?;
+            out.flora.push(plant);
+        }
         //受精卵沿用采集点的掉落、预约和采集动画，孵化由水生物种控制。
         for species in &reader.resources.activities.aquatic {
             let doc = registry.load_merged_json(vfs, &species.roe)?;
@@ -216,5 +228,46 @@ impl Landmarks {
     //按需打开当前落点使用的本地刷子。
     pub fn brush(&self, path: &str) -> crate::error::Result<QbModel> {
         parse_qb(path, &self.vfs.read_bytes(path)?)
+    }
+
+    // Brushes store palette/terrain marker colors; map them to natural preview colors.
+    // None means air (the null tag) and should not be drawn in previews.
+    pub fn preview_color(&self, brush: &str, source: [u8; 3]) -> Option<[u8; 3]> {
+        let lookup = self.palettes.get(brush).and_then(|p| p.get(&source).copied())
+            .or_else(|| (!self.local_colors.contains(&source)).then_some(source));
+        let Some(rgb) = lookup else { return Some([124, 104, 72]); };
+        if self.entities.contains_key(&rgb) { return Some([214, 176, 96]); }
+        match self.terrain_tags.get(&rgb).map(String::as_str) {
+            Some("null") => None,
+            // 「沿用原地形」的标记区不画任何东西，露出底色即可。
+            Some("color_mimic_tag") => None,
+            // 水与浅水在画刷里只是 #0000FF/#0001FF 占位色，预览换成和游戏里一致的自然水色。
+            Some("color_water") => Some([48, 129, 178]),
+            Some("color_water_lowered") => Some([78, 173, 214]),
+            Some(tag) if self.local_colors.contains(&rgb) => {
+                Some(self.tag_colors.get(tag).copied().unwrap_or([124, 104, 72]))
+            }
+            Some(_) => Some(rgb),
+            None if rgb == source => Some(source),
+            None => Some(self.tag_colors.get("dirt").copied().unwrap_or([124, 104, 72])),
+        }
+    }
+
+    pub fn preview_model(&self, brush: &str, model: &mut QbModel) {
+        for m in &mut model.matrices {
+            for v in &mut m.voxels {
+                if v[3] == 0 { continue; }
+                match self.preview_color(brush, [v[0], v[1], v[2]]) {
+                    Some(rgb) => { v[0] = rgb[0]; v[1] = rgb[1]; v[2] = rgb[2]; }
+                    None => { v[3] = 0; }
+                }
+            }
+        }
+    }
+
+    pub fn preview_brush(&self, path: &str) -> crate::error::Result<QbModel> {
+        let mut model = self.brush(path)?;
+        self.preview_model(path, &mut model);
+        Ok(model)
     }
 }

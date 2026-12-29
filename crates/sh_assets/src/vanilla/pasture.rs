@@ -99,6 +99,8 @@ impl Model {
 //移动、取食、受饿和繁育读取当前成长阶段的属性。
 #[derive(Debug, Clone, Serialize)]
 pub struct AnimalStats {
+    #[serde(skip)]
+    pub motion: super::monsters_gm::SpawnRig,
     pub size: Option<PastureSize>,
     pub health: u8,
     pub speed: f32,
@@ -115,6 +117,16 @@ pub struct AnimalStats {
 }
 
 impl Stages {
+    //幼畜、成畜和采收后的外观都使用对应阶段实体的骨架。
+    pub fn motion_for(&self, path: &str) -> Option<&super::monsters_gm::SpawnRig> {
+        std::iter::once(&self.adult).chain(&self.young).find_map(|stage| {
+            let stats = stage.animal.as_ref()?;
+            stage.models.iter().chain(&stage.depleted)
+                .any(|model| model.base == path || model.desert.as_deref() == Some(path))
+                .then_some(&stats.motion)
+        })
+    }
+
     //每个非成年阶段只允许出现一次，避免配置错误造成循环。
     pub(super) fn load(vfs: &ModVfs, registry: &ModRegistry, uri: &str, birth: Option<&str>,
                        overrides: &Value) -> Result<Self> {
@@ -245,6 +257,11 @@ impl AnimalStats {
             None => full,
         };
         let stats = Self {
+            motion: super::monsters_gm::SpawnRig {
+                rig: registry.entity_json_path_in(vfs, &rig).into_owned(),
+                idle: format!("{rig}/animations/idle_breathe.json"),
+                run: format!("{rig}/animations/run.json"),
+            },
             size: PastureSize::read(&doc["entity_data"]["stonehearth:pasture_animal"]["size"]),
             health: attr["max_health"]["value"].as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(invalid)?,
             speed: number(&attr["speed"]["value"])?,

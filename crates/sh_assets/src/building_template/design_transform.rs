@@ -84,6 +84,7 @@ impl GridTransform {
         wall.a = a.min(b);
         wall.b = a.max(b);
         wall.normal = self.direction(wall.normal);
+        wall.view_normal = wall.view_normal.map(|v| self.direction(v));
     }
 
     //楼梯为半开区间，先转动最后一个实际占用格，再恢复上界。

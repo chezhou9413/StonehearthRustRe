@@ -74,7 +74,7 @@ impl<'a> Planner<'a> {
                 manual.push((need.item, need.material, left, None));
                 continue;
             };
-            if self.world.workshops[recipe.job.index()].paused(self.owner) {
+            if self.world.workshops[recipe.job.index()].paused_for(self.owner, false) {
                 manual.push((need.item, need.material, left, Some(recipe.job)));
                 continue;
             }

@@ -253,7 +253,8 @@ pub(super) fn begin_dining(world: &mut GameWorld, i: usize, kind: ResourceId, it
     let spec = world.resources.get(kind).meta.food.as_ref().unwrap();
     let food_quality = if world.meal_preference(&world.citizens[i], kind) < 0 { 0 }
         else { food_rating(&world.citizens[i], spec.diet, spec.quality_tier) };
-    let (satisfaction, chair_satisfaction) = (spec.satisfaction, spec.chair_satisfaction);
+    let satiety_mult = world.resources.modifiers.for_item(kind).food_satiety[item_quality as usize - 1];
+    let (satisfaction, chair_satisfaction) = (spec.satisfaction * satiety_mult, spec.chair_satisfaction * satiety_mult);
     world.ledger.mark_dirty();
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     let chair_id = crate::world_gameplay::dining::find_seat(world, i);

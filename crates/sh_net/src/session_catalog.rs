@@ -43,7 +43,8 @@ impl SessionCatalog {
         if self.definition_stamp != resources.definition_stamp {
             log::warn!("{}", lang::trf("net.session_catalog.online_playbook_data_validation_different", &[format_args!("{:016x}", resources.definition_stamp),
                         format_args!("{:016x}", self.definition_stamp)]));
-            return Err(lang::tr("net.session_catalog.different_validation_values_playbook_data").into());
+            return Err(format!("{}（{:016x} / {:016x}）", lang::tr("net.session_catalog.different_validation_values_playbook_data"),
+                self.definition_stamp, resources.definition_stamp));
         }
         Ok(())
     }

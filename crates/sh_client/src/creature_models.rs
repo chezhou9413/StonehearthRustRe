@@ -466,7 +466,9 @@ pub fn build_rigged_creature(
         use sh_assets::palette::BiomeKind;
         g.animal.model(BiomeKind::TEMPERATE) == qb_path || g.animal.model(BiomeKind::DESERT) == qb_path
     });
-    let (rig_path, idle_path, run_path, atk_path) = if qb_path == MonsterKind::BuildingTentacle.qb_path()
+    let (rig_path, idle_path, run_path, atk_path) = if let Some((rig, idle, run)) = assets.vanilla.monsters_gm.mod_unit_rig(qb_path) {
+        (rig, idle, run, None)
+    } else if qb_path == MonsterKind::BuildingTentacle.qb_path()
         || qb_path == MonsterKind::SnaringTentacle.qb_path() {
         let rules = &assets.vanilla.tentacles;
         let idle = rules.idle.clip.path.as_str();
@@ -490,8 +492,12 @@ pub fn build_rigged_creature(
         //各王国的使者包含人类、动物、兔人和哥布林，按人口表实际指定的骨架与动作播放。
         let [idle, run] = npc.actions.map(|i| assets.vanilla.celebrations.actions[i].clip.as_str());
         (npc.rig.as_str(), idle, run, None)
+    } else if let Some(spec) = creature_rig_spec(qb_path) {
+        spec
     } else {
-        creature_rig_spec(qb_path)?
+        //牧场扩展物种按实体加载动作，毛色变体无需单独登记。
+        let motion = assets.vanilla.ecology.pasture_animals.iter().find_map(|a| a.stages.motion_for(qb_path))?;
+        (motion.rig.as_str(), motion.idle.as_str(), motion.run.as_str(), None)
     };
     let choices = assets.vanilla.monsters_gm.body_variants.get(qb_path);
     let rig_path = choices.map_or(rig_path, |body| body.rig.as_str());
@@ -501,6 +507,14 @@ pub fn build_rigged_creature(
     let anim_attack = atk_path.and_then(|p| assets.load_animation("attack", p).ok());
     //人形敌人的攻击和防御按实际骨架加载，动物沿用各自的咬击、抓挠等动作。
     let mut melee = HashMap::new();
+    //同一骨架可被多个战宠复用，动作由各自定义指定。
+    for d in assets.vanilla.monsters_gm.mod_critters.iter().filter(|d| d.models.iter().any(|p| p == qb_path)) {
+        let Some(path) = &d.attack_clip else { continue };
+        match assets.load_animation("attack", path) {
+            Ok(clip) => { melee.insert(sh_sim::companion_attack_pose(d.profile.motion), clip); }
+            Err(e) => log::warn!("战宠 {} 无法加载动作 {path}，{e}", d.entity),
+        }
+    }
     //远程动作按射手和施法者的主手查找。
     use sh_sim::MonsterKind;
     let templates: &[MonsterKind] = if qb_path.contains("/kobolds/kobold/") {

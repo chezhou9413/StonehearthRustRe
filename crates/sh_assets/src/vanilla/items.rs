@@ -18,12 +18,19 @@ pub use equipment::{EquipmentModels, GearBonuses, GearRecovery, HitEffect, Rebuk
 mod attachments;
 pub use attachments::{Attachments, Pavise, WorkTool};
 mod gizmo;
-pub use gizmo::{GizmoProjectile, SiegeGizmoSpec, SiegeSlot, TrapEffect};
+pub use gizmo::{GizmoProjectile, SiegeGizmoSpec, SiegeSlot, TrapEffect, VolleySpec};
 mod ward;
 pub use ward::TitanWardSpec;
 mod workshop;
 pub use golem::{GolemJob, GolemSpec};
 pub use workshop::WorkshopSpec;
+
+//增益 buff 的只读展示：名称和效果说明（悬停显示）。
+#[derive(Debug, Clone)]
+pub struct BuffInfo {
+    pub name: String,
+    pub description: String,
+}
 
 //直接食用或从容器分装的食物。
 #[derive(Debug, Clone)]
@@ -43,6 +50,19 @@ pub struct FoodSpec {
     //席地与坐椅动作分别读取单份食物的循环次数，缺省时使用核心包规则。
     pub effect_loops: [Option<u8>; 2],
     pub quality_tier: u8,
+    //单份食物的增益 buff（名称和效果说明），只读展示用，不参与进食规则。
+    pub applied_buffs: Vec<BuffInfo>,
+}
+
+//ACE 饮料容器/单份饮料的只读展示数据，与进食系统完全隔离。
+#[derive(Debug, Clone)]
+pub struct DrinkSpec {
+    pub servings: u16,
+    pub stacks_per_serving: u16,
+    pub satisfaction: f32,
+    pub chair_satisfaction: f32,
+    pub quality_tier: u8,
+    pub applied_buffs: Vec<BuffInfo>,
 }
 
 impl ResourceDef {
@@ -55,6 +75,8 @@ impl ResourceDef {
 //箱柜的容量、筛选和实物展示由储存组件指定。
 #[derive(Debug, Clone)]
 pub struct StorageSpec {
+    pub decay_tags: Vec<String>,
+    pub decay_rate: f32,
     pub capacity: usize,
     pub is_input_bin: bool,
     pub public: bool,
@@ -128,6 +150,8 @@ pub struct FurnitureSpec {
     pub is_table: bool,
     pub is_portal: bool,
     pub door: Option<super::fixtures::DoorSpec>,
+    //门、窗与带攻城组件的围墙共用耐久和维修工时。
+    pub barrier: Option<super::fixtures::FixtureDurability>,
     pub blocks_walk: bool,
     pub footprint: IVec3,
     pub collision_min: IVec3,
@@ -136,7 +160,11 @@ pub struct FurnitureSpec {
     pub(crate) regions: FixtureRegions,
     pub(crate) region_origin: Vec3,
     pub workshop: Option<WorkshopSpec>,
+    //空桶等设备由装填选项指定操作职业，不一定带工作台组件。
+    pub fill_job: Option<String>,
     pub portal_cut: Option<(IVec2, IVec2)>,
+    //由实体 render_info 的 color_map 与 material_maps 合成的颜色替换和透明/发光样式。
+    pub material_remap: Option<crate::color_map::MaterialRemap>,
 }
 
 //主手、护甲与职业服装的装备属性。
@@ -215,6 +243,7 @@ pub struct ItemMeta {
     pub traveler_gift: bool,
     pub material_mask: MaterialMask,
     pub extra_tags: Vec<u16>,
+    pub herb_properties: Option<Box<str>>,
     pub stockpile_mask: u128,
     pub input_filters: Vec<u16>,
     pub net_worth_gold: u32,
@@ -231,14 +260,21 @@ pub struct ItemMeta {
     pub variable_quality: bool,
     pub talisman_job: Option<String>,
     pub food: Option<FoodSpec>,
+    //饮料只供选中信息框展示，绝不参与 meta.food 的进食/库存/评分核心逻辑。
+    pub drink: Option<DrinkSpec>,
     pub decay: Option<Box<super::decay::DecaySpec>>,
     pub storage: Option<StorageSpec>,
     pub furniture: Option<FurnitureSpec>,
     pub equipment: Option<EquipmentSpec>,
     pub consumable_heal: Option<ConsumableHealSpec>,
+    //增益类药剂（补药/灵药）的 buff（名称和效果说明）与治疗量，只读展示用。
+    pub tonic_buffs: Vec<BuffInfo>,
+    pub tonic_heal: Option<f32>,
     pub unlock_crop: Option<String>,
     pub siege_gizmo: Option<Box<SiegeGizmoSpec>>,
     pub turret_base: bool,
+    //空炮座默认装填成哪种炮台（由装填绑定表反查），用于面板预览伤害、射程和弹药。
+    pub turret_base_target: Option<ResourceId>,
     pub titan_ward: Option<Box<TitanWardSpec>>,
     pub lamp: Option<LampSpec>,
 }
@@ -248,6 +284,7 @@ pub fn build_unified_resources(
     vfs: &ModVfs,
     registry: &ModRegistry,
     materials: &mut MaterialRegistry,
+    item_order: &[String],
 ) -> crate::error::Result<ResourceCatalog> {
     let mut items: Vec<ResourceDef> = Vec::new();
     let mut key_to_id: HashMap<String, ResourceId> = HashMap::new();
@@ -275,13 +312,15 @@ pub fn build_unified_resources(
             if val["golem"] == true && (def.meta.golem.is_none() || def.meta.furniture.is_none()) {
                 return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.valid_definition_check_model_occupational", &[format_args!("{uri}")])));
             }
-            key_to_id.insert(key.clone(), id);
-            uri_to_id.insert(def.uri.clone(), id);
+            if uri_to_id.insert(def.uri.clone(), id).is_some() {
+                return Err(crate::error::AssetError::Definition(format!("基础物品 URI 重复，{}", def.uri)));
+            }
             items.push(def);
         }
     }
 
     //种子、树苗和受精蛋都是实物，按完整别名区分不同物种。
+    let fixed = items.len();
     let mut alias_list: Vec<_> = registry
         .aliases_iter()
         .filter_map(|(alias, path)| {
@@ -299,17 +338,40 @@ pub fn build_unified_resources(
         ord_seq += 1;
         //种子、受精蛋以及同名短键使用完整标识，避免存档和交易混淆职业信物。
         let short = alias.rsplit(':').next().unwrap();
-        let key = if tree_item || hatchable || key_to_id.contains_key(short) { alias } else { short };
+        let key = if tree_item || hatchable { alias } else { short };
         let id = next_id(items.len())?;
         if let Some(def) = parse_item_alias(vfs, registry, materials, alias, key, ord_seq, id) {
-            uri_to_id.insert(alias.to_owned(), id);
-            key_to_id.insert(def.key.clone(), id);
             items.push(def);
         } else if tree_item || hatchable {
             log::warn!("{}", lang::trf("assets.vanilla.cannot_read_articles_models", &[format_args!("{alias}")]));
         }
     }
 
+    //按本局记录固定旧物品的位置，未出现的定义保留上面的确定性顺序并排在末尾。
+    //在所有跨物品索引编译前完成排序，商店、燃料、工位和配方只接触最终编号。
+    if !item_order.is_empty() {
+        let rank: HashMap<_, _> = item_order.iter().enumerate().map(|(i, uri)| (uri.as_str(), i)).collect();
+        items.sort_by_key(|d| rank.get(d.uri.as_str()).copied().unwrap_or(usize::MAX));
+        for (i, uri) in item_order.iter().enumerate() {
+            if items.get(i).is_none_or(|d| d.uri != *uri) {
+                return Err(crate::error::AssetError::Definition(format!("物品目录第 {} 项缺失或重复，{uri}", i + 1)));
+            }
+        }
+    }
+    uri_to_id.clear();
+    for (index, item) in items.iter_mut().enumerate() {
+        let explicit = usize::from(item.id.0) < fixed;
+        item.id = next_id(index)?;
+        if key_to_id.contains_key(&item.key) {
+            if explicit {
+                return Err(crate::error::AssetError::Definition(format!("物品键 {} 与 {} 冲突", item.key, item.uri)));
+            }
+            item.key.clone_from(&item.uri);
+        }
+        if key_to_id.insert(item.key.clone(), item.id).is_some() || uri_to_id.insert(item.uri.clone(), item.id).is_some() {
+            return Err(crate::error::AssetError::Definition(format!("物品标识重复，{}", item.uri)));
+        }
+    }
     super::decay::DecaySpec::bind(&mut items, &uri_to_id)?;
     materials.compile_storage_filters(&mut items)?;
     mark_traveler_gifts(vfs, registry, materials, &mut items);
@@ -422,7 +484,8 @@ fn parse_item_alias(
     let open_loot = root_doc.pointer("/components/stonehearth:commands/commands").and_then(Value::as_array)
         .is_some_and(|list| list.iter().any(|cmd| cmd == "stonehearth:commands:open_loot"))
         && root_doc.pointer("/components/stonehearth:loot_drops/entries").is_some();
-    let is_item = open_loot || root_doc
+    let is_item = open_loot || root_doc.pointer("/entity_data/sh_core:creative").and_then(Value::as_bool) == Some(true)
+        || root_doc
         .pointer("/entity_data/stonehearth:catalog/is_item")
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
@@ -544,12 +607,25 @@ fn parse_item_alias(
         _ => placed_qb,
     };
     let mut furniture = parse_furniture_spec(&root_doc, ghost_doc, placed_qb, alias, open_loot);
+    if let Some(spec) = &mut furniture {
+        spec.material_remap = parse_material_remap(vfs, registry, &root_doc, ghost_doc, &root_path);
+    }
     //床位由归属和睡眠系统管理，不向搬运任务开放普通仓位。
     let storage = if furniture.as_ref().is_some_and(|f| f.is_bed) { None }
         else { parse_storage_spec(vfs, registry, materials, &root_doc, &tag_strings)
             .inspect_err(|e| log::error!("{alias} 仓储分类读取失败，{e}")).ok()? };
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
+        if spec.door.is_none() && (spec.is_window || tag_strings.iter().any(|t| t == "fence" || t == "defense"))
+            && root_doc["entity_data"].get("stonehearth:siege_object").is_some() {
+            spec.barrier = Some(super::fixtures::FixtureDurability::read(&root_doc)
+                .or_else(|| { log::error!("{alias} 围墙或窗户缺少有效生命值或维修工时"); None })?);
+        }
+        //原版使用材质标签区分栅栏与门，扩展包声明的连接长度优先。
+        if spec.fence.is_none() && tag_strings.iter().any(|t| t == "fence" || t == "gate") {
+            let span = spec.footprint.x.max(spec.footprint.z);
+            spec.fence = Some((span, span == 1 || spec.door.is_some()));
+        }
     }
     if let Some(spec) = &mut furniture && (spec.is_bed || spec.pasture_bed.is_some()) {
         for value in root_doc["components"]["stonehearth:mount"]["applied_buffs"].as_array().into_iter().flatten() {
@@ -576,6 +652,7 @@ fn parse_item_alias(
     }
     let consumable_heal = parse_consumable_spec(&root_doc)
         .inspect_err(|e| log::error!("{}", lang::trf("assets.vanilla.access_medicines_failed", &[format_args!("{alias}"), format_args!("{e}")]))).ok()?;
+    let (tonic_buffs, tonic_heal) = parse_tonic_display(vfs, registry, &root_doc);
     let unlock_crop = root_doc.pointer("/entity_data/stonehearth:consumable")
         .filter(|data| data["script"] == "stonehearth:consumables:scripts:unlock_crop")
         .and_then(|data| data["crop"].as_str())
@@ -624,6 +701,7 @@ fn parse_item_alias(
             traveler_gift: false,
             material_mask,
             extra_tags,
+            herb_properties: None,
             stockpile_mask: 0,
             input_filters: Vec::new(),
             net_worth_gold: nw_val.unwrap_or(0) as u32,
@@ -641,15 +719,19 @@ fn parse_item_alias(
             variable_quality,
             talisman_job,
             food,
+            drink: parse_drink_spec(vfs, registry, &root_doc, max_stacks),
             decay: super::decay::DecaySpec::read(vfs, registry, &root_doc, &root_path)
                 .or_else(|| iconic.as_ref().and_then(|(doc, path)| super::decay::DecaySpec::read(vfs, registry, doc, path))),
             storage,
             furniture,
             equipment,
             consumable_heal,
+            tonic_buffs,
+            tonic_heal,
             unlock_crop,
             siege_gizmo,
             turret_base: false,
+            turret_base_target: None,
             titan_ward,
             lamp,
         },
@@ -746,6 +828,10 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
     let servings = max_stacks.div_ceil(stacks_per);
     let serving_name = container.and_then(|_| doc.pointer("/entity_data/stonehearth:catalog/display_name"))
         .and_then(Value::as_str).map(resolve_text);
+    //单份食物的增益 buff：读定义里的 display_name 并走游戏词典转中文，只读展示用。
+    let applied_buffs = buff_display_names(vfs, registry,
+        fd.get("applied_buffs").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|v| v.as_str()));
     Some(FoodSpec {
         diet,
         serving_name,
@@ -759,6 +845,80 @@ fn parse_food_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_s
         pet_satisfaction: satisfaction,
         effect_loops,
         quality_tier,
+        applied_buffs,
+    })
+}
+
+//把 buff 描述里的简单 HTML 标记（<ul>/<li>/<br>/<i> 等）清成纯文本，供悬停提示显示。
+fn clean_buff_desc(raw: &str) -> String {
+    let s = resolve_text(raw);
+    if s.is_empty() || s.contains("i18n(") { return String::new(); }
+    s.replace("<br/>", "\n").replace("<br>", "\n")
+        .replace("<ul>", "").replace("</ul>", "")
+        .replace("<li>", "\n• ").replace("</li>", "")
+        .replace("<i>", "").replace("</i>", "")
+        .replace("<b>", "").replace("</b>", "")
+        .replace("&nbsp;", " ")
+        .lines().map(str::trim).filter(|l| !l.is_empty())
+        .collect::<Vec<_>>().join("\n")
+}
+
+//把一组 buff 别名解析成中文显示名 + 游戏自带的中文效果说明，去重且保持顺序；读不到时回退到末段英文名。
+fn buff_display_names<'a>(vfs: &ModVfs, registry: &ModRegistry, uris: impl Iterator<Item = &'a str>) -> Vec<BuffInfo> {
+    let mut out: Vec<BuffInfo> = Vec::new();
+    for uri in uris {
+        let Ok(doc) = registry.load_merged_json(vfs, uri) else { continue; };
+        let name = doc.get("display_name").and_then(Value::as_str).map(resolve_text)
+            .filter(|s| !s.is_empty() && !s.contains("i18n("))
+            .unwrap_or_else(|| uri.rsplit(':').next().unwrap_or(uri).to_owned());
+        let name = name.trim().trim_start_matches(|c: char| c.is_whitespace() || c == '🍞' || c == '🍰').trim().to_owned();
+        if name.is_empty() || out.iter().any(|b| b.name == name) { continue; }
+        let description = doc.get("description").and_then(Value::as_str)
+            .map(clean_buff_desc).unwrap_or_default();
+        out.push(BuffInfo { name, description });
+    }
+    out
+}
+
+//草药师药剂（stonehearth:consumable 的 consumable_qualities）只读展示：普通品质档的 buff 中文名与治疗量。
+fn parse_tonic_display(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value) -> (Vec<BuffInfo>, Option<f32>) {
+    let Some(cons) = root_doc.pointer("/entity_data/stonehearth:consumable") else { return (Vec::new(), None) };
+    let first = cons.get("consumable_qualities").and_then(Value::as_array)
+        .and_then(|a| a.first());
+    let uris = first.and_then(|r| r.get("buff")).and_then(Value::as_array)
+        .into_iter().flatten().filter_map(|v| v.as_str());
+    let buffs = buff_display_names(vfs, registry, uris);
+    let heal = first.and_then(|r| r.get("health_healed")).and_then(Value::as_f64)
+        .map(|v| v as f32).or_else(|| cons.get("health_healed").and_then(Value::as_f64).map(|v| v as f32))
+        .filter(|&v| v > 0.0);
+    (buffs, heal)
+}
+
+//解析 ACE 饮料容器(stonehearth_ace:drink_container)与单份饮料(stonehearth_ace:drink)。
+//仅用于选中信息框展示，不影响任何游戏规则。
+fn parse_drink_spec(vfs: &ModVfs, registry: &ModRegistry, root_doc: &Value, max_stacks: u16) -> Option<DrinkSpec> {
+    let container = root_doc.pointer("/entity_data/stonehearth_ace:drink_container")?;
+    let uri = container.get("drink")?.as_str()?;
+    let serving = registry.load_merged_json(vfs, uri).ok()?;
+    let dd = serving.pointer("/entity_data/stonehearth_ace:drink")?;
+    let ground = dd.get("default")?;
+    let satisfaction = ground.get("satisfaction")?.as_f64()? as f32;
+    let chair_satisfaction = dd.get("stonehearth:sitting_on_chair")
+        .and_then(|s| s.get("satisfaction")).and_then(Value::as_f64)
+        .map_or(satisfaction, |n| n as f32);
+    let quality_tier = dd.get("quality").and_then(Value::as_u64).unwrap_or(1).min(6) as u8;
+    let stacks_per = container.get("stacks_per_serving").and_then(Value::as_u64).unwrap_or(1).max(1) as u16;
+    let servings = max_stacks.div_ceil(stacks_per);
+    let applied_buffs = buff_display_names(vfs, registry,
+        dd.get("applied_buffs").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|v| v.as_str()));
+    Some(DrinkSpec {
+        servings,
+        stacks_per_serving: stacks_per,
+        satisfaction,
+        chair_satisfaction,
+        quality_tier,
+        applied_buffs,
     })
 }
 
@@ -799,7 +959,13 @@ fn parse_storage_spec(vfs: &ModVfs, registry: &ModRegistry, materials: &mut Mate
     });
     let fixed_filter = list.indices.is_empty() || st["show_filter"] == false
         || single_filter && list.indices.len() == 1 && default_filters.as_ref().is_some_and(|v| v.len() == 1);
+    let decay_rate = st.get("decay_rate").map_or(1.0, |v| v.as_f64().unwrap_or(f64::NAN)) as f32;
+    if !decay_rate.is_finite() || decay_rate < 0.0 {
+        return Err(crate::error::AssetError::Definition("储物容器 decay_rate 必须是非负数".into()));
+    }
     Ok(Some(StorageSpec {
+        decay_tags: tags.to_vec(),
+        decay_rate,
         display,
         capacity: cap,
         is_input_bin: typ == "input_crate",
@@ -890,6 +1056,12 @@ fn parse_furniture_spec(
     let (collision_min, collision_max) = grid_box((min, max));
     let footprint = (max - min).ceil().as_ivec3();
     let workshop = WorkshopSpec::read(root_doc, (collision_min, collision_max));
+    let fill_job = root_doc.pointer("/entity_data/stonehearth_ace:transform_data/transform_options")
+        .and_then(Value::as_object).and_then(|options| options.values().find_map(|option| {
+            option["transform_ingredient_uri"].as_str()?;
+            option["worker_required_job"].as_object()?.iter()
+                .find(|(_, enabled)| enabled.as_bool() == Some(true)).map(|(job, _)| job.clone())
+        }));
     //只读取作者显式指定的美术偏角，不根据家具类别猜测朝向。
     let model_yaw = root_doc.pointer("/components/mob/model_yaw_degrees")
         .or_else(|| ghost_doc?.pointer("/components/mob/model_yaw_degrees"))
@@ -935,6 +1107,7 @@ fn parse_furniture_spec(
         is_chair: is_chair && workshop.is_none(),
         is_table: is_table && workshop.is_none(),
         is_portal,
+        barrier: door.as_ref().and_then(|d| d.durability),
         door,
         blocks_walk,
         footprint,
@@ -943,8 +1116,36 @@ fn parse_furniture_spec(
         regions: FixtureRegions::Boxes(regions),
         region_origin,
         workshop,
+        fill_job,
         portal_cut,
+        material_remap: None,
     })
+}
+
+//读取放置实体、缺失时回退到 ghost 的调色板与材质表，供家具模型重着色和透明渲染。
+fn parse_material_remap(
+    vfs: &ModVfs,
+    registry: &ModRegistry,
+    root_doc: &Value,
+    ghost_doc: Option<&Value>,
+    root_path: &str,
+) -> Option<crate::color_map::MaterialRemap> {
+    let color_map = root_doc.pointer("/components/render_info/color_map").and_then(Value::as_str)
+        .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/render_info/color_map")).and_then(Value::as_str));
+    let color_map = color_map?;
+    let raw_maps = root_doc.pointer("/components/render_info/material_maps").and_then(Value::as_array)
+        .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/render_info/material_maps")).and_then(Value::as_array));
+    let material_maps: Vec<String> = raw_maps.map(|maps| {
+        maps.iter().filter_map(Value::as_str)
+            .map(|path| registry.resolve_uri(path, root_path).unwrap_or_else(|_| path.to_owned()))
+            .collect()
+    }).unwrap_or_default();
+    if material_maps.is_empty() {
+        return None;
+    }
+    crate::color_map::MaterialRemap::build(vfs, registry, color_map, &material_maps)
+        .inspect_err(|e| log::warn!("读取材质映射 {color_map} 失败: {e}"))
+        .ok()
 }
 
 //装备军力按件取整，显式分值优先于物品等级和基础攻防。

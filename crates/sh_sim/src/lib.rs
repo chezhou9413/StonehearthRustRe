@@ -5,6 +5,8 @@ pub mod build_scheduler;
 pub mod animal_work;
 mod wildlife;
 mod pets;
+mod pet_combat;
+pub use pet_combat::attack_pose as companion_attack_pose;
 pub use pets::PetState;
 pub mod building;
 mod blueprint_site;
@@ -29,6 +31,8 @@ mod campaigns_crypt;
 pub mod campaigns_titan;
 pub mod campaigns_visitors;
 mod campaigns_step;
+pub mod affix;
+pub mod ailments;
 pub mod combat;
 mod orders;
 pub use orders::{PatrolRoute, TownOrders};
@@ -125,8 +129,9 @@ pub use crafting::{
 };
 pub use dev_ops::{DevAction, DevAttribute, DevUnit};
 pub use ecology::{
-    BulletinItem, BulletinKind, CritterKind, LivestockAnimal, LivestockKind, PastureZone,
-    ShopItemOffer, TownProgression, TownUpgradeChoiceSpec, TraderVisit, WeatherKind, WildCritter,
+    BulletinItem, BulletinKind, CritterKind, LivestockAnimal, LivestockKind, PastureZone, PetAttackAnim,
+    PetCombat, ShopItemOffer, TownProgression, TownUpgradeChoiceSpec, TraderVisit, WeatherKind,
+    WildCritter,
 };
 pub use quests::{
     ActiveQuest, QuestObjective, QuestRequirement, QuestRequirementKind, QuestReward,
@@ -147,6 +152,7 @@ pub use jobs::{JobId, WorkOrderFlags};
 mod mod_state;
 pub mod mod_maps;
 pub mod mod_components;
+pub mod mod_labels;
 mod mod_needs;
 pub use mod_needs::ConsumeNeed;
 pub mod mod_combat;

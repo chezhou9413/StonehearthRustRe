@@ -53,6 +53,7 @@ pub type TerrainEdits = ironvoxel::stream::Journal<(VoxelMaterial,Option<[u8;3]>
 
 mod systems;
 mod vegetation;
+mod habitats;
 
 //等待玩家确认落营旗帜的队伍和物资。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -195,6 +196,14 @@ pub struct GameWorld {
     pub(crate) next_entity_id: u32,
     pub(crate) next_order_id: u32,
     pub(crate) rng_state: u32,
+    // 开发者面板的全局战斗倍率与飘字开关；只作用于本次运行的存档，不写入磁盘或其他存档。
+    pub dev_damage_mult: f32,
+    pub dev_pierce_bonus: f32,
+    pub dev_damage_numbers: bool,
+    //上帝模式开启时村民制作免材料：不认领库存、不搬原料、直接产出成品。
+    pub dev_free_craft: bool,
+    pub mod_debug: bool,
+    pub mod_catalog: crate::dev_ops::CatalogIndex,
 }
 
 impl GameWorld {
@@ -208,7 +217,7 @@ impl GameWorld {
         let mut bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
         bp.rock_layers = domain.rock_layers;
         let ores = bp.plan_ores(cfg, &resources);
-        Ok(Self::new_from_blueprint(cfg, resources, crops, &bp, ores).0)
+        Ok(Self::new_from_blueprint(cfg, resources, crops, &bp, ores)?.0)
     }
 
     //读档和开局都复用蓝图重建地形，只有新局需要按标记生成地标实体。
@@ -218,17 +227,17 @@ impl GameWorld {
         crops: Arc<CropCatalog>,
         bp: &VanillaWorldBlueprint,
         ores: Vec<Option<crate::voxel_world::ore::Deposit>>,
-    ) -> (Self, crate::voxel_world::scenery::Scenery) {
+    ) -> Result<(Self, crate::voxel_world::scenery::Scenery, Vec<sh_assets::native::abi::MapSpan>), String> {
         let chunks = bp.width() / crate::CHUNK_SIZE;
         let vertical = (bp.profile.peak() as usize + 33).div_ceil(crate::CHUNK_SIZE);
         let offset = crate::embark::landing_offset(cfg.landing_norm, bp.width(), bp.rows);
-        let mut terrain = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset);
+        let (mut terrain, markers) = VoxelWorld::generate_from_blueprint(chunks, vertical, chunks, bp, offset, &resources, &cfg.map_options)?;
         let data = resources.vanilla.as_ref().expect_text("sim.world.production_mineral_deposits_landmarks_requires");
         terrain.deposits = ores;
         terrain.bind_map_layers(resources.native.clone(), &data.ecology.biome(bp.biome).id, bp.seed);
         //洞内只布设矿脉和洞穴生态，避免露天村落、地表森林覆盖地下河。
         let scenery = if bp.is_cavern() { Default::default() } else { terrain.place_scenery(offset, bp, &data.landmarks) };
-        (Self::with_terrain(cfg, resources, crops, terrain), scenery)
+        Ok((Self::with_terrain(cfg, resources, crops, terrain), scenery, markers))
     }
 
     //菜单只持有界面需要的小地形，新局选址后再生成完整地图。
@@ -366,6 +375,12 @@ impl GameWorld {
             installation_site_revision: None,
             season: cfg.starting_season,
             tower_test: false,
+            dev_damage_mult: 1.0,
+            dev_pierce_bonus: 0.0,
+            dev_damage_numbers: false,
+            dev_free_craft: false,
+            mod_debug: false,
+            mod_catalog: Default::default(),
             paused: false,
             time_scale: 1.0,
             sim_time: 0.0,
@@ -432,7 +447,7 @@ impl GameWorld {
         on_progress(0.08, lang::tr("sim.world.s_producing_hulls_water_systems"));
         let bp = VanillaWorldBlueprint::generate(cfg, &resources)?;
         let ores = bp.plan_ores(cfg, &resources);
-        let (mut world, scenery) = Self::new_from_blueprint(cfg, resources, crops, &bp, ores);
+        let (mut world, scenery, markers) = Self::new_from_blueprint(cfg, resources, crops, &bp, ores)?;
         world.start_scenery(scenery);
         world.is_camp_placed = false;
         world.paused = true;
@@ -447,6 +462,7 @@ impl GameWorld {
             reembark_crew: cfg.reembark_crew.clone(),
         });
         on_progress(0.55, lang::tr("sim.world.they_re_generating_wood_berries"));
+        world.populate_habitats(&bp, &markers);
         world.populate_natural_resources(&bp, crate::embark::landing_offset(cfg.landing_norm, bp.width(), bp.rows));
         if !world.terrain.is_dry_ground(world.terrain.size_x() / 2, world.terrain.size_z() / 2) {
             let cell = world.initial_camp_cell()?;
@@ -1218,6 +1234,10 @@ impl GameWorld {
                 self.remove_furniture_raw(to);
             }
         }
+        if let crate::installation::Delivery::AwaitingCraft { job, order } = removed.delivery
+            && self.workshops[job.index()].orders.by_id(order).is_some_and(|o| o.installation == Some(removed.id)) {
+            crate::work_supplies::cancel_order(self, job, order);
+        }
         self.spatial.layout.furniture += 1;
         removed
     }
@@ -1231,7 +1251,8 @@ impl GameWorld {
                 self.return_installation(furn_id, who);
             }
             let mut f = self.remove_furniture_raw(idx);
-            if matches!(f.delivery, crate::installation::Delivery::Construct | crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
+            if matches!(f.delivery, crate::installation::Delivery::Construct | crate::installation::Delivery::AwaitingCraft { .. }
+                | crate::installation::Delivery::AwaitingReplacement | crate::installation::Delivery::AwaitingPlant(_)
                 | crate::installation::Delivery::Relocating(_) | crate::installation::Delivery::Carrying(_)) {
                 self.ledger.mark_dirty();
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);

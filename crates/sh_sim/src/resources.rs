@@ -542,6 +542,9 @@ pub enum SimEvent {
     ConditionEffect { pos: Vec3, effect: usize },
     TownAlertToggled { owner: u8, active: bool },
     Combat(CombatEffect),
+    //开发者面板开启后的世界坐标伤害飘字；只影响本存档本次运行。
+    //element：0 普通颜色，1 毒绿，2 火红，3 冰蓝，4 电黄。
+    DamageNumber { pos: Vec3, amount: f32, hostile: bool, element: u8 },
     //从动作第一帧播放机关自己的声音与粒子。
     GizmoAction { kind: sh_assets::defs::ResourceId, pos: Vec3, yaw: f32 },
     //每次出手单独记录起点，客户端可能一次收到多步模拟结果。
@@ -549,7 +552,8 @@ pub enum SimEvent {
     //只记录方向变化的端点，倍速和联机都能沿实际飞过的折线采样。
     FlightTurn { id: u32, pos: Vec3, at: f32 },
     //快照不再包含已到达的实体，保留末段位置与步内结束时间供画面插值。
-    FlightEnd { id: u32, kind: crate::ProjectileKind, contact: bool, launched_at: f32, from: Vec3, from_at: f32, pos: Vec3, at: f32 },
+    //插入地形后保留的秒数与沿飞行方向的嵌入距离。
+    FlightEnd { id: u32, kind: crate::ProjectileKind, contact: bool, stuck: Option<[f32; 2]>, launched_at: f32, from: Vec3, from_at: f32, pos: Vec3, at: f32 },
     //火花、格挡与受击声在显示时间抵达接触点时一起播放。
     FlightImpact { at: f32, effect: CombatEffect },
     SignalPing { pos: Vec3, color_rgb: [u8; 3] },

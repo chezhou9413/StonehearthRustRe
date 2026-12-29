@@ -161,6 +161,7 @@ impl GameWorld {
                 let old = c.gear.slots[slot as usize].take().expect_text("sim.equipment.equipment_slots");
                 if slot == GearSlot::Torso { c.outfit_style = OutfitStyle::JobDefault; }
                 c.gear.sync_summary();
+                self.refresh_citizen_health(i);
                 self.return_gear(i, old);
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
             }
@@ -263,6 +264,7 @@ impl GameWorld {
             self.return_gear(i, old);
         }
         self.citizens[i].gear.sync_summary();
+        self.refresh_citizen_health(i);
         self.equipment_dirty = true;
     }
 
@@ -282,6 +284,7 @@ impl GameWorld {
             self.return_gear(i, old);
         }
         self.citizens[i].gear.sync_summary();
+        self.refresh_citizen_health(i);
         self.refresh_gear_outfit(i);
         self.equipment_dirty = true;
     }

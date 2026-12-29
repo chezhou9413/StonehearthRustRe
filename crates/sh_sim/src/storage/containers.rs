@@ -79,17 +79,25 @@ pub struct FoodState {
 }
 
 impl FoodState {
-    //随机设置初始新鲜度，首次扣减与全城下一个整点对齐。
-    pub(crate) fn fresh_in_biome(meta: &sh_assets::vanilla::ItemMeta, tick: u64, rate: f32, roll: f32) -> Self {
+    //随机设置初始新鲜度，首次扣减与全城下一个整点对齐；shelf_mult 为经模组补丁后的品质保质倍率。
+    pub(crate) fn fresh_in_biome(meta: &sh_assets::vanilla::ItemMeta, tick: u64, rate: f32, roll: f32, shelf_mult: f32) -> Self {
         use crate::calendar::TICKS_PER_HOUR;
         let portions = meta.food.as_ref().map_or(0, |spec| spec.servings);
         let expires_at = meta.decay.as_ref().filter(|_| rate > 0.0).map_or(0, |rule| {
             let [min, max] = rule.initial;
             let value = min + ((roll * (max - min + 1) as f32) as u32).min(max - min);
-            let hours = (value as f32 / rate).ceil() as u64;
-            (tick / TICKS_PER_HOUR + hours) * TICKS_PER_HOUR
+            let hours = ((value as f32 / rate) * shelf_mult).ceil() as u64;
+            (tick / TICKS_PER_HOUR).saturating_add(hours.max(1)).saturating_mul(TICKS_PER_HOUR)
         });
         Self { portions, harvest_stacks: 0, expires_at }
+    }
+
+    //物品品质变化时按新旧保质倍率折算剩余保质期，避免先按普通品质生成后漏乘品质倍率。
+    pub(crate) fn rescale_expiry(&mut self, tick: u64, old_mult: f32, new_mult: f32) {
+        if self.expires_at == 0 || (old_mult - new_mult).abs() <= 1e-6 { return; }
+        let remaining = self.expires_at.saturating_sub(tick) as f32;
+        let ratio = if old_mult > 0.0 { new_mult / old_mult } else { 1.0 };
+        self.expires_at = tick.saturating_add((remaining * ratio).round().max(1.0) as u64);
     }
 
     //显示阶段和模拟都按整小时计算，不让模型在小时中途提前切换。
@@ -153,7 +161,15 @@ pub struct CarriedItem {
 impl CarriedItem {
     //只在新物品生成时抽取保质期，搬运和归还直接沿用实物。
     pub(crate) fn fresh(world: &mut crate::GameWorld, kind: ResourceId, quality: ItemQuality) -> Self {
-        Self { food: crate::scheduler::fresh_food(world, kind), ..Self::new(kind, quality, 1) }
+        Self { food: crate::scheduler::fresh_food(world, kind, quality), ..Self::new(kind, quality, 1) }
+    }
+
+    //批次完成后调整品质，保留已经消耗的新鲜度。
+    pub(crate) fn change_quality(&mut self, catalog: &ResourceCatalog, tick: u64, grade: ItemQuality) {
+        if self.quality == grade { return; }
+        let curve = catalog.modifiers.for_item(self.resource_id()).food_shelf_life;
+        self.food.rescale_expiry(tick, curve[self.quality as usize - 1], curve[grade as usize - 1]);
+        self.quality = grade;
     }
 
     //同堆中只有第一件可能已开封，后面的整件沿用该堆的保质期。

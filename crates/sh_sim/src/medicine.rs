@@ -1,6 +1,7 @@
 use crate::{Citizen, CitizenRace, GameWorld, ResourceCatalog, buffs::BuffKind};
 use crate::calendar::TICKS_PER_HOUR;
 use serde::{Deserialize, Serialize};
+use sh_assets::modifiers::affix::Kind as Affix;
 use sh_assets::vanilla::medicine::{Ailment, DIAGNOSES, Rules, Pulse, Ranks, COLD, UNDEAD};
 
 mod symptoms;
@@ -31,17 +32,17 @@ fn remaining(rank: f32, strength: u8) -> f32 {
 impl Citizen {
     //疾病能暂时限制体质，不永久改动角色属性。
     pub fn condition_body(&self, resources: &ResourceCatalog) -> u8 {
-        self.condition_stat(resources, self.potion_attribute(resources, 1, self.body.saturating_add(self.buffs.job_body)), |def| def.body) as u8
+        self.condition_stat(resources, self.potion_attribute(resources, 1, self.body.saturating_add(self.gear.affixes.value(Affix::Body) as u8).saturating_add(self.buffs.job_body)), |def| def.body) as u8
     }
 
     //心智影响勤勉、好奇和巧思，康复后自动恢复原值。
     pub fn condition_mind(&self, resources: &ResourceCatalog) -> u8 {
-        self.condition_stat(resources, self.potion_attribute(resources, 0, self.mind), |def| def.mind) as u8
+        self.condition_stat(resources, self.potion_attribute(resources, 0, self.mind.saturating_add(self.gear.affixes.value(Affix::Mind) as u8)), |def| def.mind) as u8
     }
 
     //勇气、意志、同情心和灵感共用当前精神。
     pub fn condition_spirit(&self, resources: &ResourceCatalog) -> u8 {
-        self.condition_stat(resources, self.potion_attribute(resources, 2, self.spirit), |def| def.spirit) as u8
+        self.condition_stat(resources, self.potion_attribute(resources, 2, self.spirit.saturating_add(self.gear.affixes.value(Affix::Spirit) as u8)), |def| def.spirit) as u8
     }
 
     //同一病症的层数和剩余等级只保留一份，供属性和面板共同使用。

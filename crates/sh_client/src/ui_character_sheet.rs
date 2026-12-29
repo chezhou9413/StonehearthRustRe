@@ -118,9 +118,17 @@ pub fn draw_citizen_character_sheet(
         return;
     };
 
+    use crate::ui_mods::panels;
+    let panel = &assets.ui.panels["stonehearth:ui:citizen"];
+    let subject = c.job.alias(&world.resources);
+    if let Some(open) = panels::takeover(ctx, tex, assets, world, &panel.id, cid, subject, actions) {
+        if !open { ui_state.character_sheet_citizen_id = None; }
+        return;
+    }
+    let header_extra = if c.owner == world.viewer && assets.ui.slots.contains_key("slot:citizen_header") { 48.0 } else { 0.0 };
     crate::ui_game_skin::fitted_area(
-        ctx, "sh_citizen_character_sheet", Vec2::new(724.0, 850.0),
-        crate::ui_game_skin::WindowPosition::TitleDrag(egui::pos2(10.0, 10.0)),
+        ctx, "sh_citizen_character_sheet", Vec2::new(724.0, 850.0 + header_extra),
+        crate::ui_game_skin::WindowPosition::TitleDrag(panel.style.position.unwrap_or([10.0, 10.0]).into()),
         |ui, win_r| {
             paint_gui_window(ui.painter(), ctx, tex, assets, win_r, 1.0);
             paint_gui_title(
@@ -140,28 +148,50 @@ pub fn draw_citizen_character_sheet(
             }
 
             header::draw(ui, tex, assets, world, c, ui_state, tool, actions, win_r);
-            let tab_y = win_r.top() + 348.0;
+            if header_extra > 0.0 {
+                let r = Rect::from_min_size(win_r.min + Vec2::new(24.0, 343.0), Vec2::new(676.0, header_extra));
+                sh_clipped_child(ui, r, |ui| {
+                    use crate::ui_mods::slots::{self, Detail};
+                    egui::ScrollArea::vertical().id_salt("extra_header").show(ui, |ui| {
+                        slots::draw(ui, tex, assets, world, cid, subject, Detail {
+                            slot: "slot:citizen_header", kind: "citizen", ..Default::default()
+                        }, actions);
+                    });
+                });
+            }
+            let tab_y = win_r.top() + 348.0 + header_extra;
             let mut tabs = ["morale_title", "attributes", "equipment", "backpack_tab_name", "abilities", "appeal"].map(text).to_vec();
             if !world.resources.titles.population.is_empty() { tabs.push(lang::tr("ui.character_sheet.titles").into()); }
-            if ui_state.character_sheet_tab as usize >= tabs.len() { ui_state.character_sheet_tab = 0; }
-            let width = 690.0 / tabs.len() as f32;
-            for (idx, lbl) in tabs.into_iter().enumerate() {
-                let tr = Rect::from_min_size(Pos2::new(win_r.left() + 18.0 + idx as f32 * width, tab_y), Vec2::new(width - 4.0, 38.0));
-                if sh_flat_button(ui, ctx, tex, assets, tr, &lbl, 16.0, 0.95, true).clicked() {
-                    ui_state.character_sheet_tab = idx as u8;
+            let visible = panels::tabs(panel, subject, tabs.len());
+            let Some((first, _)) = visible.clone().next() else { return };
+            if !visible.clone().any(|(id, _)| ui_state.character_sheet_tab == id) { ui_state.character_sheet_tab = first; }
+            let width = 690.0 / visible.clone().count() as f32;
+            for (column, (id, w)) in visible.clone().enumerate() {
+                let tr = Rect::from_min_size(Pos2::new(win_r.left() + 18.0 + column as f32 * width, tab_y), Vec2::new(width - 4.0, 38.0));
+                let label = if w.title.is_empty() { tabs[id as usize].as_str() } else { lang::label(&w.title) };
+                let title = if w.icon.is_empty() { label } else { "" };
+                let button = sh_flat_button(ui, ctx, tex, assets, tr, title, 16.0, 0.95, true);
+                panels::tab_icon(ui, tex, assets, tr, w);
+                if button.on_hover_text(label).clicked() {
+                    panels::click(assets, world, panel, w, cid, actions);
+                    ui_state.character_sheet_tab = id;
                     actions.small_click = true;
                 }
-                if ui_state.character_sheet_tab == idx as u8 {
+                if ui_state.character_sheet_tab == id {
                     ui.painter().line_segment([tr.left_top(), tr.right_top()], egui::Stroke::new(3.0_f32, Color32::GOLD));
                 }
             }
-            let body_r = Rect::from_min_size(win_r.min + Vec2::new(10.0, 400.0), Vec2::new(704.0, 430.0));
+            let body_r = Rect::from_min_size(win_r.min + Vec2::new(10.0, 400.0 + header_extra), Vec2::new(704.0, 430.0));
             if ui_state.character_sheet_tab == 0 {
-                morale::draw(ui, tex, assets, world, c, body_r);
+                morale::draw(ui, tex, assets, world, c, body_r, actions);
                 return;
             }
             paint_gui_well(ui.painter(), ctx, tex, assets, body_r);
             sh_clipped_child(ui, body_r.shrink(14.0), |ui| {
+                if let Some((_, tab)) = visible.into_iter().find(|(id, w)| *id == ui_state.character_sheet_tab && w.native.is_none()) {
+                    panels::content(ui, tex, assets, world, panel, Some(tab), cid, subject, actions);
+                    return;
+                }
                 egui::ScrollArea::vertical().id_salt(("sheet", cid, ui_state.character_sheet_tab))
                     .auto_shrink([false, false]).show(ui, |ui| match ui_state.character_sheet_tab {
                 1 => {

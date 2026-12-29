@@ -14,6 +14,10 @@ impl AnimState {
             ShotMotion::Bow => Self::BowShot,
             ShotMotion::Forehand => Self::MeleeSwing,
             ShotMotion::Backhand => Self::MeleeBackhand,
+            ShotMotion::ChromaticBurst => Self::DragonChromaticBurst,
+            ShotMotion::FireBurst => Self::DragonFireBurst,
+            ShotMotion::IceBurst => Self::DragonIceBurst,
+            ShotMotion::NatureBurst => Self::DragonNatureBurst,
         }
     }
 }
@@ -21,7 +25,9 @@ impl AnimState {
 impl HostileUnit {
     //战斗和显示按相同的模板及主手选择远程动作。
     pub fn ranged<'a>(&self, data: &'a VanillaData) -> Option<&'a EnemyRanged> {
-        if !self.kind.is_ranged() { return None; }
+        //模组怪物按自己模板里的主手判断远程，不再受基础形态的种类限制。
+        let mod_unit = self.template.as_deref().is_some_and(|key| key.starts_with("mod/"));
+        if !self.kind.is_ranged() && !mod_unit { return None; }
         self.tuning(data)?.moves.ranged(self.id)
     }
 
@@ -64,7 +70,7 @@ pub(super) fn launch(
     pierce: f32, next: &mut u32, events: &mut Vec<SimEvent>, launched_at: f32,
 ) -> CombatProjectile {
     let from = flight::origin(spec, Vec3::from_array(m.pos), m.yaw);
-    let (vel, defense) = flight::aim(spec, from, pos);
+    let (vel, defense) = flight::aim_at(spec, from, pos, Vec3::ZERO);
     CombatProjectile {
         id: flight::launch(next, events, from, launched_at),
         launched_at,
@@ -74,6 +80,6 @@ pub(super) fn launch(
         target_height: spec.height,
         kind: spec.kind,
         attack: ProjectileAttack::Enemy { pierce },
-        shooter_id: m.id,
+        shooter_id: m.id, rules: spec.rules, pierced: Vec::new(),
     }
 }

@@ -167,7 +167,7 @@ impl GameWorld {
     fn hand_out_starting_material(&mut self, first: usize, kind: ResourceId, amount: usize) -> usize {
         let handed = amount.min(self.citizens.len() - first);
         for i in first..first + handed {
-            let food = crate::scheduler::fresh_food(self, kind);
+            let food = crate::scheduler::fresh_food(self, kind, crate::storage::ItemQuality::Normal);
             let c = &mut self.citizens[i];
             c.carrying = Some(kind);
             c.carrying_food = food;

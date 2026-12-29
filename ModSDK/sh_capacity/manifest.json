@@ -1,0 +1,15 @@
+{
+  "info": {
+    "name": "箱柜扩容",
+    "namespace": "sh_capacity",
+    "version": "1.0.0",
+    "description": "普通储物家具容量四倍，供料、输出、液体容器和内部插槽沿用原容量。",
+    "dependencies": [
+      "sh_core"
+    ],
+    "default_enabled": false
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/modifiers.json)"
+  }
+}

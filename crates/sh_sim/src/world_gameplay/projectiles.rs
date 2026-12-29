@@ -1,3 +1,4 @@
+mod ballistic;
 use sh_assets::i18n::ExpectText as _;
 use glam::Vec3;
 use sh_assets::vanilla::jobs::ArrowMode;
@@ -32,10 +33,14 @@ impl GameWorld {
             (now - start).min(dt)
         };
         let mut contacts = Vec::new();
+        let mut sweep = ballistic::Sweep::default();
         projectiles.retain_mut(|proj| {
             //只推进本步出手后的时间，防御倒计时和碰撞沿用同一段。
             let dt = span(proj);
             if dt <= 0.0 { return true; }
+            if proj.rules.mode != sh_assets::modifiers::Trajectory::Tracking {
+                return self.advance_ballistic(proj, dt, truce_camps, &mut sweep, &mut contacts);
+            }
             let start = Vec3::from_array(proj.pos);
             if proj.vel == [0.0; 3] && !self.release_skill_shot(proj, truce_camps) {
                 proj.finish(&mut self.events, start, self.sim_time, dt, false);
@@ -62,7 +67,9 @@ impl GameWorld {
                 flight::Arrival::Expired(pos) | flight::Arrival::Terrain(pos, _) | flight::Arrival::Target(pos) => pos,
             };
             let contact = matches!(arrival, flight::Arrival::Terrain(..) | flight::Arrival::Target(_));
-            let (at, travel) = proj.finish(&mut self.events, pos, self.sim_time, dt, contact);
+            let (at, travel) = if matches!(arrival, flight::Arrival::Terrain(..)) && proj.rules.stick_seconds > 0.0 {
+                proj.plant(&mut self.events, pos, self.sim_time, dt)
+            } else { proj.finish(&mut self.events, pos, self.sim_time, dt, contact) };
             match arrival {
                 flight::Arrival::Terrain(..) => self.events.push(SimEvent::FlightImpact { at, effect: crate::CombatEffect::SurfaceImpact { pos } }),
                 flight::Arrival::Target(_) => {
@@ -117,7 +124,9 @@ impl GameWorld {
                         continue;
                     };
                     let armor = self.hostiles[j].armor * (1.0 - pierce.clamp(0.0, 1.0));
-                    let damage = self.damage_after_armor(power, armor, None);
+                    let power = power * shot.rules.falloff.powi(shot.pierced.len() as i32);
+                    let bonus = (self.hostiles[j].armor - shot.rules.armor_threshold).max(0.0) * shot.rules.armor_bonus;
+                    let damage = self.damage_after_armor(power, armor, None) + bonus;
                     let applied = self.roll_arrow_status(status);
                     let damage = self.monster_hit(j, shooter, sh_assets::native::abi::HIT_PROJECTILE, damage);
                     let m = &mut self.hostiles[j];
@@ -127,9 +136,9 @@ impl GameWorld {
                     let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.arrow_bag_requires_career_chart").constants.archery.arrows;
                     let effect = archer::impact(&mut m.buffs, applied.filter(|_| m.hp > 0.0), shooter, feet, at, rules);
                     self.events.push(SimEvent::FlightImpact { at, effect });
-                    if let ProjectileAttack::Gizmo { kind, owner } = attack {
+                    if let ProjectileAttack::Gizmo { kind, owner, prepaid, .. } = attack {
                         self.gizmo_statuses(j, owner, shooter, kind);
-                        *turret_hits.entry(shooter).or_default() += 1;
+                        if !prepaid && shot.pierced.is_empty() { *turret_hits.entry(shooter).or_default() += 1; }
                     } else if !matches!(attack, ProjectileAttack::Turret { .. }) {
                         self.record_aggro(j, shooter, damage);
                     }
@@ -138,6 +147,11 @@ impl GameWorld {
                 CombatTarget::Wildlife { id, owner } => {
                     let power = self.projectile_power(shooter, attack).map(|(amount, _, status)| (amount, status));
                     self.hit_wildlife(hunting::HuntHit { id, owner, shooter, power, feet, at, left });
+                }
+                CombatTarget::Pet(id) => {
+                    let Some((damage, pierce, _)) = self.projectile_power(shooter, attack) else { continue };
+                    self.events.push(SimEvent::FlightImpact { at, effect: crate::CombatEffect::body_impact(feet) });
+                    self.hit_pet_damage(id, damage, pierce);
                 }
                 _ => {
                     let Some((damage, pierce, _)) = self.projectile_power(shooter, attack) else { continue };
@@ -157,12 +171,12 @@ impl GameWorld {
             let mut spent = Vec::new();
             for f in &mut self.furniture {
                 if f.siege_is_turret && let Some(hits) = turret_hits.get(&f.id) {
-                    f.ammo -= *hits;
+                    f.ammo = f.ammo.saturating_sub(*hits);
                     if f.ammo == 0 && let Some(gizmo) = f.gizmo {
                         if gizmo.disposable {
                             spent.push(f.id);
                         } else if let Some(base) = gizmo.reload_base {
-                            f.change_gizmo(self.resources.get(base));
+                            f.change_gizmo(self.resources.get(base), &self.resources);
                             self.ledger.mark_dirty();
                         }
                     }
@@ -197,7 +211,11 @@ impl GameWorld {
                 Some((m.attack_power(), 1.0 - armor, None))
             }
             ProjectileAttack::Turret { damage } => Some((damage, 0.0, None)),
-            ProjectileAttack::Gizmo { kind, .. } => Some((self.resources.get(kind).meta.siege_gizmo.as_ref()?.damage, 0.0, None)),
+            ProjectileAttack::Gizmo { kind, quality, .. } => Some((
+                self.resources.get(kind).meta.siege_gizmo.as_ref()?.damage
+                    * self.resources.modifiers.for_item(kind).gizmo_damage[quality as usize - 1],
+                0.0, None,
+            )),
         }
     }
 }

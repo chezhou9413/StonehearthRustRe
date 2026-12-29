@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 
 use glam::{IVec3, Vec3};
 use sh_assets::defs::{ResourceCatalog, ResourceId};
+use sh_assets::{modifiers::affix::Kind as Affix, native::Point};
 
 pub use crate::attributes::{AttributeRolls, TraitEffects};
 use crate::building::BuildWorkKind;
@@ -355,6 +356,22 @@ pub enum AnimState {
     Claws = 113,
     Twist = 114,
     PowerStrike = 115,
+    //龙类等模组大型生物的吐息、爆炸与齐射动作，与本地形动作相互独立。
+    DragonExplosion = 116,
+    DragonChromaticBreath = 117,
+    DragonFireBreath = 118,
+    DragonIceBreath = 119,
+    DragonNatureBreath = 120,
+    DragonEmoteCute = 121,
+    DragonChromaticBurst = 122,
+    DragonFireBurst = 123,
+    DragonIceBurst = 124,
+    DragonNatureBurst = 125,
+    //龙类撕咬在龙骨架里叫 bite，和通用 combat_bite 剪辑不同。
+    DragonBite = 126,
+    FishCast = 127,
+    FishWait = 128,
+    FishReel = 129,
 }
 
 impl AnimState {
@@ -532,6 +549,20 @@ impl AnimState {
             113 => Self::Claws,
             114 => Self::Twist,
             115 => Self::PowerStrike,
+            116 => Self::DragonExplosion,
+            117 => Self::DragonChromaticBreath,
+            118 => Self::DragonFireBreath,
+            119 => Self::DragonIceBreath,
+            120 => Self::DragonNatureBreath,
+            121 => Self::DragonEmoteCute,
+            122 => Self::DragonChromaticBurst,
+            123 => Self::DragonFireBurst,
+            124 => Self::DragonIceBurst,
+            125 => Self::DragonNatureBurst,
+            126 => Self::DragonBite,
+            127 => Self::FishCast,
+            128 => Self::FishWait,
+            129 => Self::FishReel,
             _ => Self::Idle,
         }
     }
@@ -714,6 +745,8 @@ pub enum CitizenTask {
     },
     Rescue {
         target_citizen_id: u32,
+        #[serde(default)]
+        manual: bool,
         stage: u8,
         bed_id: Option<u32>,
         dest_cell: IVec3,
@@ -1002,7 +1035,9 @@ impl Citizen {
         let limit = 1.0 - self.buffs.health_reduction;
         let hp = (base - stamina + self.condition_stat(resources, stamina + extra, |d| d.stamina))
             * Self::appetite(&self.extra_traits) * limit;
-        hp.min(self.potion_haste(resources).1)
+        let growth = self.growth(resources).map_or(1.0, |(g, n)| 1.0 + g.health * n);
+        let value = hp * self.gear.affixes.factor(Affix::MaxHp) * growth;
+        self.stat(resources, Point::MaxHp, value, false).min(self.potion_haste(resources).1).max(1.0)
     }
 
     //魔像使用成品耐久，幼儿沿用事件设定的上限，其余居民计入当前训练和职业经历。
@@ -1118,15 +1153,17 @@ impl Citizen {
         let energy = if self.buffs.has(crate::buffs::BuffKind::EnergyTonic) { world.resources.tonics().speed } else { 1.0 };
         let perks = world.job_benefits(self);
         let effects = world.mod_state.resident_effects(&world.resources, self);
-        let body_effect = self.potion_attribute(&world.resources, 1, self.body.saturating_add(self.buffs.job_body)) - f32::from(self.body);
+        let body_effect = self.potion_attribute(&world.resources, 1, self.body.saturating_add(self.gear.affixes.value(Affix::Body) as u8).saturating_add(self.buffs.job_body)) - f32::from(self.body);
         let speed = (self.speed_stat() + body_effect * 3.0 + perks.speed + perks.battle.speed + effects.speed).max(0.0) * self.trait_effects.speed
             * effects.rates.speed * energy * self.potion_haste(&world.resources).0 * self.injury_speed(&world.resources);
         let speed = self.weather_effects().fold(speed, |v, e| (v * e.speed).max(e.min_speed));
         let speed = self.condition_stat(&world.resources, speed, |d| d.speed);
-        self.buffs.guest_effects(&world.resources).fold(speed, |v, (_, _, e)| match e {
+        let speed = self.buffs.guest_effects(&world.resources).fold(speed, |v, (_, _, e)| match e {
             sh_assets::encounters::GuestEffectKind::Fog { speed_cap } => v.min(f32::from(*speed_cap)),
             _ => v,
-        })
+        });
+        let growth = self.growth(&world.resources).map_or(1.0, |(g, n)| 1.0 + g.speed * n);
+        self.stat(&world.resources, Point::MoveSpeed, speed * growth * self.gear.affixes.factor(Affix::Speed), false)
     }
 
     //勇气补剂对已有职业加成和光环一同生效。
@@ -1138,7 +1175,7 @@ impl Citizen {
         let hero = if self.buffs.has(crate::buffs::BuffKind::Cheer(crate::buffs::CheerDay::Hero)) { resources.town_bonuses().hero_courage } else { 1.0 };
         let tonic = if self.buffs.has(crate::buffs::BuffKind::CourageTonic) { resources.tonics().courage } else { 1.0 };
         let base = f32::from(self.condition_spirit(resources)) * 10.0 + self.attributes.courage as f32 + knight_bonus + self.gear.bonuses.courage_add;
-        let courage = self.buffs.courage(base) * self.gear.bonuses.courage * self.luck_multiplier() * hero * tonic * effects.rates.courage;
+        let courage = self.buffs.courage(base * self.gear.affixes.factor(Affix::Courage)) * self.gear.bonuses.courage * self.luck_multiplier() * hero * tonic * effects.rates.courage;
         let courage = self.condition_stat(resources, courage, |d| d.courage) * self.pavise(world).map_or(1.0, |p| p.courage);
         self.buffs.guest_effects(resources).fold(courage, |v, (_, _, e)| match e {
             sh_assets::encounters::GuestEffectKind::Fright { courage_percent, .. } => v * f32::from(*courage_percent) / 100.0,
@@ -1158,7 +1195,7 @@ impl Citizen {
         let infection = if self.buffs.has(crate::buffs::BuffKind::UndeadInfection) {
             world.resources.vanilla.as_ref().expect_text("sim.entity.infection_requires_definition_combat").constants.melee.infection_willpower
         } else { 1.0 };
-        let will = (f32::from(self.condition_spirit(&world.resources)) * 10.0 + self.attributes.willpower as f32 + herb + rest) * self.gear.bonuses.willpower
+        let will = (f32::from(self.condition_spirit(&world.resources)) * 10.0 + self.attributes.willpower as f32 + herb + rest) * self.gear.bonuses.willpower * self.gear.affixes.factor(Affix::Willpower)
             * self.luck_multiplier() * storm * infection * effects.rates.willpower * self.weather_effects().map(|e| e.willpower).product::<f32>();
         let will = self.condition_stat(&world.resources, will, |d| d.willpower);
         self.buffs.guest_effects(&world.resources).fold(will, |v, (_, _, e)| match e {
@@ -1208,7 +1245,9 @@ impl Citizen {
         if self.golem.is_some() { return self.work_speed; }
         let resources = &world.resources;
         let modifiers = world.mod_state.resident_effects(resources, self);
+        let affinity = 1.0 + self.preference_work_bonus(resources);
         (self.work_speed * self.mood_band(resources).work_speed_mult(resources)).clamp(0.6, 2.8) * modifiers.work_rate() * self.gear.bonuses.work
+            * affinity.max(0.05)
     }
 
     //工匠的备料记在批次里，移动时只读行程上记录的负重，不必扫描工坊。

@@ -16,7 +16,7 @@ impl GameWorld {
         let candidates: Option<std::sync::Arc<[u32]>> =
             volley.then(|| targets.iter().map(|&j| self.hostiles[j].id).collect());
         let spec = FlightSpec { kind: ProjectileKind::Skill(slot), start: shot.start,
-            height: shot.height, speed: shot.speed };
+            height: shot.height, speed: shot.speed, rules: Default::default() };
         for n in 1..=count {
             let pos = if volley {
                 let angle = std::f32::consts::TAU * f32::from(n) / f32::from(count);
@@ -27,6 +27,7 @@ impl GameWorld {
             let launched_at = self.sim_time + delay * FIXED_TICK_DT;
             let release = launched_at + f32::from(shot.hover_ticks) * FIXED_TICK_DT;
             self.projectiles.push(CombatProjectile {
+                rules: Default::default(), pierced: Vec::new(),
                 id: flight::launch(&mut self.next_entity_id, &mut self.events, pos, launched_at),
                 launched_at, pos: pos.to_array(), vel: [0.0; 3], defense: Default::default(),
                 target: CombatTarget::Monster(self.hostiles[first].id), target_height: shot.height,
@@ -53,7 +54,7 @@ impl GameWorld {
         }
         let Some(feet) = self.combat_target_position(p.target, truce, start) else { return false };
         let shot = self.resources.abilities.skills[*slot].projectile.as_ref().unwrap();
-        let spec = FlightSpec { kind: p.kind, start: shot.start, height: shot.height, speed: shot.speed };
+        let spec = FlightSpec { kind: p.kind, start: shot.start, height: shot.height, speed: shot.speed, rules: Default::default() };
         (p.vel, p.defense) = flight::aim(spec, start, feet);
         //原地悬停的灵弹命中时直接结算，普通投射物允许格挡。
         if shot.hover_ticks != 0 { p.defense = Default::default(); }

@@ -1,0 +1,20 @@
+{
+  "info": {
+    "name": "i18n(sh_inspector:info.name)",
+    "namespace": "sh_inspector",
+    "version": "0.1.0",
+    "author": "WorkBuddy",
+    "description": "i18n(sh_inspector:info.description)",
+    "dependencies": [
+      "sh_core"
+    ],
+    "default_enabled": false
+  },
+  "need_defs": "file(data/needs.json)",
+  "combat_defs": "file(data/combat.json)",
+  "native": {
+    "library": "bin/sh_inspector.dll",
+    "defs": "data/native.json",
+    "min_api": 13
+  }
+}

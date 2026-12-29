@@ -72,6 +72,7 @@ impl FoodSummary {
 //保留同一规格的实物总数、可领取数、占用数、食物汇总和第一件可用实物来源。
 #[derive(Default)]
 struct Stock {
+    object: u32,
     total: u32,
     free: u32,
     occupied: u32,
@@ -233,6 +234,13 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                     skin::caption(ui, r.shrink(2.0), Align2::RIGHT_BOTTOM, &count, 15.0, Color32::WHITE);
                     let resp = resp.on_hover_ui(|ui| {
                         show_tooltip(ui, world, key, &stock, own, seed, usable);
+                            if own {
+                                use crate::ui_mods::slots::{self, Detail};
+                                slots::draw(ui, tex, assets, world, store.id(), &def.uri, Detail {
+                                    slot: "slot:storage_hover", kind: "storage", quality: grade as u8,
+                                    object: if stock.total == 1 { stock.object } else { 0 }, ..Default::default()
+                                }, actions);
+                            }
                     });
                     if let Some(item) = source && resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         let source = StockSelection::Exact(item);

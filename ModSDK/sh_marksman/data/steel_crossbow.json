@@ -1,0 +1,18 @@
+{
+  "entity_data": {
+    "stonehearth:combat:weapon_data": {
+      "base_damage": 64,
+      "base_ranged_damage": 64,
+      "trajectory": {
+        "mode": "low",
+        "lead": true,
+        "reload_seconds": 1.2,
+        "pierce_override": 1,
+        "damage_per_body": 0,
+        "armor_per_body": 0.2333,
+        "stick_seconds": 8,
+        "embed": 0.12
+      }
+    }
+  }
+}

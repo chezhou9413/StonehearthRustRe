@@ -79,9 +79,10 @@ pub(crate) fn window_content(
     let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
     let title_rect = title_bar(outer);
     let title_min = title_rect.min;
+    let theme = &assets.ui.theme;
     for (path, rect, zoom) in [
-        ("stonehearth/ui/root/css/images/gui/panel.png", outer, 10.0),
-        ("stonehearth/ui/root/css/images/gui/title.png", title_rect, 5.0),
+        (theme.frame.as_deref().unwrap(), outer, 10.0),
+        (theme.title_bar.as_deref().unwrap(), title_rect, 5.0),
     ] {
         if let Some(img) = tex.get_or_load_icon(ui.ctx(), assets, path) {
             border_image(ui.painter(), rect, &img, BORDER, BORDER, zoom, Color32::WHITE);
@@ -104,8 +105,8 @@ pub(crate) fn window_content(
         title_rect.left_center() + vec2(19.0, -2.0),
         Align2::LEFT_CENTER,
         title,
-        control_font(20.0),
-        Color32::from_rgb(255, 192, 0),
+        control_font(theme.title_size.unwrap()),
+        crate::ui_mods::panels::color(theme.title_color.unwrap()),
         Color32::BLACK,
     );
     let closed = with_close && crate::ui_shell_kit::sh_close_button(ui, tex, close);
@@ -120,7 +121,7 @@ pub(crate) fn window_content(
 //固定画布的图片、子控件、裁剪和鼠标命中共用一个缩放变换。
 pub(crate) fn fitted_area<R>(
     ctx: &Context,
-    name: &'static str,
+    name: &str,
     size: Vec2,
     position: WindowPosition,
     contents: impl FnOnce(&mut Ui, Rect) -> R,
@@ -129,7 +130,7 @@ pub(crate) fn fitted_area<R>(
     if matches!(position, WindowPosition::CenteredDrag) {
         //底纹只占用部分高度，居中和缩放时还要避开上方突出的命令按钮。
         let viewport = ctx.screen_rect();
-        let (_, _, dock_scale) = crate::ui_menu::dock_geometry(viewport);
+        let (_, _, dock_scale) = crate::ui_menu::dock_geometry(ctx);
         screen.max.y = screen.bottom().min(viewport.bottom() - crate::ui_menu::DOCK_HEIGHT * dock_scale);
     }
     if !screen.is_positive() {
@@ -216,7 +217,7 @@ pub fn game_window(
     ctx: &Context,
     tex: &mut UiTextures,
     assets: &AssetDatabase,
-    id: &'static str,
+    id: &str,
     title: impl AsRef<str>,
     preferred_size: Vec2,
     position: WindowPosition,

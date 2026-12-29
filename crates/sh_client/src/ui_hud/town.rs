@@ -46,11 +46,21 @@ pub fn draw_original_town_window(
     actions: &mut UiActions,
 ) {
     if !state.show_town_panel { return; }
+    use crate::ui_mods::panels;
+    let panel = &assets.ui.panels["stonehearth:ui:town"];
+    if let Some(open) = panels::takeover(ctx, tex, assets, world, &panel.id, 0, "", actions) {
+        state.show_town_panel = open;
+        return;
+    }
     let mut open = true;
     game_window(
         ctx, tex, assets, "stonehearth_town_overview", lang::tr("ui.hud.town_overview_2"),
-        vec2(750.0, 650.0), WindowPosition::CenteredDrag, &mut open,
+        panel.style.size.map_or(vec2(750.0, 650.0), Into::into),
+        panel.style.position.map_or(WindowPosition::CenteredDrag, |p| WindowPosition::TitleDrag(p.into())), &mut open,
         |ui, tex| {
+            let available = panels::tabs(panel, "", if world.resources.encounters.market.is_some() { 6 } else { 5 });
+            let Some((first, _)) = available.clone().next() else { return };
+            if !available.clone().any(|(id, _)| state.town_tab == id) { state.town_tab = first; }
             let body = ui.available_rect_before_wrap();
             let tabs = Rect::from_min_size(body.min + vec2(3.0, 96.0), vec2(body.width() - 6.0, 42.0));
             let well = Rect::from_min_max(pos2(body.left(), tabs.bottom() - 2.0), body.max);
@@ -60,13 +70,17 @@ pub fn draw_original_town_window(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
                     let story = sh_assets::i18n::t("ui.town.campaigns");
-                    let has_market = world.resources.encounters.market.is_some();
-                    let width = if has_market { (ui.available_width() - 15.0) / 6.0 } else { 121.0 };
-                    for (tab, label) in [lang::tr("ui.hud.town_overview"), lang::tr("ui.hud.inventory_2"), lang::tr("ui.hud.log"), lang::tr("ui.hud.add"), story.as_str(), lang::tr("ui.hud.market")].into_iter()
-                        .take(if has_market { 6 } else { 5 }).enumerate() {
-                        let tab = tab as u8;
-                        let response = skin_tab(ui, tex, assets, label, vec2(width, 40.0), state.town_tab == tab);
-                        if response.clicked() && state.town_tab != tab {
+                    let count = available.clone().count() as f32;
+                    let width = ((ui.available_width() + 3.0) / count - 3.0).min(121.0);
+                    let names = [lang::tr("ui.hud.town_overview"), lang::tr("ui.hud.inventory_2"), lang::tr("ui.hud.log"),
+                        lang::tr("ui.hud.add"), story.as_str(), lang::tr("ui.hud.market")];
+                    for (tab, w) in available.clone() {
+                        let label = if w.title.is_empty() { names[tab as usize] } else { lang::label(&w.title) };
+                        let title = if w.icon.is_empty() { label } else { "" };
+                        let response = skin_tab(ui, tex, assets, title, vec2(width, 40.0), state.town_tab == tab).on_hover_text(label);
+                        panels::tab_icon(ui, tex, assets, response.rect, w);
+                        if response.clicked() {
+                            panels::click(assets, world, panel, w, 0, actions);
                             state.town_tab = tab;
                             state.journal_day = None;
                             actions.small_click = true;
@@ -80,6 +94,10 @@ pub fn draw_original_town_window(
                 });
             });
             skin::region(ui, well.shrink(12.0), |ui| {
+                if let Some((_, tab)) = available.into_iter().find(|(id, w)| *id == state.town_tab && w.native.is_none()) {
+                    panels::content(ui, tex, assets, world, panel, Some(tab), 0, "", actions);
+                    return;
+                }
                 match state.town_tab {
                     1 => inventory::draw(ui, tex, assets, world, state, owner, actions),
                     2 => journal::draw(ui, tex, assets, world, state, owner, actions),

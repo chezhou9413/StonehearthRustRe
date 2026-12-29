@@ -9,6 +9,7 @@ pub(crate) struct Picker {
     value: i64,
     mode: Mode,
     cells: Vec<IVec3>,
+    pub(super) placement: Option<super::placement::Placement>,
 }
 
 //单点和矩形自动提交，路线允许撤回最后一个点。
@@ -16,6 +17,33 @@ pub(crate) struct Picker {
 enum Mode { Point, Area, Route }
 
 impl Picker {
+    //放置是带模型和朝向的单点工具。
+    pub fn placement(world: &sh_sim::GameWorld, action: String, json: &str, value: i64) -> Option<Self> {
+        let placement = Some(super::placement::Placement::new(world, json)?);
+        Some(Self { action, value, mode: Mode::Point, cells: Vec::new(), placement })
+    }
+
+    pub fn placing(&self) -> bool { self.placement.is_some() }
+
+    pub fn water(&self) -> bool { self.placement.as_ref().is_some_and(|p| p.water) }
+
+    //不影响普通点选、区域框选和路线工具。
+    pub fn rotate(&mut self, step: i32) {
+        if let Some(p) = &mut self.placement { p.rotate(step); }
+    }
+
+    pub fn preview(&self, world: &sh_sim::GameWorld, hit: IVec3) -> Option<crate::renderer::FurniturePreview> {
+        Some(self.placement.as_ref()?.preview(world, hit))
+    }
+
+    //放置确认或取消后只提交意图，由房主处理。
+    pub fn result(&self, cell: Option<IVec3>) -> Option<PlayerCommand> {
+        let p = self.placement.as_ref()?;
+        Some(PlayerCommand::ModAction { id: self.action.clone(), text: p.result(cell), value: self.value })
+    }
+
+    pub fn repeat(&self) -> bool { self.placement.as_ref().is_some_and(|p| p.repeat()) }
+
     //仅接收宿主能预览的几何类型。
     pub fn new(action: String, mode: &str, value: i64) -> Option<Self> {
         let mode = match mode {
@@ -24,7 +52,7 @@ impl Picker {
             "route" => Mode::Route,
             _ => return None,
         };
-        Some(Self { action, value, mode, cells: Vec::new() })
+        Some(Self { action, value, mode, cells: Vec::new(), placement: None })
     }
 
     //命中地形的上一格与队伍移动指令采用相同坐标。
@@ -50,6 +78,7 @@ impl Picker {
 
     //沿地表投影选区和待提交的路段，镜头背后的点不参与连线。
     pub fn draw(&self, ctx: &Context, vp: Mat4, hover: Option<IVec3>) {
+        if self.placing() { return; }
         let screen = ctx.screen_rect();
         let painter = ctx.layer_painter(egui::LayerId::background());
         let hint = match self.mode {

@@ -116,7 +116,7 @@ fn issued_summary(gear: &sh_assets::vanilla::jobs::JobEquipment, attached: bool)
 //主行显示实际穿戴物，尚未取到的指定装备只占用副行。
 fn draw_slot_card(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    c: &Citizen, slot: GearSlot, rect: Rect, active: bool, editable: bool,
+    c: &Citizen, slot: GearSlot, rect: Rect, active: bool, editable: bool, actions: &mut UiActions,
 ) -> bool {
     let equipped = c.gear.slot(slot);
     let pinned = c.gear.selected[slot as usize];
@@ -212,7 +212,16 @@ fn draw_slot_card(
         let color = if waiting.is_some() { SECTION_GOLD } else { Color32::from_rgb(206, 198, 180) };
         painter.text(pos2(text_left, rect.top() + 39.0), Align2::LEFT_CENTER, sub_fit, sub_font, color);
         if let Some(it) = equipped {
-            resp.on_hover_ui(|ui| equipped_tooltip(ui, world, slot, it));
+            resp.on_hover_ui(|ui| {
+                equipped_tooltip(ui, world, slot, it);
+                if c.owner == world.viewer {
+                    use crate::ui_mods::slots::{self, Detail};
+                    slots::draw(ui, tex, assets, world, c.id, &it.uri, Detail {
+                        slot: "slot:equipment", kind: "citizen", quality: it.quality as u8,
+                        object: it.component_id.map_or(0, |id| id.get()), ..Default::default()
+                    }, actions);
+                }
+            });
         } else if attached {
             resp.on_hover_text(format!("{name}\n{summary}"));
         } else {
@@ -312,7 +321,7 @@ pub(super) fn draw(
             pos2(grid_r.left() + col * (col_w + CARD_GAP_X), grid_r.top() + row * (CARD_HEIGHT + CARD_GAP_Y)),
             vec2(col_w, CARD_HEIGHT),
         );
-        if draw_slot_card(ui, tex, assets, world, c, slot, card_r, selected == Some(slot), editable) {
+        if draw_slot_card(ui, tex, assets, world, c, slot, card_r, selected == Some(slot), editable, actions) {
             selected = (selected != Some(slot)).then_some(slot);
             ui.data_mut(|d| match selected {
                 Some(next) => d.insert_temp(picker_id, next),

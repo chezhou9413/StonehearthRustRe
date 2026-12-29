@@ -9,6 +9,7 @@ use crate::ui_hud::skin;
 use crate::ui_shell_kit::{sh_green_button, paint_icon_contain};
 
 mod member;
+mod presets;
 pub(crate) mod supplies;
 
 const INK: Color32 = Color32::from_rgb(52, 38, 24);
@@ -16,7 +17,7 @@ const SELECTED: Color32 = Color32::from_rgb(232, 197, 121);
 
 //编辑期间保留名册和物资原值，关闭书页即放弃本次草稿。
 pub(crate) enum Editor {
-    Member { index: usize, draft: RosterMember, search: String },
+    Member { index: usize, draft: RosterMember, search: String, preset: presets::Selection },
     Supplies { draft: Supplies, search: String },
 }
 
@@ -28,7 +29,7 @@ pub(super) fn button(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, 
 
 //左页展示预览或物品目录，右页编辑特性或装箱清单。
 pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut UiState,
-    embark: &mut EmbarkConfig, actions: &mut UiActions) {
+    embark: &mut EmbarkConfig, settings: &mut crate::settings::GameSettings, actions: &mut UiActions) {
     let (Some(editor), Some(rules)) = (&mut state.preparation, assets.resources.embark_editor) else { return };
     let title = match editor {
         Editor::Member { .. } => lang::tr("prepare_carefully.person"),
@@ -61,7 +62,13 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 }
             };
             let footer = body.with_min_y(pages.bottom() + 12.0);
-            skin::fitted_caption(ui, footer.with_max_x(footer.right() - 242.0), Align2::LEFT_CENTER, &hint,
+            let mut caption = footer.with_max_x(footer.right() - 242.0);
+            if let Editor::Member { index, draft, preset, .. } = editor {
+                let area = caption.with_min_x(caption.right() - 424.0);
+                caption = caption.with_max_x(area.left() - 10.0);
+                preset.draw(ui, tex, assets, area, &embark.roster, *index, draft, settings, actions);
+            }
+            skin::fitted_caption(ui, caption, Align2::LEFT_CENTER, &hint,
                 16.0, 13.0, if valid { Color32::WHITE } else { Color32::LIGHT_RED });
             skin::region(ui, footer.with_min_x(footer.right() - 224.0), |ui| {
                 ui.add_enabled_ui(valid, |ui| {
@@ -73,7 +80,8 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     });
     if apply {
         match state.preparation.take().unwrap() {
-            Editor::Member { index, mut draft, .. } => {
+            Editor::Member { index, mut draft, preset, .. } => {
+                preset.apply(&mut embark.roster);
                 draft.name = draft.name.trim().to_owned();
                 draft.locked = true;
                 draft.prepared = true;

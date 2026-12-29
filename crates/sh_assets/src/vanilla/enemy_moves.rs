@@ -149,7 +149,7 @@ impl EnemyMoves {
                     continue;
                 }
                 let model = Attachment::read(vfs, registry, &item)?;
-                let ranged = EnemyRanged::read(vfs, registry, &item, uri)?;
+                let ranged = EnemyRanged::read(vfs, registry, rig.as_ref(), &item, uri)?;
                 let melee = EnemyMelee::read(template, rig.as_ref(), &item, uri)?;
                 let piece = &item["components"]["stonehearth:equipment_piece"];
                 let (_, recovery) = super::items::equipment_bonuses(vfs, registry, piece)?;

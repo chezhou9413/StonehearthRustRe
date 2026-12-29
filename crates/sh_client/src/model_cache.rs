@@ -14,7 +14,7 @@ use sh_sim::{
 
 use crate::citizen_models::{CitizenVisualKey, build_citizen_variant};
 use crate::creature_models::{RiggedCreature, build_rigged_creature};
-use crate::mesh::{MeshData, build_qb_matrix_mesh};
+use crate::mesh::{MeshData, build_qb_matrix_mesh, build_qb_matrix_mesh_material};
 use crate::renderer::GpuMesh;
 
 mod body;
@@ -52,6 +52,8 @@ impl CropModel {
 pub struct RiggedPart {
     pub bone_name: String,
     pub mesh: GpuMesh,
+    //透明材质（水、玻璃）的独立子网格，跟随同一骨骼姿态绘制。
+    pub translucent: Option<GpuMesh>,
 }
 
 //居民骨骼族类（用于匹配独立骨架、动作目录、装备枢轴与渲染缩放）
@@ -178,6 +180,8 @@ pub struct ModelCache {
     pub ladder_segment: GpuMesh,
     pub custom_ladders: Vec<Option<GpuMesh>>,
     entity_meshes: HashMap<String, Option<Arc<GpuMesh>>>,
+    //与 entity_meshes 同键的透明部件网格，经过透明管线混合。
+    entity_translucent_meshes: HashMap<String, Option<Arc<GpuMesh>>>,
     lamp_glass: Vec<([f32; 3], f32)>,
     pub(crate) flights: HashMap<sh_sim::ProjectileKind, flight::Visual>,
     pub(crate) gizmo_models: HashMap<ResourceId, gizmo::GizmoModel>,
@@ -485,6 +489,16 @@ impl ModelCache {
         let rigs = [human_rig, female_rig, rabbit_rig, goblin_rig, golem_rig, beetle_rig];
         let mut anims = [male_anims, female_anims, rabbit_anims, goblin_anims, golem_anims, beetle_anims];
         //职业结算已经核对了这些剪辑的时长，人物沿用效果轨道实际指定的动画文件。
+        if let Some(clips) = &assets.resources.activities.angling {
+            for (kind, paths) in [(CitizenRigKind::HumanMale, &clips.male), (CitizenRigKind::HumanFemale, &clips.female),
+                (CitizenRigKind::Rabbit, &clips.rabbit)] {
+                for (state, path) in [AnimState::FishCast, AnimState::FishWait, AnimState::FishReel].into_iter().zip(paths) {
+                    let animation = assets.load_animation("angling", path)
+                        .map_err(|e| format!("垂钓动作加载失败，{path}，{e}"))?;
+                    anims[kind as usize].insert(state, (animation, state == AnimState::FishWait));
+                }
+            }
+        }
         let clips = &assets.vanilla.promotion;
         let healing = &assets.vanilla.constants.cleric_spell;
         let terrain = &assets.vanilla.geomancer_cast;
@@ -545,6 +559,7 @@ impl ModelCache {
             harvest_models.extend([(kind, false), (kind, true)]);
         }
         let mut entity_meshes = HashMap::new();
+        let entity_translucent_meshes = HashMap::new();
         let mut flights = HashMap::from(sh_sim::ProjectileKind::ALL.map(|kind| {
             (kind, flight::load(device, assets, kind.entity_uri(), &mut entity_meshes))
         }));
@@ -598,6 +613,7 @@ impl ModelCache {
             ladder_segment,
             custom_ladders,
             entity_meshes,
+            entity_translucent_meshes,
             lamp_glass: fixture::lamp_glass(assets)?,
             flights,
             gizmo_models: HashMap::new(),
@@ -956,8 +972,9 @@ impl ModelCache {
         let spec = entry.resource_id.and_then(|id| assets.resources.get(id).meta.furniture.as_ref());
         if let Some(id) = entry.resource_id && let Some(g) = &assets.resources.get(id).meta.siege_gizmo {
             let mesh = match gizmo::GizmoModel::load(device, assets, entry, g) {
-                Ok((mesh, model)) => {
+                Ok((mesh, translucent, model)) => {
                     self.gizmo_models.insert(id, model);
+                    self.entity_translucent_meshes.insert(uri.to_owned(), translucent.map(Arc::new));
                     Some(Arc::new(mesh))
                 }
                 Err(e) => {
@@ -971,8 +988,9 @@ impl ModelCache {
         }
         if let Some(door) = spec.and_then(|s| s.door.as_ref()) {
             let mesh = match fixture::DoorModel::load(device, assets, entry, door) {
-                Ok((mesh, model)) => {
+                Ok((mesh, translucent, model)) => {
                     self.door_models.insert(uri.to_owned(), model);
+                    self.entity_translucent_meshes.insert(uri.to_owned(), translucent.map(Arc::new));
                     Some(Arc::new(mesh))
                 }
                 Err(e) => {
@@ -995,10 +1013,11 @@ impl ModelCache {
         };
         if let Some((rig, idle, work)) = animated {
             let mesh = match workshop::load(device, assets, entry, rig, idle, work) {
-                Ok((mesh, animation)) => {
+                Ok((mesh, translucent, animation)) => {
                     if let Some(model) = animation {
                         self.workshop_models.insert(uri.to_owned(), model);
                     }
+                    self.entity_translucent_meshes.insert(uri.to_owned(), translucent.map(Arc::new));
                     Some(Arc::new(mesh))
                 }
                 Err(e) => {
@@ -1015,29 +1034,50 @@ impl ModelCache {
         if entry.is_portal || lamp || storage.is_some() || spec.is_some_and(|s| s.static_pivot) {
             let data = if let Some(display) = storage.and_then(|s| s.display.as_ref()) {
                 //货架和货位保留原模型比例，装饰包边可以超出碰撞格。
-                fixture::static_mesh(assets, entry, spec.is_some_and(|s| s.static_pivot)).map(|(mesh, local)| {
+                fixture::static_mesh(assets, entry, spec.is_some_and(|s| s.static_pivot)).map(|(mesh, clear, local)| {
                     match fixture::storage_slots(assets, display, local) {
                         Ok(slots) => { self.storage_slots.insert(uri.to_owned(), slots); }
                         Err(e) => log::warn!("无法读取容器 {uri} 的货位，{e}"),
                     }
-                    mesh
+                    (mesh, clear)
                 })
-            } else { fixture::preview_mesh(assets, entry) };
-            let mesh = data
-                .map(|mut data| {
+            } else { fixture::preview_mesh_split(assets, entry) };
+            let uploaded = data
+                .map(|(mut mesh, mut clear)| {
                     //材质值 0 和 1 已用于普通表面，超过 1 的部分记录玻璃自发光强度。
                     if lamp {
-                        for v in &mut data.vertices {
+                        for v in mesh.vertices.iter_mut().chain(clear.vertices.iter_mut()) {
+                            //透明玻璃已用材质槽保存不透明度，不再叠加灯具自发光。
+                            if v.ao_spec[1] > 0.05 && v.ao_spec[1] < 0.95 { continue; }
                             if let Some((_, power)) = self.lamp_glass.iter().find(|(rgb, _)| *rgb == v.color) {
                                 v.ao_spec[1] = 1.0 + power;
                             }
                         }
                     }
-                    Arc::new(GpuMesh::upload(device, &data, uri))
+                    (mesh, clear)
                 })
                 .inspect_err(|err| log::warn!("{}", lang::trf("client.model_cache.loading_accessories_failed", &[format_args!("{uri}"), format_args!("{err}")]))).ok();
-            let ready = mesh.is_some();
-            self.entity_meshes.insert(uri.to_owned(), mesh);
+            let ready = uploaded.is_some();
+            if let Some((mesh, clear)) = uploaded {
+                self.entity_meshes.insert(uri.to_owned(), Some(Arc::new(GpuMesh::upload(device, &mesh, uri))));
+                self.entity_translucent_meshes.insert(uri.to_owned(), upload_translucent(device, &clear, uri).map(Arc::new));
+            } else {
+                self.entity_meshes.insert(uri.to_owned(), None);
+            }
+            return ready;
+        }
+        if entry.material_remap.is_some() {
+            //带色板/材质映射的普通家具单独生成，避免与同 qb 路径的未映射网格混用。
+            let built = entity_material_mesh(device, assets, &entry.qb_path, entry.material_remap.as_ref())
+                .map(|(mesh, clear)| (Arc::new(mesh), clear.map(Arc::new)))
+                .inspect_err(|e| log::warn!("{}", lang::trf("client.model_cache.load_model_failed", &[format_args!("{uri}"), format_args!("{e}")]))).ok();
+            let ready = built.is_some();
+            if let Some((mesh, translucent)) = built {
+                self.entity_meshes.insert(uri.to_owned(), Some(mesh));
+                self.entity_translucent_meshes.insert(uri.to_owned(), translucent);
+            } else {
+                self.entity_meshes.insert(uri.to_owned(), None);
+            }
             return ready;
         }
         let ready = self.ensure_qb_mesh(device, assets, &entry.qb_path);
@@ -1079,9 +1119,32 @@ impl ModelCache {
         ready
     }
 
+    // Landmark brushes get their own cache entry with palette colors restored for preview ghosts.
+    pub fn ensure_landmark_mesh(&mut self, device: &wgpu::Device, assets: &AssetDatabase, qb_path: &str) -> bool {
+        let key = format!("landmark:{qb_path}");
+        if let Some(cached) = self.entity_meshes.get(&key) { return cached.is_some(); }
+        let mesh = (|| -> Result<GpuMesh, String> {
+            let landmarks = &assets.resources.vanilla.as_ref().ok_or_else(|| "缺少生物群系数据".to_string())?.landmarks;
+            let model = landmarks.preview_brush(qb_path).map_err(|e| e.to_string())?;
+            Ok(GpuMesh::upload(device, &centered_model_geometry(&model).0, &key))
+        })().map(Arc::new).inspect_err(|err| log::warn!("地标预览加载失败 {qb_path}: {err}")).ok();
+        let ready = mesh.is_some();
+        self.entity_meshes.insert(key, mesh);
+        ready
+    }
+
+    pub fn landmark_mesh(&self, qb_path: &str) -> Option<&GpuMesh> {
+        self.entity_meshes.get(&format!("landmark:{qb_path}")).and_then(|entry| entry.as_deref())
+    }
+
     //返回当前挂载中已经准备好的实体模型。
     pub fn entity_mesh(&self, uri: &str) -> Option<&GpuMesh> {
         self.entity_meshes.get(uri).and_then(|entry| entry.as_deref())
+    }
+
+    //透明材质（水、玻璃）的独立子网格，按同一实体路径索引。
+    pub fn entity_translucent_mesh(&self, uri: &str) -> Option<&GpuMesh> {
+        self.entity_translucent_meshes.get(uri).and_then(|entry| entry.as_deref())
     }
 
     pub fn has_rigged_creature(&self, qb_path: &str) -> bool {
@@ -1178,19 +1241,93 @@ fn load_centered_qb_mesh(
     Ok(GpuMesh::upload(device, &centered_qb_data(assets, uri)?, label))
 }
 
+//空透明网格不创建显存缓冲。
+pub(crate) fn upload_translucent(device: &wgpu::Device, data: &MeshData, label: &str) -> Option<GpuMesh> {
+    (!data.indices.is_empty()).then(|| GpuMesh::upload(device, data, label))
+}
+
+//带材质映射的静态家具：居中网格或指定矩阵，拆成不透明与透明两套 GPU 网格。
+fn entity_material_mesh(
+    device: &wgpu::Device, assets: &AssetDatabase, qb_path: &str,
+    remap: Option<&sh_assets::color_map::MaterialRemap>,
+) -> Result<(GpuMesh, Option<GpuMesh>), String> {
+    if let Some((path, part)) = qb_path.rsplit_once('#') {
+        let model = assets.load_qb(path).map_err(|e| e.to_string())?;
+        let mut matrix = model.matrices.into_iter().find(|m| m.name.eq_ignore_ascii_case(part))
+            .ok_or_else(|| lang::trf("client.model_cache.model_matrix_found", &[format_args!("{part}")]))?;
+        matrix.pos = glam::IVec3::ZERO;
+        let (mesh, clear) = build_qb_matrix_mesh_material(&matrix, Vec3::ZERO, remap);
+        return Ok((GpuMesh::upload(device, &mesh, qb_path), upload_translucent(device, &clear, qb_path)));
+    }
+    let (mesh, clear, _) = centered_geometry_material(assets, qb_path, remap)?;
+    Ok((GpuMesh::upload(device, &mesh, qb_path), upload_translucent(device, &clear, qb_path)))
+}
+
 //静态家具缩略图和世界模型共用同一组表面及底面中心。
 fn centered_qb_data(assets: &AssetDatabase, uri: &str) -> Result<MeshData, String> {
     centered_geometry(assets, uri).map(|(mesh, _)| mesh)
 }
 
+//同时返回透明子网格，供安装后的家具走透明管线。
+#[allow(dead_code)]
+fn centered_qb_data_material(
+    assets: &AssetDatabase, uri: &str, remap: Option<&sh_assets::color_map::MaterialRemap>,
+) -> Result<(MeshData, MeshData), String> {
+    centered_geometry_material(assets, uri, remap).map(|(mesh, clear, _)| (mesh, clear))
+}
+
 //同时返回居中前的底面中心，挂载在模型上的物品需要做相同的平移。
 fn centered_geometry(assets: &AssetDatabase, uri: &str) -> Result<(MeshData, Vec3), String> {
+    centered_geometry_material(assets, uri, None).map(|(mesh, _, center)| (mesh, center))
+}
+
+fn centered_geometry_material(
+    assets: &AssetDatabase, uri: &str, remap: Option<&sh_assets::color_map::MaterialRemap>,
+) -> Result<(MeshData, MeshData, Vec3), String> {
     let model = assets
         .load_qb(uri)
         .map_err(|e| lang::trf("client.model_cache.loading_central_models_failed", &[format_args!("{uri}"), format_args!("{e}")]))?;
-    let mut mesh = model_geometry(&model);
-    let center = center_mesh(&mut mesh);
-    Ok((mesh, center))
+    Ok(centered_model_geometry_material(&model, remap))
+}
+
+// 将解码后的模型底面中心移到原点。
+fn centered_model_geometry(model: &sh_assets::qb::QbModel) -> (MeshData, Vec3) {
+    let (mesh, _, center) = centered_model_geometry_material(model, None);
+    (mesh, center)
+}
+
+//透明材质的面拆到第二个网格，居中平移按全部表面统一计算。
+fn centered_model_geometry_material(
+    model: &sh_assets::qb::QbModel, remap: Option<&sh_assets::color_map::MaterialRemap>,
+) -> (MeshData, MeshData, Vec3) {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+
+    let mut raw = MeshData::default();
+    let mut clear = MeshData::default();
+    for matrix in &model.matrices {
+        let (part, translucent) = build_qb_matrix_mesh_material(matrix, Vec3::ZERO, remap);
+        for v in part.vertices.iter().chain(translucent.vertices.iter()) {
+            min_x = min_x.min(v.position[0]);
+            max_x = max_x.max(v.position[0]);
+            min_y = min_y.min(v.position[1]);
+            min_z = min_z.min(v.position[2]);
+            max_z = max_z.max(v.position[2]);
+        }
+        append_mesh(&mut raw, &part);
+        append_mesh(&mut clear, &translucent);
+    }
+    let mut center = Vec3::ZERO;
+    if min_x.is_finite() {
+        center = Vec3::new((min_x + max_x) * 0.5, min_y, (min_z + max_z) * 0.5);
+        for v in raw.vertices.iter_mut().chain(clear.vertices.iter_mut()) {
+            v.position = (Vec3::from(v.position) - center).to_array();
+        }
+    }
+    (raw, clear, center)
 }
 
 //脚手架按部件名区分立柱和顶部踏板。

@@ -6,8 +6,9 @@ mod widgets;
 use command_button::{command_button, icon_size};
 use egui::{Align2, Area, Color32, Context, Frame, Id, Order, Pos2, Rect, Sense, Vec2};
 pub(crate) use items::Command;
-use items::{Item, ROOT, submenu};
-use sh_assets::AssetDatabase;
+use items::{Item, submenu};
+use sh_assets::{AssetDatabase, ui::Panel};
+use crate::ui_mods::panels;
 use sh_mods::ModRuntime;
 use sh_sim::GameWorld;
 
@@ -21,8 +22,8 @@ use widgets::{SPEED_WIDTH, draw_speed_controls};
 pub(crate) const DOCK_HEIGHT: f32 = 72.0;
 
 //底栏为视图按钮和速度条留出独立位置，窄屏整排等比缩放，聊天入口仍在速度条上方。
-pub(crate) fn dock_geometry(screen: Rect) -> (f32, f32, f32) {
-    let root = row_width(ROOT);
+fn measure_dock(screen: Rect, menu: &Panel) -> (f32, f32, f32) {
+    let root = menu.widgets.iter().map(|w| w.menu_width() + menu.gap()).sum::<f32>();
     let reserve = 500.0 + 8.0;
     let gap = 12.0;
     let right = crate::terrain_vision::DOCK_WIDTH + 2.0 * gap + SPEED_WIDTH;
@@ -33,6 +34,11 @@ pub(crate) fn dock_geometry(screen: Rect) -> (f32, f32, f32) {
     let vision_left = (screen.right() - (300.0 + crate::terrain_vision::DOCK_WIDTH) * scale)
         .max(left + (root + gap) * scale);
     (left, vision_left, scale)
+}
+
+//底栏每帧只计算一次，其他窗口共享同一组坐标。未进入城镇时没有底栏。
+pub(crate) fn dock_geometry(ctx: &Context) -> (f32, f32, f32) {
+    ctx.data(|d| d.get_temp(Id::new("town_dock_geometry"))).unwrap_or_default()
 }
 
 //底纹独占底部 38 点，菜单和速度按钮分别以自己的实际位置接收点击。
@@ -65,10 +71,19 @@ pub fn draw_command_bar(
                 let uv = Rect::from_min_max(Pos2::ZERO, egui::pos2(rect.width() / 27.0, 1.0));
                 ui.painter().image(tile.id(), rect, uv, Color32::WHITE);
             }
+            //选中单位时，详情面板下方仍有 13 点留白。
+            ui.painter().text(
+                rect.left_bottom() + egui::vec2(10.0, -1.0), Align2::LEFT_BOTTOM,
+                concat!("v", env!("CARGO_PKG_VERSION")), crate::ui_game_skin::drawing_font(11.0),
+                Color32::from_rgb(206, 195, 172),
+            );
         });
 
     let screen = ctx.screen_rect();
-    let (left, vision_left, scale) = dock_geometry(screen);
+    let root = &assets.ui.panels["stonehearth:ui:menu:root"];
+    panels::visible(assets, root, 0, actions);
+    let (left, vision_left, scale) = measure_dock(screen, root);
+    ctx.data_mut(|d| d.insert_temp(Id::new("town_dock_geometry"), (left, vision_left, scale)));
     let bottom = screen.bottom() - scale;
     let toasts = scripts.toasts_snapshot();
     let mut bulletin_total = toasts.len();
@@ -76,12 +91,12 @@ pub fn draw_command_bar(
     for b in world.bulletins.iter().filter(|b| b.visible_for(owner)) {
         if b.is_assignment() { assignments += 1; } else { bulletin_total += 1; }
     }
-    let mut x = left + 2.0 * scale;
-    for root in ROOT {
-        let mut item = *root;
+    let mut x = left + 0.5 * root.gap() * scale;
+    for widget in &root.widgets {
+        let mut item = Item::from_widget(widget);
         item.key = menu_key(settings, item.command);
         let item = &item;
-        let active = root_active(item.command, state, *tool, world);
+        let active = root_active(item.command, state, *tool, world) || state.mod_windows.contains(&widget.open);
         let lift = if active { 8.0 * scale } else { 0.0 };
         let size = icon_size(item) * scale;
         let origin = egui::pos2(x, bottom - size.y - lift);
@@ -104,15 +119,16 @@ pub fn draw_command_bar(
             Command::Menu(StartSubMenu::Assignments) if assignments > 0 => Some(assignments),
             _ => None,
         };
-        area(("root", item.image), origin).show(ctx, |ui| {
+        area(("root", &widget.id), origin).show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let response = command_button(ui, tex, assets, world, item, rect, arrow, badge, true);
             if tutorial == Some(item.command) { tutorial_hint(ui, rect, item.command); }
             if response.clicked() {
+                panels::click(assets, world, root, widget, 0, actions);
                 activate(item.command, state, tool, actions);
             }
         });
-        x += size.x + 4.0 * scale;
+        x += size.x + root.gap() * scale;
     }
     for menu in [
         StartSubMenu::Place,
@@ -168,14 +184,10 @@ fn menu_key(settings: &crate::settings::GameSettings, command: Command) -> &str 
         Command::Panel(panel) => Key::Panel(panel),
         Command::Tool(tool) => Key::Map(tool),
         Command::Menu(menu) => Key::Menu(menu),
+        Command::Extension | Command::Fence => return "",
         Command::Alert => Key::Alert,
     };
     GLOBAL.iter().chain(MAP).find(|r| r.3 == key).map_or("", |&r| settings.key_label(r))
-}
-
-//每个按钮水平各留两点外边距。
-fn row_width(items: &[Item]) -> f32 {
-    items.iter().map(|item| icon_size(item).x + 4.0).sum()
 }
 
 //提示位置按教程各子步骤的上下边距绘制。
@@ -243,6 +255,7 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
                         tool,
                         ToolMode::Harvest
                             | ToolMode::Forage
+                            | ToolMode::Hunt
                             | ToolMode::MineTunnel
                             | ToolMode::MineCustom
                             | ToolMode::ClearItem
@@ -269,6 +282,15 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
 //按钮与键盘共用管理面板和地图工具的状态切换。
 pub(crate) fn activate(command: Command, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions) {
     match command {
+        Command::Extension => state.open_submenu = None,
+        Command::Fence => {
+            state.activate_tool(tool, ToolMode::Select);
+            state.show_furniture_panel = true;
+            state.editing_fence = true;
+            state.furniture_search.clear();
+            actions.clear_selection = true;
+            actions.submenu_select = true;
+        }
         Command::Panel(ManagementPanel::Party(idx)) => {
             //点击徽章选中小队，并在左下角显示战旗指令。
             state.activate_tool(tool, ToolMode::Select);
@@ -334,27 +356,35 @@ fn draw_submenu(
     open: bool,
 ) {
     let tutorial = if open { tutorial_command(world, state, *tool) } else { None };
-    let (title, items) = submenu(menu);
+    let (id, title) = submenu(menu);
+    let panel = &assets.ui.panels[id];
+    if open { panels::visible(assets, panel, 0, actions); }
     let gathering = world.resources.activities.gathering.as_ref();
-    let items = if menu == StartSubMenu::Harvest && gathering.is_none() {
-        &items[..items.len() - 1]
-    } else { items };
+    let items = panel.widgets.iter().map(Item::from_widget)
+        .filter(|item| gathering.is_some() || item.command != Command::Tool(ToolMode::Forage))
+        .filter(|item| item.command != Command::Tool(ToolMode::Hunt) || world.can_mark_hunts(world.viewer));
     //保留底排按钮顺序，兼任工匠和扩展职业从底栏左侧向上续排。
     let workshops = (menu == StartSubMenu::Crafter).then(|| tex.extra_workshops.clone());
     let extra = workshops.iter().flat_map(|entries| entries.iter()).filter_map(|(job, icon)| {
         let def = world.job_definition(world.viewer, *job)?;
         Some(Item {
             image: icon.as_deref().or(def.icon_path.as_deref()).unwrap_or_else(|| job.icon_path()),
-            title: "",
+            widget: None,
             key: "",
             command: Command::Panel(ManagementPanel::Workshop(*job)),
             job: Some(*job),
         })
     });
-    let columns = items.len();
-    let row_step = 64.0 * scale;
+    let columns = items.clone().count();
+    if columns == 0 { return; }
+    let spacing = panel.gap();
+    let row_step = (60.0 + spacing) * scale;
     let extra_height = extra.clone().count().div_ceil(columns) as f32 * row_step;
-    let width = (row_width(items) + 6.0) * scale;
+    let row_width = items.clone().map(|item| icon_size(&item).x + spacing).sum::<f32>();
+    let extra_width = extra.clone().count().min(columns) as f32 * (60.0 + spacing);
+    let logical_width = row_width.max(extra_width) + 6.0;
+    let width = (logical_width * scale).min(ctx.screen_rect().width());
+    let scale = width / logical_width;
     //收起时整组滑出屏幕，最下面一排展开后始终贴着主栏。
     let bottom = bottom + (120.0 * scale + extra_height) * (1.0 - progress) - DOCK_HEIGHT * scale * progress;
     let top = bottom - 84.0 * scale - extra_height;
@@ -367,24 +397,29 @@ fn draw_submenu(
             let (all, _) = ui.allocate_exact_size(Vec2::new(width, bottom - top), Sense::hover());
             let body = Rect::from_min_max(all.min + Vec2::new(0.0, 18.0 * scale), all.max);
             ui.painter()
-                .rect_filled(body, 0.0, Color32::from_black_alpha(102));
+                .rect_filled(body, 0.0, panel.style.background.map_or(Color32::from_black_alpha(102), panels::color));
+            if let Some(rgb) = panel.style.border {
+                ui.painter().rect_stroke(body, 0.0, (2.0, panels::color(rgb)), egui::StrokeKind::Inside);
+            }
             paint_outlined_text(
                 ui.painter(),
                 all.min + Vec2::new(6.0 * scale, 0.0),
                 Align2::LEFT_TOP,
                 title,
-                control_font((18.0 * scale).max(12.0)),
-                Color32::from_rgb(230, 196, 74),
+                control_font((panel.style.font_size.unwrap_or(18.0) * scale).max(12.0)),
+                panel.style.text_color.map_or(Color32::from_rgb(230, 196, 74), panels::color),
                 2.0 * scale,
             );
             let mut x = all.left() + 5.0 * scale;
             let has_shepherd = state.dev_god_mode
                 || world.citizens.iter().any(|c| c.job == sh_sim::JobId::Shepherd);
             let mut row_bottom = body.bottom();
-            for (i, mut item) in items.iter().copied().chain(extra).enumerate() {
+            for (i, mut item) in items.chain(extra).enumerate() {
                 item.key = menu_key(settings, item.command);
-                if item.command == Command::Tool(ToolMode::Forage) {
+                if item.command == Command::Tool(ToolMode::Forage) && item.image.is_empty() {
                     item.image = &gathering.unwrap().icon;
+                } else if item.command == Command::Tool(ToolMode::Hunt) && item.image.is_empty() {
+                    item.image = "stonehearth_ace/ui/game/start_menu/images/box_hunt_cmd.png";
                 }
                 if i > 0 && i % columns == 0 {
                     x = all.left() + 5.0 * scale;
@@ -439,7 +474,11 @@ fn draw_submenu(
                     response.on_hover_text(lang::tr("ui.menu.appoint_shepherd_before_designating_pasture"));
                 } else {
                     if open && response.clicked() {
+                        if let Some(w) = item.widget { panels::click(assets, world, panel, w, 0, actions); }
                         activate(item.command, state, tool, actions);
+                    }
+                    if open && item.command == Command::Tool(ToolMode::Hunt) {
+                        response.clone().on_hover_text(lang::tr("ui.menu.hunt_hint"));
                     }
                     if open && item.command == Command::Tool(ToolMode::MineCustom) {
                         response.context_menu(|ui| {
@@ -452,7 +491,7 @@ fn draw_submenu(
                         });
                     }
                 }
-                x += size.x + 4.0 * scale;
+                x += size.x + spacing * scale;
             }
         });
 }

@@ -43,6 +43,7 @@ pub(crate) enum HerdAction {
     Chat { friend: u32, stage: crate::pets::ChatStage },
     ToBed { bed: u32, cell: IVec3 },
     Sleeping { bed: u32, cell: IVec3, warm: bool },
+    Relocating,
 }
 
 impl LivestockKind {

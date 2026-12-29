@@ -8,6 +8,8 @@ pub struct WorkshopSpec {
     pub job_alias: String,
     pub work_from_back: bool,
     pub step_over_rim: bool,
+    //工作台制作时间修正：0.9 表示同样配方只花 90% 工时，1.0 为无加成。
+    pub crafting_time_modifier: f32,
     //保留相邻区域的分组，只有恰好两格宽的区域需要居中。
     pub stands: Vec<Vec<IVec3>>,
     pub drop_offset: Option<Vec3>,
@@ -32,6 +34,8 @@ impl WorkshopSpec {
             //踩踏桶要跨过一格高的桶沿，普通工位的台面仍然禁止通行。
             step_over_rim: center && collision.0.y == 0 && collision.1.y == 1,
             stands: work_positions(destination, collision, center),
+            crafting_time_modifier: workshop["crafting_time_modifier"].as_f64()
+                .filter(|v| v.is_finite() && *v > 0.0).map_or(1.0, |v| v as f32),
             drop_offset: extract_vec3(doc.pointer("/entity_data/stonehearth:table/drop_offset")),
             //燃料驱动的工位把待机动作放在消耗组件里，预览和实际摆放共用这条轨道。
             idle_effect: path(&c["effect_list"]["default"]).or_else(|| {

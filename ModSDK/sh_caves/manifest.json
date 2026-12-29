@@ -1,0 +1,20 @@
+{
+  "info": {
+    "name": "分层洞厅",
+    "namespace": "sh_caves",
+    "version": "1.0.0",
+    "description": "在山脚与山腰生成独立洞口、阶梯、地下池塘和多层洞厅。只影响新地图。",
+    "dependencies": [
+      "sh_core"
+    ],
+    "default_enabled": false
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/biome.json)"
+  },
+  "native": {
+    "min_api": 13,
+    "library": "bin/sh_caves.dll",
+    "defs": "data/native.json"
+  }
+}

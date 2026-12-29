@@ -3,7 +3,7 @@ use crate::{CitizenTask, GameWorld};
 use super::super::{aid, recovery, recovery_bed};
 
 //两段路线都能走通才暂停原工作，未派成时保留旧路径、原料和工位。
-pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j: usize, cells: &[(glam::IVec3, u32)]) -> bool {
+pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j: usize, cells: &[(glam::IVec3, u32)], manual: bool) -> bool {
     //先从实际下床格试算路线，床身有碰撞，不能拿躺卧位置作为寻路起点。
     let Some(start) = world.departure_cell(i) else { return false; };
     let Some(path) = super::approach_path(world, start, cells) else { return false };
@@ -25,7 +25,7 @@ pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j
     if let Some(id) = bed_id { super::super::reserve_bed(world, id, rescuer_id); }
     world.citizens[i].path = path.into();
     world.citizens[i].task = CitizenTask::Rescue {
-        target_citizen_id, stage: 0, bed_id, dest_cell, remaining,
+        target_citizen_id, manual, stage: 0, bed_id, dest_cell, remaining,
     };
     world.rev_world_state = world.rev_world_state.wrapping_add(1);
     true
@@ -34,7 +34,7 @@ pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j
 impl GameWorld {
     //面板和房主用同一套规则筛选可中断当前工作的本城同伴。
     pub fn can_assign_rescuer(&self, owner: u8, i: usize) -> bool {
-        self.citizens[i].owner == owner && aid::aid_rank(self, i, true).is_some()
+        self.citizens[i].owner == owner && aid::aid_rank(self, i, true, true).is_some()
     }
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn request(world: &mut GameWorld, owner: u8, id: u32, requested: bool
         if rescuer == Some(cid) || world.citizens[j].anim_state == crate::AnimState::Carried { return; }
         let cells = super::approach_cells(world, world.citizens[j].cell_pos());
         if let Some(i) = world.owned_citizen_index(owner, cid)
-            && world.can_assign_rescuer(owner, i) && send_rescuer(world, i, j, &cells) { return; }
+            && world.can_assign_rescuer(owner, i) && send_rescuer(world, i, j, &cells, true) { return; }
         world.push_bulletin_for(owner, crate::BulletinKind::Info,
             "i18n(sim.survival_tasks.assignment_failed)".into(),
             "i18n(sim.survival_tasks.check_rescuer_path)".into(), None, Vec::new());

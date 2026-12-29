@@ -119,6 +119,7 @@ impl GameWorld {
         let accepts = |item, quality| match source {
             StockSelection::Exact(selected) => selected == item,
             StockSelection::Quality(q) => q == quality,
+            StockSelection::Craft { .. } => false,
         };
         let ground = self.dropped_items.iter().position(|d| d.kind == kind && d.reserved_by.is_none()
             && accepts(ItemSource::Ground(d.id), d.quality) && self.drop_owner(d) == Some(owner) && self.intact_unit(d));

@@ -24,6 +24,8 @@ use crate::world::GameWorld;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldDomainSnapshot {
     mod_counters: HashMap<String, i64>,
+    #[serde(default)]
+    labels: Vec<crate::mod_labels::Label>,
     mod_components: crate::mod_components::Store,
     mod_needs: crate::mod_needs::State,
     mod_battle: crate::mod_combat::State,
@@ -59,6 +61,7 @@ impl GameWorld {
     pub fn capture_domain_snapshot(&self) -> WorldDomainSnapshot {
         WorldDomainSnapshot {
             mod_counters: self.mod_counters.clone(),
+            labels: self.mod_state.labels.clone(),
             mod_components: self.mod_state.components.clone(),
             mod_needs: self.mod_state.needs.clone(),
             mod_battle: self.mod_state.battle.clone(),
@@ -114,6 +117,7 @@ impl GameWorld {
         self.spatial.layout.plots += 1;
         self.spatial.layout.furniture += 1;
         self.mod_counters = snap.mod_counters;
+        self.mod_state.labels = snap.labels;
         self.mod_state.components = snap.mod_components;
         self.mod_state.needs = snap.mod_needs;
         self.mod_state.battle = snap.mod_battle;

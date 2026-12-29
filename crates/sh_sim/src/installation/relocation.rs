@@ -53,6 +53,7 @@ impl GameWorld {
         target.delivery = Delivery::Relocating(furn_id);
         target.quality = quality;
         target.maker = maker;
+        target.refresh_quality(&self.resources);
         //搬迁单成立后原台已不可接单，暂停中的工单也要立即退料或换台。
         crate::work_supplies::release_workbench(self, furn_id);
         crate::hauling::filter_changed(self, furn_id);
@@ -95,6 +96,7 @@ impl GameWorld {
                 target.component_id = item.component_id;
                 if worker.is_none() { target.place_portions(&self.resources, item.food); }
                 target.delivery = next;
+                self.furniture[index].refresh_quality(&self.resources);
                 Some(item)
             }
             Delivery::Relocating(source) => {
@@ -109,6 +111,7 @@ impl GameWorld {
                 let item = old.as_carried(kind, &self.resources);
                 let target = self.furniture.iter_mut().find(|f| f.id == id).unwrap();
                 old.id = id;
+                if old.fishery().is_some() { old.activity = None; }
                 old.cell = target.cell;
                 old.pos = target.pos;
                 old.yaw = target.yaw;
@@ -148,6 +151,7 @@ impl GameWorld {
             self.furniture[fidx].component_id = item.component_id;
             self.furniture[fidx].delivery = crate::installation::Delivery::OnSite;
         }
+        self.furniture[fidx].refresh_quality(&self.resources);
         let (owner, uri, cell, yaw, pos) = {
             let f = &mut self.furniture[fidx];
             f.reserved_by = None;

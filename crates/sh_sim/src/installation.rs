@@ -25,9 +25,9 @@ use crate::{GameWorld, ResourceId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemSource { Ground(u32), Container(u32, ItemQuality, Option<u32>) }
 
-//点单件指定货源，点城镇库存格只指定品质，由城镇在落点附近寻找实物。
+//库存放置指定货源或品质，制作并放置指定当前配方表中的职业和配方编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StockSelection { Exact(ItemSource), Quality(ItemQuality) }
+pub enum StockSelection { Exact(ItemSource), Quality(ItemQuality), Craft { job_idx: usize, recipe: u16 } }
 
 //箱内预约始终占用原箱的库存，只有工人到达以后才转移到手中。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +39,8 @@ pub enum Delivery {
     OnSite,
     //战损补建先保留原位和名额，领到同款成品后才进入搬运队列。
     AwaitingReplacement,
+    //安装单优先领取所选工单的第一件主产物。
+    AwaitingCraft { job: crate::JobId, order: u32 },
     //移栽要等指定植株收起，不能改领仓库里的另一株。
     AwaitingPlant(u32),
     //就地施工不预约库存，完工前取消也没有成品可退。

@@ -66,7 +66,7 @@ fn rules(world: &GameWorld) -> &EngineerRules {
 
 //只在开工和下一轮开始时查询一次物品定义。
 fn round_duration(world: &GameWorld, c: &Citizen, f: &PlacedFurniture) -> f32 {
-    let units = f.door_work_units.unwrap_or_else(|| {
+    let units = f.barrier_work_units.unwrap_or_else(|| {
         if let Some(ward) = f.titan_ward {
             return world.resources.get(ward.kind).meta.titan_ward.as_ref().expect_text("sim.survival_tasks.lack_definition_items_deployed_boundary").durability.work_units;
         }

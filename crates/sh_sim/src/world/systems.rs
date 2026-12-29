@@ -26,6 +26,7 @@ impl GameWorld {
     //刷新连通域和库存，清理失效的组件与冷却。
     fn begin_step(&mut self, step: Step) {
         self.tick_count += 1;
+        if !self.mod_state.labels.is_empty() { self.expire_labels(); }
         self.sim_time += step.seconds;
         self.flight_removals.clear();
 

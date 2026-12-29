@@ -202,6 +202,8 @@ impl GearSlot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GearSlotItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affixes: Option<Box<crate::affix::Stats>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_id: Option<std::num::NonZeroU32>,
     pub resource: crate::ResourceId,
     pub arrow_mode: Option<sh_assets::vanilla::jobs::ArrowMode>,
@@ -235,7 +237,7 @@ impl GearSlotItem {
             pulse_remaining: eq.recovery.map(|r| if r.immediate { 0.0 }
                 else { r.minutes * crate::calendar::SIM_SECONDS_PER_HOUR / 60.0 }),
             atk: eq.base_damage, def: eq.base_armor, range: eq.range, is_ranged: eq.projectile.is_some(),
-            quality, maker, component_id: None,
+            quality, maker, component_id: None, affixes: None,
         }
     }
 }
@@ -259,6 +261,10 @@ fn read_slots<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(input: D) -
 //居民各部位的装备和攻防合计。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EquippedGear {
+    #[serde(default, skip_serializing_if = "crate::affix::Stats::empty")]
+    pub affixes: crate::affix::Stats,
+    #[serde(skip)]
+    pub(crate) stat_cache: crate::affix::Cache,
     pub preference: u8,
     //盾牌留在装备栏，部署状态只在交战中生效。
     #[serde(default)]
@@ -298,9 +304,11 @@ impl EquippedGear {
     //换装时汇总属性，移动、治疗和状态栏无需重复读取物品定义。
     pub fn sync_summary(&mut self) {
         self.bonuses = Default::default();
+        self.affixes = Default::default();
         self.has_recovery = false;
         for item in self.slots.iter().flatten() {
             self.bonuses.combine(item.bonuses);
+            if let Some(stats) = &item.affixes { self.affixes.add(stats); }
             self.has_recovery |= item.pulse_remaining.is_some();
         }
         if let Some(w) = &self.slots[GearSlot::MainHand as usize] {
@@ -400,6 +408,48 @@ pub enum MonsterKind {
 }
 
 impl MonsterKind {
+    //创造物品栏的怪物分类按这个全量列表遍历，序号和刷怪指令一一对应。
+    pub const COUNT: usize = 53;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::GoblinRaider, Self::GoblinThief, Self::GoblinChieftain, Self::GoblinWolfTrainer,
+        Self::GoblinNinjaThief, Self::GoblinBannerman, Self::GoblinWarMammoth, Self::Wolf,
+        Self::GoblinWolf, Self::GoblinWorker, Self::GoblinGuard, Self::GoblinMarauder,
+        Self::OgoSkullbonker, Self::Mountain, Self::OrcBrute, Self::OrcFootman,
+        Self::OrcWorker, Self::OrcKnight, Self::OrcCleric, Self::OrcThief,
+        Self::OrcWarchief, Self::KoboldArcher, Self::KoboldThief, Self::KoboldWolf,
+        Self::OgreDestroyer, Self::OgreTank, Self::Skeleton, Self::SkeletonGiant,
+        Self::Zombie, Self::WolfSkeleton, Self::Wight, Self::Necromancer,
+        Self::Entling, Self::Ent, Self::EntlingMage, Self::StoneGolem,
+        Self::LittleStoneGolem, Self::Alligator, Self::AlligatorBonehide, Self::Boar,
+        Self::Jacko, Self::Ostrich, Self::DuckDuck, Self::Cougar, Self::Zilla,
+        Self::MimicChest, Self::CorruptWolf, Self::CorruptZilla, Self::CorruptHearthling,
+        Self::CorruptBeetle, Self::TitanGary, Self::BuildingTentacle, Self::SnaringTentacle,
+    ];
+
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
+    //模组怪物沿用某个本体种类的行为规则，数值与外观由模组定义另行覆盖。
+    pub fn from_mod_base(name: &str) -> Self {
+        match name {
+            "entling" => Self::Entling,
+            "mimic_chest" | "loot_chest_fake" => Self::MimicChest,
+            "boar" => Self::Boar,
+            "cougar" => Self::Cougar,
+            "zilla" => Self::Zilla,
+            "alligator" => Self::Alligator,
+            "alligator_bonehide" => Self::AlligatorBonehide,
+            "wolf" | "bear" | "mire_hound" => Self::Wolf,
+            "little_stone_golem" | "geode_imp" => Self::LittleStoneGolem,
+            "stone_golem" | "basalt_warden" => Self::StoneGolem,
+            "dragon" => Self::Zilla,
+            "kobold_archer" => Self::KoboldArcher,
+            "entling_mage" => Self::EntlingMage,
+            _ => Self::Entling,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::GoblinRaider => lang::tr("sim.combat.goblin_raider"),
@@ -841,6 +891,26 @@ pub struct EnemyPanic {
     pub destination: Option<IVec3>,
 }
 
+//创造物品栏刷出的自定义怪物附加设定：只影响这只怪，随存档保存。
+//drops 存 (物品编号, 品级1~4, 数量)，击杀时按此落地。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DevMonsterCustom {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menace: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_mult: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack_speed: Option<f32>,
+    #[serde(default)]
+    pub drops: Vec<(u16, u8, u16)>,
+    //只有创造栏里手动配过掉落物才按固定列表额外掉落；旧存档没有该标记时视作未配置，仍走随机掉落表。
+    #[serde(default)]
+    pub drops_custom: bool,
+    //记录创建来源，展示时仍须检查视野。
+    #[serde(default)]
+    pub dev_spawn: bool,
+}
+
 //世界中的活跃敌对怪物实体
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostileUnit {
@@ -894,6 +964,11 @@ pub struct HostileUnit {
     #[serde(default)]
     pub carried_loot: Option<crate::storage::CarriedItem>,
     #[serde(default)]
+    pub dev_custom: DevMonsterCustom,
+    //攻击者命中后留下的中毒、灼烧、冰缓与易伤状态。
+    #[serde(default)]
+    pub ailments: crate::ailments::Ailments,
+    #[serde(default)]
     pub swing_count: u8,
     #[serde(default)]
     pub patrol_timer: f32,
@@ -914,6 +989,9 @@ impl ironvoxel::maps::Entity for HostileUnit {
 pub use sh_assets::vanilla::jobs::ProjectileKind;
 
 impl HostileUnit {
+    //展示特效按模板区分共享同一模型的敌人。
+    pub fn template_key(&self) -> Option<&str> { self.template.as_deref() }
+
     //无建筑的兽群也只在各自的领地内追击。
     pub(crate) fn is_guard(&self) -> bool {
         !self.raiding && (self.camp_id.is_some() || self.guard.is_some())
@@ -960,6 +1038,8 @@ pub enum CombatTarget {
     Camp { id: u32, part: usize },
     Root(u32),
     Wildlife { id: u32, owner: u8 },
+    //创造栏放出的战斗宠物（龙、能打架的动物）：按野生实体的编号锁定、扣血。
+    Pet(u32),
 }
 
 //攻击来源独立于飞行模型。敌方武器的破甲倍率属于本次动作，箭塔使用机关自身的攻击力。
@@ -973,8 +1053,14 @@ pub(crate) enum ProjectileAttack {
     },
     Enemy { pierce: f32 },
     Turret { damage: f32 },
-    //发射后的机关可能已耗尽或毁坏，命中时仍使用原型号及所属城镇。
-    Gizmo { kind: crate::ResourceId, owner: u8 },
+    //发射后的机关可能已耗尽或毁坏，命中时仍使用原型号、品质及所属城镇。
+    Gizmo {
+        kind: crate::ResourceId,
+        owner: u8,
+        #[serde(default)]
+        quality: crate::storage::ItemQuality,
+        prepaid: bool,
+    },
 }
 
 //在途飞行物按出手时确定的目标与外观独立推进。
@@ -996,6 +1082,11 @@ pub struct CombatProjectile {
     pub kind: ProjectileKind,
     #[serde(default)]
     pub shooter_id: u32,
+    //发射时固定弹道，在途弹丸不再从射手或已耗尽的塔读取参数。
+    #[serde(default)]
+    pub rules: sh_assets::modifiers::Shot,
+    #[serde(default)]
+    pub pierced: Vec<u32>,
 }
 
 //累计等级从一开始，每个职业首次就职时的一级不计入升级次数。

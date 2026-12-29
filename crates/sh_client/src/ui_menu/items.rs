@@ -9,6 +9,8 @@ pub(crate) enum Command {
     Panel(ManagementPanel),
     Menu(StartSubMenu),
     Tool(ToolMode),
+    Extension,
+    Fence,
     Alert,
 }
 
@@ -16,7 +18,7 @@ pub(crate) enum Command {
 #[derive(Clone, Copy)]
 pub(super) struct Item<'a> {
     pub image: &'a str,
-    pub title: &'static str,
+    pub widget: Option<&'a sh_assets::ui::Widget>,
     pub key: &'a str,
     pub command: Command,
     pub job: Option<JobId>,
@@ -25,6 +27,7 @@ pub(super) struct Item<'a> {
 impl Item<'_> {
     //工坊显示当前王国的职业名称，其余按钮沿用底栏词条。
     pub fn localized_title(&self, world: &sh_sim::GameWorld) -> String {
+        if let Some(w) = self.widget && !w.title.is_empty() { return lang::label(&w.title).to_owned(); }
         if let Some(job) = self.job {
             return match self.command {
                 Command::Tool(ToolMode::Farm) => sh_assets::i18n::t("ui.dock.farm"),
@@ -59,140 +62,81 @@ impl Item<'_> {
             Command::Tool(ToolMode::Stockpile) => "ui.dock.stockpile",
             Command::Tool(ToolMode::ZonePasture) => "ui.dock.pasture",
             Command::Alert => "ui.dock.town_alert",
-            _ => return lang::t(self.title),
+            Command::Menu(StartSubMenu::Assignments) => "ui.bulletins.assignments",
+            Command::Tool(ToolMode::Forage) => "ui.menu.forage",
+            Command::Tool(ToolMode::Hunt) => "ui.menu.hunt",
+            Command::Fence => "place_fence",
+            _ => unreachable!(),
         };
         lang::t(k)
     }
 }
 
-//按菜单图片目录生成静态资源路径。
-macro_rules! item {
-    ($image:literal, $title:literal, $key:literal, $action:expr) => {
-        Item {
-            image: concat!("stonehearth/ui/game/start_menu/images/", $image, ".png"),
-            title: $title,
-            key: $key,
-            command: $action,
-            job: None,
-        }
-    };
+//数据只引用稳定的操作标识，实际行为继续复用快捷键、教程与原生面板。
+impl<'a> Item<'a> {
+    pub fn from_widget(w: &'a sh_assets::ui::Widget) -> Self {
+        use sh_assets::ui::Command as Op;
+        use Command::{Panel, Menu, Tool};
+        let command = w.command.map_or(Command::Extension, |key| match key {
+            Op::Town => Panel(ManagementPanel::Town),
+            Op::Citizens => Panel(ManagementPanel::Citizens),
+            Op::Build => Panel(ManagementPanel::Build),
+            Op::Place => Menu(StartSubMenu::Place),
+            Op::Harvest => Menu(StartSubMenu::Harvest),
+            Op::Zone => Menu(StartSubMenu::Zone),
+            Op::Crafter => Menu(StartSubMenu::Crafter),
+            Op::Fight => Menu(StartSubMenu::Fight),
+            Op::Multiplayer => Panel(ManagementPanel::Multiplayer),
+            Op::Bulletins => Menu(StartSubMenu::Bulletins),
+            Op::Assignments => Menu(StartSubMenu::Assignments),
+            Op::Furniture => Panel(ManagementPanel::Furniture),
+            Op::Ladder => Tool(ToolMode::BuildLadder),
+            Op::Fence => Command::Fence,
+            Op::Loot => Tool(ToolMode::LootItem),
+            Op::Cancel => Tool(ToolMode::Cancel),
+            Op::Gather => Tool(ToolMode::Harvest),
+            Op::MineTunnel => Tool(ToolMode::MineTunnel),
+            Op::MineCustom => Tool(ToolMode::MineCustom),
+            Op::Clear => Tool(ToolMode::ClearItem),
+            Op::Forage => Tool(ToolMode::Forage),
+            Op::Hunt => Tool(ToolMode::Hunt),
+            Op::Stockpile => Tool(ToolMode::Stockpile),
+            Op::Farm => Tool(ToolMode::Farm),
+            Op::Trapping => Tool(ToolMode::ZoneTrapping),
+            Op::Pasture => Tool(ToolMode::ZonePasture),
+            Op::Carpenter => Panel(ManagementPanel::Workshop(JobId::Carpenter)),
+            Op::Weaver => Panel(ManagementPanel::Workshop(JobId::Weaver)),
+            Op::Mason => Panel(ManagementPanel::Workshop(JobId::Mason)),
+            Op::Blacksmith => Panel(ManagementPanel::Workshop(JobId::Blacksmith)),
+            Op::Cook => Panel(ManagementPanel::Workshop(JobId::Cook)),
+            Op::Potter => Panel(ManagementPanel::Workshop(JobId::Potter)),
+            Op::Herbalist => Panel(ManagementPanel::Workshop(JobId::Herbalist)),
+            Op::Engineer => Panel(ManagementPanel::Workshop(JobId::Engineer)),
+            Op::Geomancer => Panel(ManagementPanel::Workshop(JobId::Geomancer)),
+            Op::Alert => Command::Alert,
+            Op::Red => Panel(ManagementPanel::Party(0)),
+            Op::Blue => Panel(ManagementPanel::Party(1)),
+            Op::Green => Panel(ManagementPanel::Party(2)),
+            Op::Yellow => Panel(ManagementPanel::Party(3)),
+        });
+        let job = match command {
+            Panel(ManagementPanel::Workshop(job)) => Some(job),
+            Tool(ToolMode::Farm) => Some(JobId::Farmer),
+            Tool(ToolMode::ZoneTrapping) => Some(JobId::Trapper),
+            _ => None,
+        };
+        Self { widget: Some(w), image: &w.icon, command, key: "", job }
+    }
 }
 
-//工坊使用对应职业的专用底栏按钮。
-macro_rules! workshop {
-    ($dir:literal, $label:literal, $job:expr) => {
-        Item {
-            image: concat!(
-                "stonehearth/jobs/",
-                $dir,
-                "/images/",
-                $dir,
-                "_menu_icon.png"
-            ),
-            title: $label,
-            key: "",
-            command: Command::Panel(ManagementPanel::Workshop($job)),
-            job: Some($job),
-        }
-    };
-}
-
-use Command::{Alert, Menu, Panel, Tool};
-
-pub(super) const ROOT: &[Item] = &[
-    item!("town", "ui.menu.town_overview", "I", Panel(ManagementPanel::Town)),
-    item!("citizens", "ui.menu.citizens", "C", Panel(ManagementPanel::Citizens)),
-    item!("build", "ui.menu.design_build", "B", Panel(ManagementPanel::Build)),
-    item!("place_item", "ui.menu.place", "", Menu(StartSubMenu::Place)),
-    item!(
-        "harvest",
-        "ui.menu.harvest_mine",
-        "Shift+H",
-        Menu(StartSubMenu::Harvest)
-    ),
-    item!("zone", "ui.menu.zones", "Z", Menu(StartSubMenu::Zone)),
-    item!("dock_crafters", "ui.menu.workshops", "", Menu(StartSubMenu::Crafter)),
-    item!("fight", "ui.menu.fight_defend", "", Menu(StartSubMenu::Fight)),
-    item!("multiplayer_menu", "ui.menu.multiplayer", "", Panel(ManagementPanel::Multiplayer)),
-    item!(
-        "manage_bulletins",
-        "ui.menu.bulletins",
-        "Shift+1",
-        Menu(StartSubMenu::Bulletins)
-    ),
-    //贸易任务沿用底栏的竖版任务图标，接在原版公告按钮后面。
-    item!("manage_tasks", "ui.bulletins.assignments", "", Menu(StartSubMenu::Assignments)),
-];
-
-//按安装包中的顺序列出各组的命令。
-pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static [Item<'static>]) {
+//子菜单使用数据中的顺序，标题随当前语言变化。
+pub(super) fn submenu(menu: StartSubMenu) -> (&'static str, &'static str) {
     match menu {
-        StartSubMenu::Place => (
-            lang::tr("ui.menu.place"),
-            &[
-                item!(
-                    "place_item",
-                    "ui.menu.place_item",
-                    "P",
-                    Panel(ManagementPanel::Furniture)
-                ),
-                item!("build_ladder", "ui.menu.build_ladder", "L", Tool(ToolMode::BuildLadder)),
-                item!("loot", "ui.menu.haul_town_items", "Shift+L", Tool(ToolMode::LootItem)),
-                item!("cancel", "ui.menu.cancel_tasks", "", Tool(ToolMode::Cancel)),
-            ],
-        ),
-        StartSubMenu::Harvest => (
-            lang::tr("ui.menu.harvest_mine"),
-            &[
-                item!("harvest_cmd", "ui.menu.harvest", "H", Tool(ToolMode::Harvest)),
-                item!("mine", "ui.menu.mine_tunnel_x4", "M", Tool(ToolMode::MineTunnel)),
-                item!("mine_block", "ui.menu.custom_mine", "N", Tool(ToolMode::MineCustom)),
-                item!("cancel", "ui.menu.cancel_tasks", "", Tool(ToolMode::Cancel)),
-                item!("loot", "ui.menu.loot_items", "Shift+L", Tool(ToolMode::LootItem)),
-                item!("clear", "ui.menu.clear_items", "", Tool(ToolMode::ClearItem)),
-                Item { title: "ui.menu.forage", image: "", command: Tool(ToolMode::Forage), key: "", job: None },
-            ],
-        ),
-        StartSubMenu::Zone => (
-            lang::tr("ui.menu.zones"),
-            &[
-                item!("zone_stockpile", "ui.menu.stockpile", "O", Tool(ToolMode::Stockpile)),
-                Item {
-                    job: Some(JobId::Farmer),
-                    ..item!("zone_farm", "ui.menu.farm", "F", Tool(ToolMode::Farm))
-                },
-                Item {
-                    job: Some(JobId::Trapper),
-                    ..item!("zone_trap", "ui.menu.trapping_grounds", "T", Tool(ToolMode::ZoneTrapping))
-                },
-                item!("zone_pasture", "ui.menu.pasture", "", Tool(ToolMode::ZonePasture)),
-            ],
-        ),
-        StartSubMenu::Crafter => (
-            lang::tr("ui.menu.workshops"),
-            &[
-                workshop!("carpenter", "ui.menu.carpenter_workshop", JobId::Carpenter),
-                workshop!("weaver", "ui.menu.weaver_workshop", JobId::Weaver),
-                workshop!("mason", "ui.menu.mason_workshop", JobId::Mason),
-                workshop!("blacksmith", "ui.menu.blacksmith_workshop", JobId::Blacksmith),
-                workshop!("cook", "ui.menu.kitchen", JobId::Cook),
-                workshop!("potter", "ui.menu.potter_workshop", JobId::Potter),
-                workshop!("herbalist", "ui.menu.herbalist_workshop", JobId::Herbalist),
-                workshop!("engineer", "ui.menu.engineer_workshop", JobId::Engineer),
-                workshop!("geomancer", "ui.menu.geomancer_workshop", JobId::Geomancer),
-            ],
-        ),
-        StartSubMenu::Fight => (
-            lang::tr("ui.menu.fight_defend"),
-            &[
-                item!("town_defense", "ui.menu.town_defense_alert", "R", Alert),
-                item!("party_1", "ui.menu.red_party", "7", Panel(ManagementPanel::Party(0))),
-                item!("party_2", "ui.menu.blue_party", "8", Panel(ManagementPanel::Party(1))),
-                item!("party_3", "ui.menu.green_party", "9", Panel(ManagementPanel::Party(2))),
-                item!("party_4", "ui.menu.purple_party", "0", Panel(ManagementPanel::Party(3))),
-            ],
-        ),
-        StartSubMenu::Bulletins => (lang::tr("ui.menu.bulletins"), &[]),
-        StartSubMenu::Assignments => (lang::tr("ui.bulletins.assignments"), &[]),
+        StartSubMenu::Place => ("stonehearth:ui:menu:place", lang::tr("ui.menu.place")),
+        StartSubMenu::Harvest => ("stonehearth:ui:menu:harvest", lang::tr("ui.menu.harvest_mine")),
+        StartSubMenu::Zone => ("stonehearth:ui:menu:zone", lang::tr("ui.menu.zones")),
+        StartSubMenu::Crafter => ("stonehearth:ui:menu:crafter", lang::tr("ui.menu.workshops")),
+        StartSubMenu::Fight => ("stonehearth:ui:menu:fight", lang::tr("ui.menu.fight_defend")),
+        StartSubMenu::Bulletins | StartSubMenu::Assignments => unreachable!(),
     }
 }

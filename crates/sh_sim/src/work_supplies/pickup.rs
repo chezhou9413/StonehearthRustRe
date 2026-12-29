@@ -51,10 +51,11 @@ pub struct PickupIssue {
     pub shortage: u32,
 }
 
-//区分缺少能工作的人、工位受阻和整批原料分散在不同区域。
+//区分缺少能工作的人、工位受阻、工位缺燃料和整批原料分散在不同区域。
 pub(super) enum Access {
     NoWorker,
     NoBench,
+    NoFuel,
     NoSupply,
     Blocked(Shortage),
     Preparing,
@@ -70,6 +71,7 @@ pub enum CraftReadiness {
     Busy,
     NoSupply,
     NoBench,
+    NoFuel,
     Disabled,
     Incapacitated,
     UnderLevel,
@@ -99,6 +101,7 @@ impl WorkshopStock {
                         Access::Preparing => Preparing,
                         Access::Busy => Busy,
                         Access::NoSupply | Access::Blocked(_) => NoSupply,
+                        Access::NoFuel => NoFuel,
                         _ => NoBench,
                     })
                 } else { NoBench };
@@ -113,14 +116,16 @@ impl GameWorld {
     //工单交接和新配方预览都使用实际派工的工位、替代原料及可达货位。
     fn area_access(&self, owner: u8, rec: &ResolvedRecipe, order: Option<&CraftOrder>,
                    stock: Option<&WorkshopStock>, start: IVec3) -> Access {
-        let plan = stock.filter(|_| rec.workshop_uri.is_some() && !order.is_some_and(CraftOrder::on_bench))
+        let plan = stock.filter(|_| rec.workshop_uri.is_some() && order.and_then(CraftOrder::station).is_none())
             .map(|s| s.bench_plan(self));
-        let Some(bench) = workbench(self, owner, order, rec, start, plan, None) else { return Access::NoBench };
+        let (bench, dry_reachable) = workbench(self, owner, order, rec, start, plan, None);
+        let Some(bench) = bench else { return if dry_reachable { Access::NoFuel } else { Access::NoBench }; };
         match bench.load {
             BenchLoad::Expected => return Access::Preparing,
             BenchLoad::Busy => return Access::Busy,
             BenchLoad::Free => {}
         }
+        if self.waive_materials(owner, order) { return Access::Ready; }
         let Some(stock) = stock else { return Access::Ready };
         match self.local_inputs(stock, start, rec, order) {
             Ok(_) => Access::Ready,
@@ -146,9 +151,10 @@ impl GameWorld {
             match self.area_access(owner, rec, order, stock.filter(|_| !collecting), start) {
                 Access::Ready => return Access::Ready,
                 //有空台时优先提示缺少的原料，只有所有可达台面都有人时才提示等待。
-                Access::Preparing if matches!(result, Access::NoBench | Access::Busy) => result = Access::Preparing,
-                Access::Busy if matches!(result, Access::NoBench) => result = Access::Busy,
-                Access::NoBench | Access::Preparing | Access::Busy => {}
+                Access::Preparing if matches!(result, Access::NoBench | Access::NoFuel | Access::Busy) => result = Access::Preparing,
+                Access::Busy if matches!(result, Access::NoBench | Access::NoFuel) => result = Access::Busy,
+                Access::NoFuel if matches!(result, Access::NoBench) => result = Access::NoFuel,
+                Access::NoBench | Access::NoFuel | Access::Preparing | Access::Busy => {}
                 found if !matches!(result, Access::Blocked(_)) => result = found,
                 _ => {}
             }

@@ -1,0 +1,17 @@
+{
+  "info": {
+    "name": "五景水族箱",
+    "namespace": "sh_aquarium",
+    "version": "1.0.0",
+    "description": "摆放群岛水族箱，按家具身份生成沙滩、火山、湖泊、沼泽或溶洞景观。",
+    "dependencies": [
+      "archipelago_biome",
+      "stonehearth_ace",
+      "reedfolk"
+    ],
+    "default_enabled": false
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/aquarium.json)"
+  }
+}

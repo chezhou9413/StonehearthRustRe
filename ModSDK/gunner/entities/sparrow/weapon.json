@@ -49,7 +49,8 @@
     },
     "stonehearth:combat:weapon_data": {
       "base_ranged_damage": 29,
-      "range": 23,
+      "range": 41,
+      "trajectory": { "mode": "direct", "lead": true },
       "projectile_speed": 54,
       "projectile_start_offset": {
         "x": 0.35,

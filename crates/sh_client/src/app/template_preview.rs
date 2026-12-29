@@ -133,6 +133,8 @@ pub(super) fn update_preview(state: &mut RunningState, assets: &AssetDatabase) {
     let result = preview.resolve(&state.world, hit, existing_floor);
     preview.checked = Some(target);
     preview.valid = result.is_ok();
+    state.ui_state.template_pasture = preview.valid && preview.origin.is_some_and(|origin|
+        state.world.building_in_pasture(state.world.viewer, preview.bp.voxels.iter().map(|v| origin + v.local)));
     state.ui_state.template_on_floor = existing_floor;
     state.ui_state.template_adjusted = result == Ok(true);
     state.ui_state.blueprint_problem = result.err().map(str::to_owned);

@@ -18,11 +18,18 @@ pub struct DecaySpec {
     pub model: Option<String>,
     #[serde(skip)]
     pub description: Option<String>,
+    //不同容器内的腐坏倍率：freezer 表示冰箱/冷冻柜，cooler 表示阴凉储存。
+    pub storage_modifiers: Vec<(String, f32)>,
     #[serde(skip)]
     alias: Option<String>,
 }
 
 impl DecaySpec {
+    //取某类储存容器对腐坏速度的倍率，未声明表示该容器不影响这种食物。
+    pub fn storage_factor(&self, tag: &str) -> Option<f32> {
+        self.storage_modifiers.iter().find(|(name, _)| name == tag).map(|(_, factor)| *factor)
+    }
+
     //临近变质只有一档，部分物品只替换描述。
     pub(super) fn read(vfs: &ModVfs, registry: &ModRegistry, doc: &Value, path: &str) -> Option<Box<Self>> {
         let data = doc.pointer("/entity_data/stonehearth:food_decay")?;
@@ -45,6 +52,8 @@ impl DecaySpec {
             trigger: stage["trigger_decay_value"].as_u64().and_then(|n| u32::try_from(n).ok()),
             model,
             description: stage["description"].as_str().map(crate::i18n::resolve_text),
+            storage_modifiers: data["storage_modifiers"].as_object().map(|map| map.iter()
+                .filter_map(|(k, v)| v.as_f64().map(|x| (k.clone(), x as f32))).collect()).unwrap_or_default(),
         }))
     }
 
@@ -53,6 +62,9 @@ impl DecaySpec {
         for item in items {
             let Some(spec) = &mut item.meta.decay else { continue };
             let [lo, hi] = spec.initial;
+            if spec.storage_modifiers.iter().any(|(_, n)| !n.is_finite() || *n < 0.0) {
+                return Err(AssetError::Definition(format!("{} 的储存腐败倍率必须是非负数", item.uri)));
+            }
             if lo == 0 || lo > hi {
                 return Err(AssetError::Definition(lang::trf("assets.vanilla.s_working_beginning_corruption", &[format_args!("{}", item.uri)])));
             }

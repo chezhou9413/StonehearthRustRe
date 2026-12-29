@@ -19,6 +19,8 @@ pub struct ModState {
     #[serde(skip)]
     pub text: BTreeMap<String, String>,
     #[serde(skip)]
+    pub labels: Vec<crate::mod_labels::Label>,
+    #[serde(skip)]
     pub components: crate::mod_components::Store,
     #[serde(skip)]
     pub(crate) needs: crate::mod_needs::State,

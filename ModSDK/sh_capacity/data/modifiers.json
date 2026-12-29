@@ -1,0 +1,16 @@
+{
+  "storage": {
+    "factor": 4,
+    "include_tags": [
+      "crate",
+      "containers"
+    ],
+    "exclude_tags": [
+      "fluid_container",
+      "pet_food_bowl",
+      "input_bin",
+      "stockpile",
+      "backpack"
+    ]
+  }
+}

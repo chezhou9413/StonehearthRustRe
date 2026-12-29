@@ -29,6 +29,9 @@ pub struct Wall {
     pub a: IVec3,
     pub b: IVec3,
     pub normal: IVec3,
+    //剖视朝向与墙线的几何法线分开，避免改变门窗挂点和房间边界。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_normal: Option<IVec3>,
     pub owner: u32,
     pub peer: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

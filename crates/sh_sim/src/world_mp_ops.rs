@@ -471,7 +471,10 @@ impl GameWorld {
             }
         }
         if matches!(action, HostPlayerAction::EraseTown | HostPlayerAction::TransferCitizens) {
-            for queue in &mut self.workshops { queue.paused_owners.retain(|&owner| owner != target); }
+            for queue in &mut self.workshops {
+                queue.paused_owners.retain(|&owner| owner != target);
+                for group in &mut queue.paused_groups { group.retain(|&owner| owner != target); }
+            }
             self.ledger.mark_dirty();
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
@@ -573,6 +576,9 @@ impl GameWorld {
             }
             PlayerCommand::HaulTownItems => {
                 self.mark_loose_items(sender, None);
+            }
+            PlayerCommand::HuntRect { a, b } => {
+                self.mark_hunt_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
             PlayerCommand::LootItemsRect { a, b } => {
                 self.mark_loose_items(sender, Some((IVec2::from_array(a), IVec2::from_array(b))));
@@ -701,10 +707,22 @@ impl GameWorld {
                     }
                 }
             }
+            PlayerCommand::FillStation { id, recipe_id } => {
+                if let Err(reason) = self.fill_station(sender, id, recipe_id) {
+                    self.push_bulletin_for(sender, BulletinKind::Info, "i18n(sim.world_mp_ops.submission_plan_submitted)".into(), reason, None, Vec::new());
+                }
+            }
             PlayerCommand::ConfirmCraftPlan { request, confirmed } => {
                 if let Err(reason) = self.confirm_craft_plan(sender, &request, &confirmed) {
                     self.push_bulletin(BulletinKind::Info, "i18n(sim.world_mp_ops.submission_plan_submitted)".into(), reason, None, Vec::new());
                     self.bulletins[0].recipient = Some(sender);
+                }
+            }
+            PlayerCommand::SetCraftGroupPaused { job_idx, maintain, paused } => {
+                if self.ace_enabled() && let Some(job) = JobId::from_index(&self.resources, job_idx) {
+                    self.workshops[job.index()].set_group_paused(sender, maintain, paused);
+                    self.request_workshop(sender, job);
+                    self.rev_world_state = self.rev_world_state.wrapping_add(1);
                 }
             }
             PlayerCommand::SetCraftOrderPaused { job_idx, order_id, paused } => {
@@ -1105,7 +1123,7 @@ impl GameWorld {
                             self.mining_zones.remove(idx);
                         } else {
                             if sub_opt == 0 && self.mining_zones[idx].paused {
-                                self.labor_requests[sender as usize].mine += self.resources.construction_rules().miners_per_zone;
+                                self.labor_requests[sender as usize].mine += self.mining_zones[idx].worker_limit(self.resources.construction_rules());
                             }
                             self.mining_zones[idx].paused = sub_opt != 0;
                         }

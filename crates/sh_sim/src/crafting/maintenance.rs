@@ -73,7 +73,8 @@ impl Production {
     pub(crate) fn add(&mut self, recipe: &ResolvedRecipe, batch: Option<&CraftOrder>, count: u32) {
         recipe.visit_products(|kind, gross| {
             let consumed = batch.map_or_else(|| recipe.direct_input(kind), |o| uncollected(o, recipe, kind));
-            let net = gross.saturating_sub(consumed);
+            let reserved = u32::from(batch.is_some_and(|o| o.installation.is_some()) && kind == recipe.primary_item());
+            let net = gross.saturating_sub(consumed).saturating_sub(reserved);
             let slot = &mut self.incoming[kind.0 as usize];
             *slot = slot.saturating_add(net.saturating_mul(count));
         });

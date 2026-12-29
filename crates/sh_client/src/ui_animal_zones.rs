@@ -208,7 +208,7 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     let key = if zone.pasture { "pasture" } else { "trapping_grounds" };
     let prompt = t(&format!("stonehearth.ui.game.zones_mode.{key}.choose_{key}_type"));
     let screen = ctx.available_rect();
-    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx.screen_rect());
+    let (_, _, dock) = crate::ui_menu::dock_geometry(ctx);
     let anchor = |size: Vec2, inset: f32, bottom: f32| {
         let x = (screen.right() - size.x - 8.0).min(screen.left() + inset).max(screen.left() + 8.0);
         let y = (screen.bottom() - size.y - bottom * dock).min(screen.top() + 180.0 + inset).max(screen.top() + 8.0);

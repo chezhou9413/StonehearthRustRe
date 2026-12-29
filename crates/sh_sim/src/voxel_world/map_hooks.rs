@@ -44,7 +44,7 @@ impl<'a> Generator<'a> {
     }
 
     //回调失败就终止本次建图，避免预览和实际世界采用不同的规则。
-    fn invoke(&self, point: Point, op: u32, data: *mut c_void, args: [f64; 4]) -> Result<(), String> {
+    pub(super) fn invoke(&self, point: Point, op: u32, data: *mut c_void, args: [f64; 4]) -> Result<(), String> {
         let mut access = Access { settings: &self.settings, op, data };
         for hook in self.resources.native.hooks(point) {
             if !hook.def.subject.is_empty() && hook.def.subject != self.biome { continue; }

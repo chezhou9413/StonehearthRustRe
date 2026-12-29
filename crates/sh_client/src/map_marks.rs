@@ -207,10 +207,10 @@ impl MapMarks {
     }
 
     //同一高度首尾相接的家具共用外框和箭头，混排围栏的缺口和拐角保留各自的边界。
-    pub fn fixture_row<'a>(&mut self, pieces: impl Iterator<Item = (&'a sh_assets::vanilla::items::FurnitureSpec, IVec3)>,
-        degrees: i32, invalid: bool) {
-        let mut row: Option<(Vec3, Vec3)> = None;
-        for (spec, cell) in pieces {
+    pub fn fixture_row<'a>(&mut self, pieces: impl Iterator<Item = (&'a sh_assets::vanilla::items::FurnitureSpec, IVec3, i32)>,
+        invalid: bool) {
+        let mut row: Option<(Vec3, Vec3, i32)> = None;
+        for (spec, cell, degrees) in pieces {
             let (lo, hi) = spec.exact_bounds(degrees);
             let (min, end) = (cell.as_vec3() + lo, cell.as_vec3() + hi);
             if spec.door.is_some() {
@@ -221,18 +221,18 @@ impl MapMarks {
                 self.fixture_footprint(min, end, degrees + 180, invalid);
                 continue;
             }
-            if let Some((a, b)) = row {
+            if let Some((a, b, angle)) = row {
                 let along_x = a.z == min.z && b.z == end.z && (b.x == min.x || end.x == a.x);
                 let along_z = a.x == min.x && b.x == end.x && (b.z == min.z || end.z == a.z);
-                if a.y == min.y && (along_x || along_z) {
-                    row = Some((a.min(min), b.max(end)));
+                if angle == degrees && a.y == min.y && (along_x || along_z) {
+                    row = Some((a.min(min), b.max(end), angle));
                     continue;
                 }
-                self.fixture_footprint(a, b, degrees, invalid);
+                self.fixture_footprint(a, b, angle, invalid);
             }
-            row = Some((min, end));
+            row = Some((min, end, degrees));
         }
-        if let Some((min, end)) = row {
+        if let Some((min, end, degrees)) = row {
             self.fixture_footprint(min, end, degrees, invalid);
         }
     }

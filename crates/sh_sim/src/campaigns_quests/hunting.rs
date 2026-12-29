@@ -164,7 +164,7 @@ impl GameWorld {
             let id = self.alloc_entity_id();
             self.wild_critters.push(WildCritter {
                 pasture_visit: None,
-                id, kind, pos, yaw: angle, growth_left: 0.0, wool_left: 0.0, wander_target: pos, pet_of: None, identity: None,
+                id, kind, pos, yaw: angle, growth_left: 0.0, wool_left: 0.0, wander_target: pos, pet_combat: None, pet_of: None, summoned_by: None, identity: None,
                 pet: None, handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
                 idle_timer: if raid { plan.lifetime_hours * HOUR } else { 2.0 },
                 anim_time: 0.0, moving: false, path,

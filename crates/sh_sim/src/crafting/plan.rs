@@ -178,7 +178,7 @@ impl<'a> Planner<'a> {
                 manual.push((ing, need, None));
                 continue;
             };
-            if self.world.workshops[child.job.index()].paused(self.owner) {
+            if self.world.workshops[child.job.index()].paused_for(self.owner, false) {
                 manual.push((ing, need, Some(child.job)));
                 continue;
             }
@@ -207,6 +207,7 @@ impl GameWorld {
     //原料格按整单预分配后的余额估算，与提交计划共用库存、在途成品和已有工单的抵扣顺序。
     pub fn projected_shortages(&self, owner: u8, recipe: &ResolvedRecipe, source: Option<&CraftOrder>,
         stock: &crate::work_supplies::WorkshopStock, batches: u32) -> Vec<u32> {
+        if self.waive_materials(owner, source) { return vec![0; recipe.ingredients.len()]; }
         let mut planner = Planner::for_recipe(self, owner, stock.including_transit(self).to_vec(), recipe, batches, source);
         planner.claim(recipe, batches, source, None)
     }
@@ -226,7 +227,9 @@ impl GameWorld {
                 if self.workshops[job.index()].paused(owner) { return Err(lang::tr("sim.crafting.workshop_suspended_please_restore_finish").into()); }
                 let order = self.workshops[job.index()].visible_orders(owner).find(|o| o.id == *order_id)
                     .ok_or(lang::tr("sim.crafting.original_work_order_completed_cancelled"))?;
-                if order.paused { return Err(lang::tr("sim.crafting.work_order_suspended_please_restore").into()); }
+                if self.workshops[job.index()].order_paused(order) {
+                    return Err(lang::tr("sim.crafting.work_order_suspended_please_restore").into());
+                }
                 let recipe = self.workshop_recipe(owner, *job, &order.recipe_id).ok_or(lang::tr("sim.crafting.original_recipe_longer_available"))?;
                 (recipe, order.mode, Some(order))
             }
@@ -245,7 +248,8 @@ impl GameWorld {
         self.add_incoming_products(owner, &mut stock);
         let mut planner = Planner::for_recipe(self, owner, stock, recipe, batches, source);
         planner.supplying = source.map(|o| (recipe.job, o.id));
-        if source.is_some() || self.town(owner).preferences.auto_craft_recipe_dependencies {
+        if !self.waive_materials(owner, source)
+            && (source.is_some() || self.town(owner).preferences.auto_craft_recipe_dependencies) {
             if batches > 0 { planner.prepare(recipe, batches, source); }
             planner.supply_linked();
         }
@@ -253,6 +257,12 @@ impl GameWorld {
             planner.append(recipe, mode);
         }
         Ok(planner.plan)
+    }
+
+    //只有房主城镇的新批次可以免原料，仍需工位、燃料、金币及正常制作时间。
+    pub fn waive_materials(&self, owner: u8, order: Option<&CraftOrder>) -> bool {
+        owner == 0 && (order.is_some_and(|o| o.materials_waived)
+            || self.dev_free_craft && order.is_none_or(|o| o.supplies.is_empty() && o.claims.is_empty() && !o.on_bench()))
     }
 
     //普通制作与工地订货都由本城按当前库存和已排工单展开前置配方。

@@ -8,7 +8,8 @@ pub(crate) fn clicked(response: &egui::Response) -> bool {
 
 //按下后滚动、改变窗口或调整界面缩放时，松开不能触发移到指针下的条目。
 pub(crate) fn scrolled_since_press(ui: &Ui, scroll_top: f32) -> bool {
-    let key = ui.id().with("list_press_scroll");
+    //远征名册和物资栏等并列子区域共享稳定 ID，按实际控件隔离按下时的滚动位置。
+    let key = ui.unique_id().with("list_press_scroll");
     let viewport = ui.ctx().layer_transform_to_global(ui.layer_id()).unwrap_or_default() * ui.clip_rect();
     let (pressed, down, released, wheel) = ui.input(|i| (
         i.pointer.primary_pressed() || i.pointer.button_pressed(egui::PointerButton::Secondary),

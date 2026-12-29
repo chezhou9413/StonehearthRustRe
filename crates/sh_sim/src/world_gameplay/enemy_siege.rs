@@ -25,9 +25,9 @@ pub(super) struct GuardianTarget {
 }
 
 impl Objective {
-    //已安装的门、结界和机关才占用进攻目标，蓝图不会吸引敌人。
+    //已安装的门窗、围墙、结界和机关才占用进攻目标，蓝图不会吸引敌人。
     fn fixture(f: &PlacedFurniture) -> Option<Self> {
-        let door = f.door_work_units.is_some();
+        let door = f.barrier_work_units.is_some();
         if !f.built || f.hp <= 0.0 || !f.is_repairable() { return None; }
         Some(Self { target: SiegeTarget::Fixture { id: f.id, cell: f.cell }, pos: f.pos, owner: f.owner, door })
     }
@@ -118,7 +118,14 @@ impl GameWorld {
     //所有敌人共用一次设施筛选，只有实际申请破门路线时才枚举操作位。
     pub(super) fn siege_sites(&self) -> Vec<Objective> {
         if self.hostiles.is_empty() { return Vec::new(); }
-        self.furniture.iter().filter_map(Objective::fixture).collect()
+        self.furniture.iter().filter_map(|f| {
+            let mut site = Objective::fixture(f)?;
+            if site.door {
+                site.door = self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
+                    .is_some_and(|spec| spec.door.is_some());
+            }
+            Some(site)
+        }).collect()
     }
 
     //每步只采样一次守护兽的位置和战斗属性。

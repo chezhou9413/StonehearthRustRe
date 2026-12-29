@@ -1,4 +1,6 @@
-# 游戏内反馈
+# 旧版反馈 Worker
+
+此目录记录旧版本使用的 GitHub 转发服务。新版游戏使用独立维护的自建反馈平台，玩家操作见[问题反馈](../../docs/Install-zh-CN.md#问题反馈)。下文仅适用于旧客户端。
 
 玩家从主菜单或 Esc 菜单提交时，客户端向 Worker 的 `POST /feedback` 发送 JSON。GitHub App 只在 `chezhou9413/StonehearthRustRe` 创建公开 Issue。玩家不需要登录。描述、游戏版本、分类和勾选的当前环境会公开。没有上传存档或截图的接口。
 

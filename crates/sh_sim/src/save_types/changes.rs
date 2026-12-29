@@ -80,6 +80,7 @@ pub struct WorldDomainDelta {
     new_ores: Vec<u32>,
     workshops: Vec<WorkshopChanges>,
     mod_counters: Option<HashMap<String, i64>>,
+    labels: Option<Vec<crate::mod_labels::Label>>,
     mod_components: crate::mod_components::Updates,
     mod_needs: Vec<(u32, Option<Vec<u32>>)>,
     work_cooldowns: Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<usize, u64>>>,
@@ -130,6 +131,10 @@ impl WorldDomainSnapshot {
                 self.work_cooldowns.clone_from(&world.mod_state.work_cooldowns);
                 self.work_cooldowns.clone()
             }),
+            labels: (self.labels != world.mod_state.labels).then(|| {
+                self.labels.clone_from(&world.mod_state.labels);
+                self.labels.clone()
+            }),
             mod_text: (self.mod_text != world.mod_state.text).then(|| {
                 self.mod_text.clone_from(&world.mod_state.text);
                 self.mod_text.clone()
@@ -168,7 +173,7 @@ impl WorldDomainSnapshot {
             maker_names,
         };
         let any = !delta.new_ores.is_empty() || !delta.mod_battle.is_empty() || delta.work_cooldowns.is_some()
-            || !delta.mod_components.is_empty() || !delta.mod_needs.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some()
+            || !delta.mod_components.is_empty() || !delta.mod_needs.is_empty() || delta.mod_counters.is_some() || delta.mod_text.is_some() || delta.labels.is_some()
             || !delta.workshops.is_empty() || delta.maker_names.is_some() || delta.crafted_items.is_some()
             || delta.props.is_some() || delta.harvest_nodes.is_some() || !delta.regrowth.is_empty()
             || delta.dropped_items.is_some() || delta.stockpile_zones.is_some()
@@ -309,6 +314,7 @@ impl GameWorld {
         if let Some(values) = delta.mod_counters { self.mod_counters = values; }
         self.mod_state.battle.apply(delta.mod_battle);
         if let Some(timers) = delta.work_cooldowns { self.mod_state.work_cooldowns = timers; }
+        if let Some(labels) = delta.labels { self.mod_state.labels = labels; }
         if let Some(text) = delta.mod_text { self.mod_state.text = text; }
         if let Some(items) = delta.crafted_items { self.crafted_items = items; }
         if let Some(names) = delta.maker_names { self.maker_names = names; }

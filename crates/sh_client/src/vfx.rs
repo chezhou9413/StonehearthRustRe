@@ -531,7 +531,7 @@ impl ParticleSystem {
             | SimEvent::FarmChangeRejected { .. } | SimEvent::AnimalZoneCreated { .. }
             | SimEvent::BuildingPlaced { .. } | SimEvent::SeasonChanged { .. } | SimEvent::ModWorkFinished { .. }
             | SimEvent::DayPhaseChanged { .. } | SimEvent::TownAlertToggled { .. }
-            | SimEvent::WeatherChanged { .. } | SimEvent::ChatReceived => {}
+            | SimEvent::DamageNumber { .. } | SimEvent::WeatherChanged { .. } | SimEvent::ChatReceived => {}
         }
     }
 

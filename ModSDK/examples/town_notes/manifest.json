@@ -1,0 +1,10 @@
+{
+  "info": {
+    "namespace": "town_notes",
+    "name": "i18n(town_notes:name)",
+    "description": "i18n(town_notes:about)",
+    "version": 1,
+    "dependencies": ["sh_core"]
+  },
+  "ui_defs": "file(data/ui.json)"
+}

@@ -1,0 +1,684 @@
+{
+  "quality": {
+    "mixintypes": {
+      "food_shelf_life": "override",
+      "food_satiety": "override",
+      "food_buff_duration": "override",
+      "gizmo_ammo": "override",
+      "gizmo_damage": "override",
+      "gizmo_range": "override",
+      "fixture_durability": "override"
+    },
+    "food_shelf_life": [
+      1,
+      1.15,
+      1.3,
+      1.45
+    ],
+    "food_satiety": [
+      1,
+      1.1,
+      1.2,
+      1.3
+    ],
+    "food_buff_duration": [
+      1,
+      1.25,
+      1.5,
+      1.75
+    ],
+    "gizmo_ammo": [
+      1,
+      1.2,
+      1.4,
+      1.6
+    ],
+    "gizmo_damage": [
+      1,
+      1.25,
+      1.5,
+      1.75
+    ],
+    "gizmo_range": [
+      1,
+      1.1,
+      1.2,
+      1.3
+    ],
+    "fixture_durability": [
+      1,
+      1.75,
+      2.75,
+      4
+    ]
+  },
+  "body_work_rate": 0.175,
+  "affinity": {
+    "hours": 12,
+    "radius": 8,
+    "work": [
+      0.085,
+      0.225,
+      -0.15
+    ],
+    "combat": [
+      0.05,
+      0.1,
+      -0.1
+    ],
+    "reveal_dislikes": true,
+    "variants": true
+  },
+  "growth": {
+    "stonehearth:jobs:footman": {
+      "after": 6,
+      "damage": 0.1,
+      "health": 0.05
+    },
+    "stonehearth:jobs:archer": {
+      "after": 6,
+      "damage": 0.07,
+      "speed": 0.05
+    },
+    "stonehearth:jobs:knight": {
+      "after": 6,
+      "damage": 0.05,
+      "health": 0.1
+    }
+  },
+  "affixes": {
+    "sh_overhaul:mainhand": {
+      "slots": [
+        "mainhand",
+        "weapon"
+      ],
+      "counts": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
+      "seed": 4301,
+      "entries": [
+        {
+          "kind": "attack",
+          "label": "攻击力",
+          "weight": 1,
+          "ranges": [
+            [
+              8,
+              12
+            ],
+            [
+              12,
+              18
+            ],
+            [
+              18,
+              25
+            ],
+            [
+              25,
+              35
+            ]
+          ]
+        },
+        {
+          "kind": "lifesteal",
+          "label": "吸血",
+          "weight": 1,
+          "ranges": [
+            [
+              3,
+              7
+            ],
+            [
+              5,
+              10
+            ],
+            [
+              7,
+              13
+            ],
+            [
+              10,
+              15
+            ]
+          ]
+        },
+        {
+          "kind": "crit_chance",
+          "label": "暴击率",
+          "weight": 1,
+          "ranges": [
+            [
+              5,
+              8
+            ],
+            [
+              8,
+              12
+            ],
+            [
+              12,
+              18
+            ],
+            [
+              18,
+              25
+            ]
+          ]
+        },
+        {
+          "kind": "crit_damage",
+          "label": "暴击伤害",
+          "weight": 1,
+          "ranges": [
+            [
+              155,
+              165
+            ],
+            [
+              165,
+              185
+            ],
+            [
+              180,
+              205
+            ],
+            [
+              230,
+              285
+            ]
+          ]
+        }
+      ]
+    },
+    "sh_overhaul:chest": {
+      "slots": [
+        "torso",
+        "armor"
+      ],
+      "counts": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
+      "seed": 4302,
+      "entries": [
+        {
+          "kind": "mind",
+          "label": "心智",
+          "weight": 1,
+          "ranges": [
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              2,
+              5
+            ],
+            [
+              3,
+              6
+            ]
+          ]
+        },
+        {
+          "kind": "body",
+          "label": "体魄",
+          "weight": 1,
+          "ranges": [
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              2,
+              5
+            ],
+            [
+              3,
+              6
+            ]
+          ]
+        },
+        {
+          "kind": "spirit",
+          "label": "精神",
+          "weight": 1,
+          "ranges": [
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              2,
+              5
+            ],
+            [
+              3,
+              6
+            ]
+          ]
+        },
+        {
+          "kind": "defense",
+          "label": "防御力",
+          "weight": 1,
+          "ranges": [
+            [
+              10,
+              20
+            ],
+            [
+              20,
+              30
+            ],
+            [
+              30,
+              40
+            ],
+            [
+              50,
+              75
+            ]
+          ]
+        },
+        {
+          "kind": "speed",
+          "label": "移动速度",
+          "weight": 1,
+          "ranges": [
+            [
+              10,
+              15
+            ],
+            [
+              10,
+              20
+            ],
+            [
+              15,
+              25
+            ],
+            [
+              25,
+              35
+            ]
+          ]
+        },
+        {
+          "kind": "thorns",
+          "label": "反伤",
+          "weight": 1,
+          "ranges": [
+            [
+              5,
+              10
+            ],
+            [
+              7,
+              13
+            ],
+            [
+              10,
+              16
+            ],
+            [
+              15,
+              20
+            ]
+          ]
+        }
+      ]
+    },
+    "sh_overhaul:head": {
+      "slots": [
+        "helmet",
+        "hat",
+        "head"
+      ],
+      "counts": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
+      "seed": 4303,
+      "entries": [
+        {
+          "kind": "defense",
+          "label": "防御力",
+          "weight": 1,
+          "ranges": [
+            [
+              10,
+              20
+            ],
+            [
+              20,
+              30
+            ],
+            [
+              30,
+              40
+            ],
+            [
+              50,
+              75
+            ]
+          ]
+        },
+        {
+          "kind": "thorns",
+          "label": "反伤",
+          "weight": 1,
+          "ranges": [
+            [
+              5,
+              10
+            ],
+            [
+              7,
+              13
+            ],
+            [
+              10,
+              16
+            ],
+            [
+              15,
+              20
+            ]
+          ]
+        },
+        {
+          "kind": "courage",
+          "label": "勇气",
+          "weight": 1,
+          "ranges": [
+            [
+              10,
+              25
+            ],
+            [
+              25,
+              45
+            ],
+            [
+              35,
+              55
+            ],
+            [
+              55,
+              75
+            ]
+          ]
+        },
+        {
+          "kind": "willpower",
+          "label": "意志力",
+          "weight": 1,
+          "ranges": [
+            [
+              25,
+              35
+            ],
+            [
+              35,
+              55
+            ],
+            [
+              55,
+              75
+            ],
+            [
+              75,
+              100
+            ]
+          ]
+        }
+      ]
+    },
+    "sh_overhaul:shield": {
+      "slots": [
+        "leftarm",
+        "offhand",
+        "shield",
+        "pavise_shield"
+      ],
+      "material_any": [
+        "shield",
+        "pavise_shield"
+      ],
+      "counts": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
+      "seed": 4304,
+      "entries": [
+        {
+          "kind": "shield_defense",
+          "label": "盾牌防御",
+          "weight": 1,
+          "ranges": [
+            [
+              50,
+              75
+            ],
+            [
+              75,
+              95
+            ],
+            [
+              95,
+              125
+            ],
+            [
+              115,
+              150
+            ]
+          ]
+        },
+        {
+          "kind": "thorns",
+          "label": "反伤",
+          "weight": 1,
+          "ranges": [
+            [
+              5,
+              10
+            ],
+            [
+              7,
+              13
+            ],
+            [
+              10,
+              16
+            ],
+            [
+              15,
+              20
+            ]
+          ]
+        },
+        {
+          "kind": "max_hp",
+          "label": "体质",
+          "weight": 1,
+          "ranges": [
+            [
+              20,
+              30
+            ],
+            [
+              30,
+              50
+            ],
+            [
+              40,
+              60
+            ],
+            [
+              60,
+              80
+            ]
+          ]
+        },
+        {
+          "kind": "shield_bash",
+          "label": "盾击",
+          "weight": 1,
+          "ranges": [
+            [
+              10,
+              10
+            ],
+            [
+              15,
+              15
+            ],
+            [
+              20,
+              20
+            ],
+            [
+              25,
+              25
+            ]
+          ]
+        },
+        {
+          "kind": "courage",
+          "label": "勇气",
+          "weight": 1,
+          "ranges": [
+            [
+              10,
+              25
+            ],
+            [
+              25,
+              45
+            ],
+            [
+              35,
+              55
+            ],
+            [
+              55,
+              75
+            ]
+          ]
+        },
+        {
+          "kind": "willpower",
+          "label": "意志力",
+          "weight": 1,
+          "ranges": [
+            [
+              25,
+              35
+            ],
+            [
+              35,
+              55
+            ],
+            [
+              55,
+              75
+            ],
+            [
+              75,
+              100
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "shield_bash": {
+    "seconds": 3,
+    "fraction": 0.85
+  },
+  "melee_contact": {
+    "forehand": 19,
+    "backhand": 13
+  },
+  "raids": {
+    "hard": {
+      "count": 3,
+      "pace": 3,
+      "radius": 2,
+      "padding": 1,
+      "health": 3,
+      "armor": 3
+    }
+  }
+}

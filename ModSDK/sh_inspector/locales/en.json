@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "code": "en",
+    "name": "English"
+  },
+  "info": {
+    "name": "Panorama Data Panel",
+    "description": "In-game inspector for all units, items, crops and drops, with live edits scoped to the current save."
+  },
+  "bindings": {
+    "menu": "Open Panorama Data Panel",
+    "citizen": "Citizen Data",
+    "hostile": "Hostile Data",
+    "building": "Building Data",
+    "furniture": "Furniture Data",
+    "object": "Ground Item Data",
+    "apply": "Apply live edit"
+  },
+  "needs": {
+    "satiety": "Debug Satiety"
+  },
+  "status": {
+    "swift": "Swift",
+    "joy": "Joyful"
+  }
+}

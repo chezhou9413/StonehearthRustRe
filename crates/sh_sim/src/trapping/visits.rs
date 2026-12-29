@@ -132,7 +132,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             id, kind, growth_left: 0.0, wool_left: 0.0, pos: origin, yaw: angle, wander_target: origin,
-            pet_of: None, pet: None, identity: None, handler: None, idle_timer: 0.0, anim_time: 0.0,
+            pet_combat: None, pet_of: None, summoned_by: None, pet: None, identity: None, handler: None, idle_timer: 0.0, anim_time: 0.0,
             lure: Some(Visit { zone_id, site, phase: Phase::Approach }), poultry: None, hunt: None, summon: None, escaping: false,
             moving: !path.is_empty(), path: path.into(),
         });

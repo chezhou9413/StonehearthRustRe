@@ -200,7 +200,7 @@ fn collect_stock(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
 }
 
 //正在接近或吹哨的野生动物也占补栏名额。已跟随的成员已在牧场名册内。
-fn incoming_stock(world: &GameWorld, p: &PastureZone, kind: LivestockKind) -> usize {
+pub(super) fn incoming_stock(world: &GameWorld, p: &PastureZone, kind: LivestockKind) -> usize {
     world.citizens.iter().filter(|c| c.owner == p.owner && !c.is_incapacitated()
         && matches!(c.task, CitizenTask::AnimalWork(AnimalWork { pasture, action: Action::Approach(id) | Action::Whistle(id) })
             if pasture == p.id && world.wild_critters.iter().any(|w| w.id == id && w.handler == Some(c.id)

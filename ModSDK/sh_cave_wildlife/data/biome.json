@@ -1,0 +1,58 @@
+{
+  "map_ecology": [
+    {
+      "site": "dry",
+      "kind": "plant",
+      "uri": "reedfolk:veins:duskshard",
+      "weight": 3
+    },
+    {
+      "site": "dry",
+      "kind": "plant",
+      "uri": "reedfolk:veins:azurite",
+      "weight": 3
+    },
+    {
+      "site": "dry",
+      "kind": "plant",
+      "uri": "reedfolk:plants:cap_cluster",
+      "weight": 6
+    },
+    {
+      "site": "dry",
+      "kind": "plant",
+      "uri": "reedfolk:plants:starfern",
+      "weight": 4
+    },
+    {
+      "site": "entrance",
+      "kind": "plant",
+      "uri": "reedfolk:plants:sunbell",
+      "weight": 5
+    },
+    {
+      "site": "bank",
+      "kind": "creature",
+      "uri": "swamp_goblins:critters:frog",
+      "weight": 2
+    },
+    {
+      "site": "bank",
+      "kind": "creature",
+      "uri": "archipelago_biome:critters:crab",
+      "weight": 3
+    },
+    {
+      "site": "underwater",
+      "kind": "fish",
+      "uri": "stonehearth_ace:fish:carp",
+      "weight": 3
+    },
+    {
+      "site": "underwater",
+      "kind": "fish",
+      "uri": "stonehearth_ace:fish:trout",
+      "weight": 2
+    }
+  ]
+}

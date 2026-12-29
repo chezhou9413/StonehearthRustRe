@@ -197,6 +197,33 @@ impl GameWorld {
         (count, gold)
     }
 
+    //创造物品栏自定义怪物掉落：按 (物品编号, 品级, 数量) 逐件散落到击杀点附近。
+    pub(crate) fn drop_dev_drops(&mut self, owner: u8, origin: IVec3, drops: &[(u16, u8, u16)]) {
+        let Some(vanilla) = self.resources.vanilla.as_ref() else { return };
+        let [min, max] = vanilla.treasure.scatter;
+        let mut any = false;
+        for &(kind_idx, quality_u8, count) in drops {
+            if kind_idx as usize >= self.resources.items.len() { continue; }
+            let item = ResourceId(kind_idx);
+            let quality = ItemQuality::from_u8(quality_u8);
+            for _ in 0..count.clamp(1, 99) {
+                let cell = self.placement_cells(origin, min, max).find(|p| {
+                    self.terrain.is_walkable(p.x, p.y, p.z) && self.terrain.get(p.x, p.y, p.z).is_air()
+                        && !self.stockpile_lookup.contains_key(p) && !self.is_plot_blocked_by_obstacle(*p)
+                        && !self.dropped_items.iter().any(|d| d.cell == *p)
+                }).unwrap_or(origin);
+                let index = crate::scheduler::place_owned_resource(self, item, cell, quality, Some(owner));
+                self.dropped_items[index].loot_requested_by = Some(owner);
+                if self.resources.get(item).meta.equipment.is_some() { self.equipment_dirty = true; }
+                any = true;
+            }
+        }
+        if any {
+            self.ledger.mark_dirty();
+            self.rev_world_state = self.rev_world_state.wrapping_add(1);
+        }
+    }
+
     //只有领取奖励的城镇收到提示。
     fn loot_notice(&mut self, owner: u8, pos: Vec3, title: String, message: String) {
         self.push_bulletin(BulletinKind::Info, title, message, None, Vec::new());

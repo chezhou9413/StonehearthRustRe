@@ -56,7 +56,7 @@ fn strip_item(
         let badge = Rect::from_min_size(r.right_top() + vec2(-20.0, 2.0), vec2(15.0, 16.0));
         skin::picture(ui, tex, assets, "stonehearth/ui/game/show_workshop/images/issuesIcon.png", badge);
     }
-    if order.paused { pause::badge(ui, r.min); }
+    if view.world.workshops[view.job.index()].order_paused(order) { pause::badge(ui, r.min); }
     let number = Rect::from_min_max(r.min, r.max - vec2(6.0, 13.0));
     skin::caption(ui, number, Align2::RIGHT_BOTTOM, &amount(order), 12.0, Color32::WHITE);
     if trash {
@@ -102,7 +102,7 @@ pub(super) fn sidebar(
     view: &RecipeView<'_>, orders: &[&CraftOrder], state: &mut WorkshopPage, focus: bool, actions: &mut UiActions,
 ) {
     let job = view.job;
-    if state.sorting.as_ref().is_some_and(|s| !s.is_strip() && !state.orders_view) {
+    if state.sorting.as_ref().is_some_and(|s| !s.is_strip() && state.tab != 1) {
         state.cancel_sorting();
     }
     let mut list = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -246,7 +246,7 @@ fn detail(
         (status.clone(), Color32::LIGHT_RED)
     } else if processing {
         (status.clone(), Color32::LIGHT_GREEN)
-    } else if order.paused {
+    } else if queue.order_paused(order) {
         let text = if products > 0 { lang::trf("ui.workshop.paused_pending_items", &[format_args!("{products}")]) }
             else if active { lang::trf("ui.workshop.pause_new_batch_end_line", &[format_args!("{workers}")]) }
             else { lang::tr("ui.workshop.list_suspended").into() };
@@ -257,13 +257,11 @@ fn detail(
         (lang::trf("ui.workshop.people_make_parallel", &[format_args!("{workers}")]), Color32::LIGHT_GREEN)
     } else if active {
         (label("crafting_status"), Color32::LIGHT_GREEN)
-    } else if world.workshops[view.job.index()].paused(view.owner) {
-        (label("workshop_paused_status"), Color32::LIGHT_GRAY)
     } else {
         (label("crafting_status_queued"), Color32::from_rgb(215, 189, 133))
     };
     let notice = at(430.0, 0.0, end - 437.0, 90.0);
-    if issue || processing || products > 0 || order.paused {
+    if issue || processing || products > 0 || queue.order_paused(order) {
         //工作台、工匠等级与原料缺口分行显示，长译名在删除按钮前换行。
         let mut job = egui::text::LayoutJob::simple(line, crate::ui_game_skin::control_font(16.0), color, notice.width());
         job.wrap.max_rows = 4;
@@ -313,7 +311,7 @@ pub(super) fn order_list(
     let limit = (orders.len() as f32 * 92.0 - 2.0 - rect.height()).max(0.0);
     let was_sorting = state.sorting.is_some();
     ui.spacing_mut().item_spacing.y = 2.0;
-    let scroll = egui::ScrollArea::vertical().id_salt(("workshop_orders", view.owner, job)).drag_to_scroll(false)
+    let scroll = egui::ScrollArea::vertical().id_salt(("workshop_orders", view.owner, job, state.list_maintain)).drag_to_scroll(false)
         .show_rows(ui, 90.0, orders.len(), |ui, range| {
             let preview = drag::preview(ui, state, job, view.owner, orders, actions, rect, range.start, 90.0, 2.0, None);
             for i in range {

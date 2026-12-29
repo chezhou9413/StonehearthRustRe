@@ -73,6 +73,7 @@ pub struct FlightSpec {
     pub start: [f32; 3],
     pub height: f32,
     pub speed: f32,
+    pub rules: crate::modifiers::Shot,
 }
 
 //三种职业动作与不同飞行实体在加载时读入，模拟只访问已编译的数值。
@@ -108,7 +109,24 @@ impl FlightSpec {
             if number(&p["x"])? != 0.0 || number(&p["z"])? != 0.0 { return Err(invalid()); }
             number(&p["y"])?
         } else { 1.5 };
-        Ok(Self { start, height, speed, kind })
+        let mut rules: crate::modifiers::Shot = match data.get("trajectory") {
+            Some(raw) => serde_json::from_value(raw.clone())
+                .map_err(|e| AssetError::Definition(format!("{uri} 的 trajectory 无效，{e}")))?,
+            None => Default::default(),
+        };
+        if let Some(n) = data.get("pierce_targets") {
+            rules.pierce_targets = n.as_u64().filter(|n| (1..=32).contains(n)).ok_or_else(|| {
+                AssetError::Definition(format!("{uri} 的 pierce_targets 必须在 1 到 32 之间"))
+            })? as u32;
+        }
+        if rules.pierce_targets > 1 && rules.mode == crate::modifiers::Trajectory::Tracking {
+            rules.mode = crate::modifiers::Trajectory::Direct;
+        }
+        if rules.mode == crate::modifiers::Trajectory::Low && rules.gravity == 0.0 {
+            rules.gravity = speed * speed / 80.0;
+        }
+        rules.validate(uri)?;
+        Ok(Self { start, height, speed, kind, rules })
     }
 }
 

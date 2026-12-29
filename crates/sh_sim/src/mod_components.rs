@@ -165,6 +165,7 @@ pub struct Object {
     pub kind: ResourceId,
     pub quality: ItemQuality,
     pub cell: glam::IVec3,
+    pub food: crate::storage::FoodState,
     pub location: &'static str,
     pub holder: u32,
 }
@@ -173,7 +174,7 @@ impl Object {
     //同一物件落回地面后沿用最初的编号，货位编号单独放在 holder。
     fn ground(d: &crate::DroppedItem) -> Self {
         Self { id: d.component_id.map_or(d.id, |id| id.get()), kind: d.kind, quality: d.quality,
-            cell: d.cell, location: "ground", holder: d.id }
+            cell: d.cell, food: d.food, location: "ground", holder: d.id }
     }
 }
 
@@ -194,7 +195,7 @@ impl GameWorld {
         self.workshops.iter().flat_map(|q| &q.orders).filter(move |o| o.owner == owner)
             .flat_map(|o| o.products.iter().filter_map(move |item| {
                 Some(Object { id: item.component_id?.get(), kind: item.resource_id(), quality: item.quality,
-                    cell: o.supply_cell?, location: "bench", holder: o.bench_id.unwrap_or(0) })
+                    cell: o.supply_cell?, food: item.food, location: "bench", holder: o.bench_id.unwrap_or(0) })
             }))
     }
 
@@ -212,13 +213,13 @@ impl GameWorld {
     fn visit_held_objects(&self, owner: Option<u8>, mut visit: impl FnMut(Object)) {
         for f in self.furniture.iter().filter(|f| owner.is_none_or(|id| id == f.owner)) {
             if (f.built || owner.is_none()) && let Some(id) = f.component_id && let Some(kind) = self.resources.find(&f.uri) {
-                visit(Object { id: id.get(), kind, quality: f.quality, cell: f.cell, location: "installed", holder: f.id });
+                visit(Object { id: id.get(), kind, quality: f.quality, cell: f.cell, food: Default::default(), location: "installed", holder: f.id });
             }
             if let Some(st) = &f.storage {
                 for item in &st.items {
                     if let Some(id) = item.component_id {
                         visit(Object { id: id.get(), kind: item.resource_id(), quality: item.quality,
-                            cell: f.cell, location: "storage", holder: f.id });
+                            cell: f.cell, food: item.food, location: "storage", holder: f.id });
                     }
                 }
             }
@@ -228,22 +229,22 @@ impl GameWorld {
             let cell = c.cell_pos();
             if owner.is_none_or(|id| id == c.hand_owner()) && let Some(item) = c.hand_cargo()
                 && let Some(id) = item.component_id {
-                visit(Object { id: id.get(), kind: item.resource_id(), quality: item.quality, cell, location: "hand", holder: c.id });
+                visit(Object { id: id.get(), kind: item.resource_id(), quality: item.quality, cell, food: item.food, location: "hand", holder: c.id });
             }
             if owner.is_none_or(|id| id == c.work_player()) {
                 for item in c.packed_items() {
                     if let Some(id) = item.component_id {
-                        visit(Object { id: id.get(), kind: item.resource_id(), quality: item.quality, cell, location: "pack", holder: c.id });
+                        visit(Object { id: id.get(), kind: item.resource_id(), quality: item.quality, cell, food: item.food, location: "pack", holder: c.id });
                     }
                 }
             }
             if owner.is_some_and(|id| id != c.owner) { continue; }
             if let Some(golem) = c.golem && let Some(id) = golem.component_id {
-                visit(Object { id: id.get(), kind: golem.kind, quality: golem.quality, cell, location: "golem", holder: c.id });
+                visit(Object { id: id.get(), kind: golem.kind, quality: golem.quality, cell, food: Default::default(), location: "golem", holder: c.id });
             }
             for gear in c.gear.slots.iter().flatten() {
                 if let Some(id) = gear.component_id {
-                    visit(Object { id: id.get(), kind: gear.resource, quality: gear.quality, cell, location: "gear", holder: c.id });
+                    visit(Object { id: id.get(), kind: gear.resource, quality: gear.quality, cell, food: Default::default(), location: "gear", holder: c.id });
                 }
             }
         }

@@ -11,6 +11,35 @@ use winit::window::Fullscreen;
 
 pub(super) type Loaded = (AssetDatabase, LocaleUpdate);
 
+//目录协商完成后才发送玩家信息和最终定义摘要。
+struct Join {
+    ready: sh_net::client::ReadyConnection,
+    player: String,
+    town: String,
+    kingdom: u8,
+}
+
+impl Join {
+    fn connect(self, state: &mut RunningState, assets: &AssetDatabase) -> Result<(), String> {
+        let catalog = sh_net::SessionCatalog::capture(&assets.resources, &assets.crops);
+        let client = sh_net::RemoteClientSession::connect(self.ready, self.player, self.town, self.kingdom, catalog)?;
+        state.remote_client = Some(client);
+        Ok(())
+    }
+}
+
+//编号已经一致时沿用启动时的目录，不重建渲染资源。
+pub(super) fn join(state: &mut RunningState, assets: &AssetDatabase, paths: &AssetPaths,
+    pending: sh_net::client::PendingConnection, player: String, town: String, kingdom: u8) -> Result<(), String> {
+    let mut join = Join { ready: pending.finish()?, player, town, kingdom };
+    if join.ready.order.is_empty() { return join.connect(state, assets); }
+    let mut job = Job::ordered(paths, state.settings.language.clone(), Some(assets.mod_config.clone()), None,
+        std::mem::take(&mut join.ready.order))?;
+    job.join = Some(join);
+    state.mod_job = Some(job);
+    Ok(())
+}
+
 //保留本轮加载阶段，失败时可以从错误向下回看已经执行的步骤。
 struct Status {
     percent: u8,
@@ -23,11 +52,18 @@ pub(super) struct Job {
     result: mpsc::Receiver<Result<Loaded, String>>,
     pub failed: Option<String>,
     pub language_only: bool,
+    join: Option<Join>,
 }
 
 impl Job {
     //启动、读档前应用模组和管理器热重载共用同一条加载路径。
     pub fn start(paths: &AssetPaths, language: String, cfg: Option<ModConfig>, base: Option<BasePack>) -> Result<Self, String> {
+        Self::ordered(paths, language, cfg, base, Vec::new())
+    }
+
+    //同一后台加载器处理普通重载、本局语言切换和联机物品目录对齐。
+    pub fn ordered(paths: &AssetPaths, language: String, cfg: Option<ModConfig>, base: Option<BasePack>,
+        order: Vec<String>) -> Result<Self, String> {
         let paths = paths.clone();
         let status = Arc::new(Mutex::new(Status { percent: 1, lines: vec![lang::tr("client.app.reading_mod_directory").into()] }));
         let sender = status.clone();
@@ -39,11 +75,11 @@ impl Job {
                 s.lines.push(text.to_owned());
             };
             let mut progress = Progress::new(&mut update);
-            let result = AssetDatabase::load(&paths, &language, cfg.as_ref(), base, &mut progress)
+            let result = AssetDatabase::load_ordered(&paths, &language, cfg.as_ref(), base, &order, &mut progress)
                 .map_err(|e| format!("{} · {e}", progress.stage));
             let _ = tx.send(result);
         }).map_err(|e| lang::trf("client.app.could_create_mode_load_thread", &[format_args!("{e}")]))?;
-        Ok(Self { status, result, failed: None, language_only: false })
+        Ok(Self { status, result, failed: None, language_only: false, join: None })
     }
 
     //失败后保留现场等玩家查看，不重复执行 DLL。
@@ -236,9 +272,20 @@ pub(super) fn reload(state: &mut RunningState, assets: &mut AssetDatabase) {
     let job = state.mod_job.as_mut().unwrap();
     if let Some(loaded) = job.poll() {
         let language_only = job.language_only;
+        let join = job.join.take();
         state.mod_job = None;
-        let result = loaded.and_then(|db| super::mods::apply(state, assets, db, language_only));
-        super::mods::feedback(state, result);
+        if let Some(join) = join {
+            let result = loaded.and_then(|db| {
+                sh_assets::mod_manager::check_mod_errors(&db.0.mod_issues)?;
+                let book = state.world.prepare_recipe_book(&db.0.resources)?;
+                super::mods::install(state, assets, db, Some(book), false)?;
+                join.connect(state, assets)
+            });
+            state.ui_state.mp_status_error = result.err();
+        } else {
+            let result = loaded.and_then(|db| super::mods::apply(state, assets, db, language_only));
+            super::mods::feedback(state, result);
+        }
         state.last_frame = Instant::now();
     } else {
         let (percent, detail) = job.text();

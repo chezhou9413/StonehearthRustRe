@@ -25,6 +25,7 @@ mod status;
 pub use status::FeedAccess;
 mod grazing;
 mod leading;
+mod relocation;
 mod trailing;
 mod update;
 pub(crate) use update::HerdRows;

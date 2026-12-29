@@ -112,6 +112,19 @@ impl GameWorld {
                 }
                 return false;
             }
+            //战斗宠物被敌人当成主目标挥砍：到接触时刻按宠物护甲扣血，周围范围仍会波及别的宠物。
+            if let CombatTarget::Pet(id) = s.target {
+                if s.remaining > 0.0001 { return true; }
+                let alive = self.wild_critters.iter()
+                    .any(|w| w.id == id && w.pet_combat.is_some_and(|p| p.hp > 0.0));
+                if alive {
+                    let pos = self.wild_critters.iter().find(|w| w.id == id).map_or(from, |w| Vec3::from_array(w.pos));
+                    self.events.push(SimEvent::Combat(CombatEffect::body_impact(pos)));
+                    self.hit_pet_damage(id, s.damage, pierce);
+                    self.enemy_area_hits(s, from, pierce, &mut nearby);
+                }
+                return false;
+            }
             let CombatTarget::Citizen(id) = s.target else { unreachable!("{}", lang::tr("sim.melee.monster_must_targeted_population_city")) };
             let Some(ci) = self.citizens.index_of(id) else { return false };
             let c = &self.citizens[ci];
@@ -149,6 +162,9 @@ impl GameWorld {
             self.hit_citizen(i, strike.attacker, area.damage, pierce, abi::HIT_MELEE);
             hits += 1;
         }
+        //战斗宠物也会被敌人的范围攻击波及，按宠物面板里的护甲结算；主目标宠物不重复扣血。
+        let skip = if let CombatTarget::Pet(id) = strike.target { Some(id) } else { None };
+        self.enemy_pet_hits(from, area.radius, area.damage, skip);
     }
 
     //扣除护甲后取整。明确指定最低伤害的动作允许零伤害，其余微量伤害按随机取零或一。

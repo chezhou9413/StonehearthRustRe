@@ -131,7 +131,7 @@ impl GameWorld {
     fn order_medicine(&mut self, i: usize, owner: u8) {
         let job = crate::JobId::Herbalist;
         let (members, level) = self.job_staff_stats(owner, job);
-        if members == 0 || self.workshops[job.index()].paused(owner) { return; }
+        if members == 0 || self.workshops[job.index()].paused_for(owner, false) { return; }
         let patient = &self.citizens[i];
         let downed = patient.is_incapacitated();
         if !downed && patient.hp >= patient.max_hp { return; }
@@ -259,7 +259,7 @@ pub(super) fn fetch_medicine(world: &mut GameWorld, i: usize, patient: usize, be
 pub(super) fn try_self_heal(world: &mut GameWorld, i: usize) -> bool {
     let c = &world.citizens[i];
     world.can_self_treat(c)
-        && super::aid::aid_rank(world, i, false).is_some()
+        && super::aid::aid_rank(world, i, false, false).is_some()
         && fetch_medicine(world, i, i, None, &mut Medicines::default())
 }
 

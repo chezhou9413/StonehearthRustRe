@@ -29,7 +29,7 @@ impl GameWorld {
         let queue = &self.workshops[job.index()];
         //暂停单仍可交接半成品或收货，空台无需唤醒工匠。
         if !queue.paused(owner) && queue.orders.iter().any(|o| o.owner == owner
-            && ((o.parent_id.is_none() && !o.paused) || (o.assigned_to.is_none() && o.on_bench()))) {
+            && ((o.parent_id.is_none() && !queue.order_paused(o)) || (o.assigned_to.is_none() && o.on_bench()))) {
             self.request_job(owner, job);
         }
     }
@@ -108,7 +108,7 @@ impl GameWorld {
         for rec in self.workshop_producers(owner, kind) {
             if jobs.contains(rec.job) || rec.primary_item() != kind { continue; }
             let queue = &self.workshops[rec.job.index()];
-            if !queue.paused(owner) && queue.visible_orders(owner).any(|order|
+            if !queue.paused_for(owner, true) && queue.visible_orders(owner).any(|order|
                 !order.paused && order.recipe_id == rec.id && matches!(order.mode, crate::CraftOrderMode::Maintain(_))) {
                 jobs.insert(rec.job);
             }

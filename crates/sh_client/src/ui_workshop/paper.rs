@@ -23,7 +23,7 @@ fn ink(ui: &Ui, rect: Rect, text: &str, size: f32, color: Color32) {
 //职业、净值和工作量围绕成品大图排布，下半张纸在说明过长时单独滚动。
 pub(super) fn draw(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, rect: Rect, view: &RecipeView<'_>, rec: &ResolvedRecipe,
-    page: &WorkshopPage, source: Option<&CraftOrder>,
+    page: &WorkshopPage, source: Option<&CraftOrder>, actions: &mut crate::ui::UiActions,
 ) -> Option<RequirementLink> {
     let at = |x, y, w, h| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
     skin::picture(ui, tex, assets, "stonehearth/ui/game/show_workshop/images/crafterDetailsBackground.png",
@@ -137,6 +137,15 @@ pub(super) fn draw(
     skin::region(ui, at(26.0, top, 348.0, 535.0 - top), |ui| {
         egui::ScrollArea::vertical().id_salt(("detail", rec.job, &rec.id, page.source_order)).show(ui, |ui| {
             ui.vertical_centered(|ui| {
+                if view.owner == view.world.viewer && assets.ui.slots.contains_key("slot:workshop_output") {
+                    use crate::ui_mods::slots::{self, Detail};
+                    for &(kind, _) in &products {
+                        slots::draw(ui, tex, assets, view.world, rec.job.index() as u32,
+                            &view.world.resources.get(kind).uri, Detail {
+                                slot: "slot:workshop_output", recipe: &rec.id, kind: "job", ..Default::default()
+                            }, actions);
+                    }
+                }
                 if let Some(order) = source {
                     let amount = match order.mode {
                         CraftOrderMode::Make(_) if order.awaiting_final_pickup() => lang::tr("ui.workshop.ready_pickup").to_owned(),

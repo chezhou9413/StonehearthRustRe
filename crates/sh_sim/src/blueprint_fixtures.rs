@@ -230,7 +230,7 @@ impl GameWorld {
             .filter(|r| !r.ignore_recycling && r.primary_item() == rid)
             .min_by_key(|rec| {
                 let active = self.available_crafter_level(owner, rec.job).is_some_and(|n| n >= rec.min_level);
-                (self.workshops[rec.job.index()].paused(owner), !active, rec.min_level)
+                (self.workshops[rec.job.index()].paused_for(owner, false), !active, rec.min_level)
             })
     }
 

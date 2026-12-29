@@ -63,7 +63,7 @@ impl Layout {
             for p in w.feet() {
                 let entry = posts.entry(p).or_insert(Post { index: i, pillar: false, normal: IVec3::ZERO });
                 entry.pillar |= p == w.a || p == w.b;
-                entry.normal += w.normal;
+                entry.normal += w.view_normal.unwrap_or(w.normal);
                 if rank(w, p) > rank(&self.walls[entry.index], p) { entry.index = i; }
             }
         }
@@ -111,7 +111,7 @@ impl Layout {
                 continue;
             }
             runs.push(Wall {
-                a: p, b: p + step, normal, owner, peer, peer_side: None,
+                a: p, b: p + step, normal, view_normal: None, owner, peer, peer_side: None,
                 height: hint.height, brush: hint.brush.clone(), column: hint.column.clone(), free: false,
             });
         }
@@ -131,6 +131,7 @@ impl Layout {
                 .or_else(|| old.iter().find(|(w, _)| w.owner == owner).map(|(w, _)| (w, false)))
                 .unwrap_or((hint, false));
             run.height = source.height;
+            run.view_normal = previous.and_then(|(w, _)| w.view_normal);
             run.brush.clone_from(&source.brush);
             run.column.clone_from(&source.column);
             front
@@ -152,6 +153,7 @@ impl Layout {
     pub fn can_join(left: &Wall, right: &Wall) -> bool {
         left.b == right.a && left.a != left.b && right.a != right.b
             && left.normal == right.normal && left.height == right.height
+            && left.view_normal == right.view_normal
             && left.free == right.free && (left.free || left.owner == right.owner)
             && left.peer == right.peer
             && left.peer_side.as_ref().map(|s| s.height) == right.peer_side.as_ref().map(|s| s.height)

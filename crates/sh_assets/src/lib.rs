@@ -14,10 +14,12 @@ pub mod needs;
 pub mod water;
 pub mod fixtures;
 pub mod activities;
+pub mod ui;
 pub mod titles;
 pub mod habitats;
 pub mod abilities;
 pub mod gameplay;
+pub mod modifiers;
 pub mod i18n;
 pub mod map_options;
 pub mod logger;
@@ -56,6 +58,7 @@ use crate::vfs::ModVfs;
 
 // 统一的资产与 Mod 数据库入口，为模拟层与渲染层提供只读资产访问
 pub struct AssetDatabase {
+    pub ui: ui::Catalog,
     pub building: gameplay::BuildingRules,
     pub building_monitor: gameplay::BuildingMonitor,
     pub vfs: Arc<ModVfs>,
@@ -73,19 +76,9 @@ pub struct AssetDatabase {
 }
 
 impl AssetDatabase {
-    //客户端与独立服务端共用项目目录、外部主包以及模组配置。
-    pub fn open(paths: &AssetPaths, language: &str) -> Result<Self> {
-        let mut headless = |_: u8, _: &str| {};
-        let mut progress = Progress::new(&mut headless);
-        let (db, locales) = Self::load(paths, language, None, None, &mut progress)?;
-        locales.commit();
-        progress.stage(100, lang::tr("assets.lib.service_content_loaded_complete"));
-        Ok(db)
-    }
-
-    //先在独立目录内完成解析和绑定，调用者确认可切换后才提交词典。
-    pub fn load(paths: &AssetPaths, language: &str, cfg: Option<&ModConfig>, base: Option<BasePack>,
-        progress: &mut Progress) -> Result<(Self, i18n::LocaleUpdate)> {
+    //离线工具与游戏共用包发现、依赖校验和排序。
+    fn packages(paths: &AssetPaths, cfg: Option<&ModConfig>, base: Option<BasePack>, progress: &mut Progress)
+        -> Result<(vfs::MountedPack, Vec<DiscoveredMod>, ModConfig, Vec<ModIssue>)> {
         progress.stage(2, lang::tr("assets.lib.reading_mod_configuration"));
         let saved;
         let cfg = match cfg {
@@ -106,7 +99,7 @@ impl AssetDatabase {
         let (order, issues) = mod_manager::auto_sort_active_order(&discovered_mods, &mod_config.active_order);
         if !issues.is_empty() { return Err(error::AssetError::Definition(issues.join("\n"))); }
         mod_config.active_order = order;
-        let mut mod_issues = validate_load_order(&discovered_mods, &mod_config.active_order);
+        let mod_issues = validate_load_order(&discovered_mods, &mod_config.active_order);
         for issue in &mod_issues {
             match issue.severity {
                 crate::mod_manager::ModIssueSeverity::Error => log::error!("{}", issue.message),
@@ -114,9 +107,41 @@ impl AssetDatabase {
             }
         }
         mod_manager::check_mod_errors(&mod_issues).map_err(error::AssetError::Definition)?;
+        Ok((base.pack, discovered_mods, mod_config, mod_issues))
+    }
+
+    //只展开清单、词典、混入与覆盖，不装载本地代码，也不写回用户配置。
+    pub fn offline_definitions(paths: &AssetPaths, language: &str, progress: &mut Progress) -> Result<(ModVfs, ModRegistry)> {
+        let (base, packs, cfg, _) = Self::packages(paths, None, None, progress)?;
+        let vfs = ModVfs::open_ordered(paths, &packs, &cfg.active_order, base, progress)?;
+        let registry = ModRegistry::build(&vfs, progress)?;
+        i18n::prepare(paths, &vfs, &registry, &packs, language)?.commit();
+        Ok((vfs, registry))
+    }
+
+    //客户端与独立服务端共用项目目录、外部主包以及模组配置。
+    pub fn open(paths: &AssetPaths, language: &str) -> Result<Self> {
+        let mut headless = |_: u8, _: &str| {};
+        let mut progress = Progress::new(&mut headless);
+        let (db, locales) = Self::load(paths, language, None, None, &mut progress)?;
+        locales.commit();
+        progress.stage(100, lang::tr("assets.lib.service_content_loaded_complete"));
+        Ok(db)
+    }
+
+    //先在独立目录内完成解析和绑定，调用者确认可切换后才提交词典。
+    pub fn load(paths: &AssetPaths, language: &str, cfg: Option<&ModConfig>, base: Option<BasePack>,
+        progress: &mut Progress) -> Result<(Self, i18n::LocaleUpdate)> {
+        Self::load_ordered(paths, language, cfg, base, &[], progress)
+    }
+
+    //读档或加入联机世界时先确定本局物品编号，然后按正常流程编译所有派生表。
+    pub fn load_ordered(paths: &AssetPaths, language: &str, cfg: Option<&ModConfig>, base: Option<BasePack>,
+        item_order: &[String], progress: &mut Progress) -> Result<(Self, i18n::LocaleUpdate)> {
+        let (base, discovered_mods, mod_config, mut mod_issues) = Self::packages(paths, cfg, base, progress)?;
         progress.stage(7, lang::tr("assets.lib.checking_source_patches_build_id"));
         native::source::check_build(&discovered_mods, &mod_config, &mut mod_issues)?;
-        let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order, base.pack, progress)?);
+        let vfs = Arc::new(ModVfs::open_ordered(paths, &discovered_mods, &mod_config.active_order, base, progress)?);
         let mut registry = ModRegistry::build(&vfs, progress)?;
         let native = Arc::new(native::NativeMods::load(&vfs, &mut registry, &mod_config, progress)?);
         progress.stage(35, lang::trf("assets.lib.loading_language", &[format_args!("{language}")]));
@@ -125,7 +150,7 @@ impl AssetDatabase {
         let biomes = biomes::load(&vfs, &registry)?;
         let mut materials = MaterialRegistry::load(&vfs, &registry)?;
         progress.stage(43, lang::tr("assets.lib.items_resources_recipes"));
-        let mut resources_raw = ResourceCatalog::load_with_materials(&vfs, &registry, &mut materials)?;
+        let mut resources_raw = vanilla::items::build_unified_resources(&vfs, &registry, &mut materials, item_order)?;
         resources_raw.native = native;
         resources_raw.biomes = biomes;
         resources_raw.map_options = map_options::load(&vfs, &registry)?;
@@ -135,6 +160,10 @@ impl AssetDatabase {
                 return Err(crate::error::AssetError::Definition(format!("{path} 的特性上限须为 1 到 8，物资上限须大于 0")));
             }
             resources_raw.embark_editor = Some(rules);
+        }
+        resources_raw.modifiers = modifiers::load(&vfs, &registry, &resources_raw)?;
+        if let Some(storage) = &resources_raw.modifiers.storage {
+            storage.apply(&mut resources_raw.items)?;
         }
         resources_raw.creatures = registry.definition(&vfs, "sh_core:creature_combat")?;
         for biome in &resources_raw.biomes {
@@ -164,6 +193,7 @@ impl AssetDatabase {
         let building_monitor = registry.definition(&vfs, "sh_core:building_monitor")?;
         progress.stage(58, lang::tr("assets.lib.crops_loot_event_rules"));
         let constants = vanilla::constants::VanillaConstants::load(&vfs, &registry, &resources_raw)?;
+        materials.describe_herbs(&mut resources_raw.items, &constants);
         let treasure = vanilla::treasure::TreasureRules::load(&vfs, &registry, &resources_raw)?;
         let reader = vanilla::treasure::TableReader {
             vfs: &vfs, registry: &registry, resources: &resources_raw, currency: &treasure.currency,
@@ -198,6 +228,16 @@ impl AssetDatabase {
         vanilla::items::SiegeGizmoSpec::bind_statuses(&mut resources_raw)?;
         resources_raw.mod_schedule = native::automation::Schedule::compile(&resources_raw)?;
         resources_raw.mechanical = mechanical::load(&vfs, &registry, &resources_raw)?;
+        resources_raw.modifiers.affixes.bind(&mut resources_raw.items, &vanilla.materials)?;
+        for uri in resources_raw.modifiers.decorations.keys() {
+            let id = resources_raw.find(uri).unwrap();
+            resources_raw.items[id.0 as usize].tracked_object = true;
+        }
+        for job in resources_raw.modifiers.growth.keys() {
+            if !vanilla.jobs.by_kingdom.iter().any(|tree| tree.contains_key(job)) {
+                return Err(error::AssetError::Definition(format!("成长规则引用了未登记的职业 {job}")));
+            }
+        }
         //在加载时把组件匹配编译为标记，制作和落地时只读取对应的物品定义。
         for d in resources_raw.components.values().filter(|d| d.entity == components::Kind::Object) {
             if d.subject.is_empty() {
@@ -220,13 +260,15 @@ impl AssetDatabase {
         }
         vanilla::geomancy::compile_shapes(&mut resources_raw, &vanilla.landmarks)?;
         progress.stage(74, lang::tr("assets.lib.building_codes_physical_catalogues"));
-        let catalog = EntityCatalog::from_resources(&resources_raw);
+        let catalog = EntityCatalog::from_resources(&resources_raw, &vanilla.tribute.aftermath.invasion.chime);
         let building = gameplay::BuildingRules::load(&vfs, &registry, &brushes, &catalog, &resources_raw)?;
         building_templates.push(building_template::starter_cabin(&brushes, &vfs, &registry, &building));
+        modifiers::habitats::bind(&mut resources_raw, &vanilla)?;
         resources_raw.vanilla = Some(Arc::clone(&vanilla));
         resources_raw.encounters = encounters::load(&vfs, &registry, &resources_raw)?;
         settlement_events::validate(&resources_raw, &vfs)?;
         progress.stage(77, lang::tr("assets.lib.check_definitions_line_identification"));
+        resources_raw.identities = defs::Identities::compile(&resources_raw)?;
         resources_raw.definition_stamp = registry.definition_stamp(&vfs, &resources_raw, &building, &brushes, &crops)?;
         let resources = Arc::new(resources_raw);
         log::info!(
@@ -234,6 +276,7 @@ impl AssetDatabase {
                 format_args!("{}", discovered_mods.len()),
                 format_args!("{}", mod_issues.len())]));
         let db = Self {
+            ui: ui::Catalog::load(&vfs, &registry, &resources.native)?,
             building,
             building_monitor,
             vfs,

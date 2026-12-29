@@ -36,7 +36,7 @@ impl BenchOverview {
 
 impl GameWorld {
     //等效工位和搬迁、拆除条件在派工及预览时一致。
-    pub(super) fn workshop_fixtures<'a>(&'a self, owner: u8, uri: &'a str) -> impl Iterator<Item = &'a PlacedFurniture> {
+    pub(crate) fn workshop_fixtures<'a>(&'a self, owner: u8, uri: &'a str) -> impl Iterator<Item = &'a PlacedFurniture> {
         let cat = self.resources.vanilla.as_ref().map(|v| &v.recipes);
         self.furniture.iter().filter(move |f| f.owner == owner && f.built && !f.should_restock
             && workshop_matches(&f.uri, uri, cat) && !self.fixture_relocating(f.id) && !self.dismantling_fixture(f))
@@ -102,10 +102,8 @@ impl BenchPlan {
         let mut gathering = HashMap::new();
         for job in JobId::crafters(&world.resources) {
             for order in &world.workshops[job.index()].orders {
-                if let Some(id) = order.bench_id {
-                    if order.assigned_to.is_some() || order.on_bench() {
-                        plan.claimed.insert(id, order.assigned_to);
-                    }
+                if let Some(id) = order.station() {
+                    plan.claimed.insert(id, order.assigned_to);
                 } else if let Some(worker) = order.assigned_to && !order.on_bench()
                     && world.workshop_recipe(order.owner, job, &order.recipe_id).is_some_and(|r| r.workshop_uri.is_some())
                 {

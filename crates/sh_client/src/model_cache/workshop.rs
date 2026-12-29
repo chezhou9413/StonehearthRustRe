@@ -9,6 +9,8 @@ use sh_assets::rig::{RigAnimation, RigSkeleton};
 pub(crate) struct WorkshopModel {
     pub parts: Vec<RiggedPart>,
     origin: Vec3,
+    //部分移植骨架的动画记录绝对部件位置，此时不再减去家具原点。
+    absolute: bool,
     idle: RigAnimation,
     work: Option<RigAnimation>,
 }
@@ -21,7 +23,8 @@ impl WorkshopModel {
             _ => (&self.idle, time),
         };
         let pose = clip.sample_bone(bone, t).expect_text("client.model_cache.lack_animated_attitude_part_workspace");
-        Mat4::from_scale_rotation_translation(pose.scale, pose.rot, pose.pos - self.origin)
+        let offset = if self.absolute { pose.pos } else { pose.pos - self.origin };
+        Mat4::from_scale_rotation_translation(pose.scale, pose.rot, offset)
     }
 
     //只有静止帧的设备待机时直接使用合并网格。
@@ -42,20 +45,21 @@ fn load_rig(
     let work = work_effect.map(|uri| animation_track(assets, uri, folder)).transpose()?.flatten()
         .filter(|uri| *uri != idle_path)
         .map(|uri| assets.load_animation("work", &uri)).transpose().map_err(|e| e.to_string())?;
-    Ok((rig, WorkshopModel { parts: Vec::new(), origin, idle, work }))
+    Ok((rig, WorkshopModel { parts: Vec::new(), origin, absolute: false, idle, work }))
 }
 
 //预览网格采用待机首帧，施工、旋转与实际工作时不会因模型重新居中而错位。
 pub(super) fn load(
     device: &wgpu::Device, assets: &AssetDatabase, entry: &CatalogEntry,
     rig_path: Option<&str>, idle: Option<&str>, work: Option<&str>,
-) -> Result<(GpuMesh, Option<WorkshopModel>), String> {
+) -> Result<(GpuMesh, Option<GpuMesh>, Option<WorkshopModel>), String> {
     let Some(path) = rig_path else {
-        return parts(device, assets, entry, None, &[]).map(|(mesh, _)| (mesh, None));
+        return parts(device, assets, entry, None, &[]).map(|(mesh, clear, _, _)| (mesh, clear, None));
     };
     let (rig, mut model) = load_rig(assets, entry.model_origin / entry.scale, path, idle, work)?;
     let clips: Vec<_> = std::iter::once(&model.idle).chain(&model.work).collect();
-    let (mesh, bodies) = parts(device, assets, entry, Some(&rig), &clips)?;
+    let (mesh, clear, bodies, absolute) = parts(device, assets, entry, Some(&rig), &clips)?;
     model.parts = bodies;
-    Ok((mesh, Some(model)))
+    model.absolute = absolute;
+    Ok((mesh, clear, Some(model)))
 }

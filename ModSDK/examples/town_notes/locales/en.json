@@ -1,0 +1,10 @@
+{
+  "name": "Builder’s handbook",
+  "about": "Adds tips to the placement menu, character sheet, carpenter’s workshop and building selection.",
+  "materials": "Supplies",
+  "supply": "Check quantities in the carpenter’s recipe list. Gather or craft missing materials first and leave a path from storage to the workbench.",
+  "fences": "Laying fences",
+  "place": "Choose fences from the placement menu and select rails and gates in order. Activate the pattern, then drag from the first segment. Drag diagonally to turn a corner.",
+  "work": "Building",
+  "access": "If a crafter stays idle, check work assignments, job level and paused orders. Then check access to the materials and workbench."
+}

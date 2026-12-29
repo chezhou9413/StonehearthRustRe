@@ -149,6 +149,10 @@ impl GameWorld {
             }
         }
         self.livestock[i].moving = false;
+        if self.livestock[i].activity == HerdAction::Relocating {
+            self.step_relocation(i, pi, dt);
+            return;
+        }
         if self.pasture_conversation(i, pi, stats, dt, hours) { return; }
         let a = &mut self.livestock[i];
         if a.hp == 0 { return; }

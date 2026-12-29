@@ -77,6 +77,10 @@ fn bench_resume(world: &GameWorld, order: &sh_sim::CraftOrder) -> Option<CraftQu
         started |= batch.on_bench();
     }
     if queue.paused(0) { return Some(CraftQueueOp::TogglePause); }
+    let maintain = order.mode.is_maintain();
+    if !started && queue.paused_for(0, maintain) {
+        return Some(CraftQueueOp::SetGroupPaused { maintain, paused: false });
+    }
     (order.paused && !started && !order.awaiting_final_pickup())
         .then_some(CraftQueueOp::SetPaused { order: order.id, paused: false })
 }

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sh_assets::defs::{ResourceCatalog, ResourceId};
 
 use super::{SubjectMemory, TalkSubject};
-use crate::{GameWorld, JobId};
+use crate::{Citizen, GameWorld, JobId};
 
 //偏好分三组，挚爱和喜欢在交谈中都表示赞同。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,13 +35,16 @@ pub struct ItemPreferences {
     pub(crate) admired: Option<ResourceId>,
     pub(crate) appeal_elapsed: f32,
     pub(crate) appeal_cooldown: f32,
+    //靠近偏好物触发的临时效果：物品编号与剩余游戏小时，归零自动移除。
+    #[serde(default)]
+    pub(crate) affinity: Vec<(ResourceId, f32)>,
 }
 
 impl ItemPreferences {
     //客机面板和对话气泡只读物品偏好及环境感受，往期谈资和采样时钟留在模拟端。
     pub fn for_display(&self) -> Self {
         Self { items: self.items.clone(), revealed_mask: self.revealed_mask,
-            effective_appeal: self.effective_appeal, ..Self::default() }
+            effective_appeal: self.effective_appeal, affinity: self.affinity.clone(), ..Self::default() }
     }
 
     //居民与旅客共用感受变化速率，按编号把采样错开到定义的浮动时间内。
@@ -91,6 +94,9 @@ impl ItemPreferences {
         let mut likes: Vec<_> = (2..prefs.items.len().min(8)).collect();
         likes.sort_by_key(|&i| resources.get(prefs.items[i]).meta.net_worth_gold);
         for i in likes.into_iter().take(2) { prefs.revealed_mask |= 1 << i; }
+        if resources.modifiers.affinity.is_some_and(|cfg| cfg.reveal_dislikes) {
+            prefs.revealed_mask |= 0x0f00;
+        }
         prefs
     }
 
@@ -109,6 +115,38 @@ impl ItemPreferences {
     //按物品编号匹配，避免同一材质的物品都被误认为喜欢或厌恶。
     pub fn item_preference(&self, id: ResourceId) -> Option<Preference> {
         self.items.iter().position(|item| *item == id).map(Preference::at)
+    }
+
+    //再次靠近同种物品只把效果续满设定时长，不叠出第二份。
+    pub(crate) fn touch_affinity(&mut self, id: ResourceId, hours: f32) {
+        if let Some(entry) = self.affinity.iter_mut().find(|(item, _)| *item == id) {
+            entry.1 = hours;
+        } else {
+            self.affinity.push((id, hours));
+        }
+    }
+
+    //按流逝的游戏小时扣减，用尽的条目自动移除。
+    pub(crate) fn tick_affinity(&mut self, hours: f32) {
+        if self.affinity.is_empty() || hours <= 0.0 { return; }
+        self.affinity.retain_mut(|(_, left)| { *left -= hours; *left > 0.0 });
+    }
+
+    //面板与状态行展示仍在生效的偏好效果：物品、偏好档次与剩余游戏小时。
+    pub fn active_affinity(&self) -> impl Iterator<Item = (ResourceId, Preference, f32)> + '_ {
+        self.affinity.iter().filter_map(move |&(id, hours)| {
+            if hours <= 0.0 { return None; }
+            self.item_preference(id).map(|pref| (id, pref, hours))
+        })
+    }
+
+    //同一类型只保留一份计时，不同类型的加成相加。
+    fn affinity_sum(&self, values: [f32; 3]) -> f32 {
+        self.active_affinity().map(|(_, pref, _)| match pref {
+            Preference::Like => values[0],
+            Preference::Love => values[1],
+            Preference::Dislike => values[2],
+        }).sum()
     }
 
     //看见物品或听同伴提起时揭晓对应槽位。
@@ -179,4 +217,53 @@ impl GameWorld {
             self.citizens[i].preferences.revealed_mask = mask;
         }
     }
+
+    //错峰扫描居民附近已经摆好建成的家具、建筑，贴近偏好物就把对应效果续满设定时长。
+    //只认摆出来的家具建筑，掉在地上的物品和未完工的蓝图都不算。
+    //同一件家具的派系/材质变体（同名或编号末两段相同）视为同一种。
+    pub(crate) fn refresh_preference_affinity(&mut self, i: usize) {
+        let Some(cfg) = self.resources.modifiers.affinity else { return };
+        if self.citizens[i].preferences.items.is_empty() { return; }
+        let eye = self.citizens[i].pos + glam::Vec3::Y * 2.0;
+        let radius = cfg.radius;
+        let radius_sq = radius * radius;
+        let mut hits: Vec<ResourceId> = Vec::new();
+        {
+            let grid = &self.spatial;
+            let prefs = &self.citizens[i].preferences;
+            let fixtures = grid.appeal_furniture == Some((grid.layout.furniture, self.furniture.len()));
+            for f in super::nearby(&grid.furniture, fixtures, &self.furniture, eye, radius) {
+                if !f.built || f.pos.distance_squared(eye) > radius_sq { continue; }
+                let Some(id) = self.resources.find(&f.uri) else { continue };
+                let matched = prefs.items.iter().copied()
+                    .find(|&pid| pid == id || cfg.variants && same_preference_kind(&self.resources, pid, id));
+                if let Some(pid) = matched && !hits.contains(&pid) { hits.push(pid); }
+            }
+        }
+        let prefs = &mut self.citizens[i].preferences;
+        for id in hits { prefs.touch_affinity(id, cfg.hours); }
+    }
+}
+
+impl Citizen {
+    //战斗职业把附近偏好换算为伤害与治疗倍率。
+    pub fn preference_combat_multiplier(&self, resources: &ResourceCatalog) -> f32 {
+        if !self.job.is_combat() { return 1.0; }
+        resources.modifiers.affinity.map_or(1.0, |cfg| (1.0 + self.preferences.affinity_sum(cfg.combat)).max(0.05))
+    }
+
+    //生产职业把附近偏好换算为工速加成。
+    pub fn preference_work_bonus(&self, resources: &ResourceCatalog) -> f32 {
+        if self.job.is_combat() { return 0.0; }
+        resources.modifiers.affinity.map_or(0.0, |cfg| self.preferences.affinity_sum(cfg.work))
+    }
+}
+
+//判断摆在旁边的物品是不是居民偏好的那一种：先看精确编号，再看同名或编号末两段相同的分组变体。
+fn same_preference_kind(resources: &ResourceCatalog, preferred: ResourceId, placed: ResourceId) -> bool {
+    if preferred == placed { return true; }
+    let a = resources.get(preferred);
+    let b = resources.get(placed);
+    if !a.display_name.trim().is_empty() && a.display_name == b.display_name { return true; }
+    a.uri.rsplit(':').take(2).eq(b.uri.rsplit(':').take(2))
 }

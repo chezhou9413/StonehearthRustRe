@@ -9,7 +9,7 @@ mod patrol;
 mod riding;
 pub(crate) use riding::rider_root;
 mod remote;
-pub(crate) use flight::FlightPose;
+pub(crate) use flight::{FlightPose, StuckFlight};
 
 //将低落的两档和愉快的两档分别映射到同一套动作和脚步声。
 pub(crate) fn citizen_mood(world: &GameWorld, c: &Citizen) -> Option<usize> {
@@ -102,6 +102,16 @@ impl Pose {
             mood: None, posture: None, fighting: false, swimming: false }
     }
 
+    //战斗宠物出手时切到吐息或挥击动作，其他野生动物沿用待机与移动。
+    pub fn critter(w: &sh_sim::WildCritter) -> Self {
+        let mut pose = Self::moving(w.pos, w.yaw, w.anim_time, w.moving);
+        if let Some(anim) = w.pet_combat().and_then(|p| p.attack_anim) {
+            pose.anim_state = anim.state;
+            pose.anim_time = (anim.duration - anim.remaining).max(0.0);
+        }
+        pose
+    }
+
     //行走的访客和庆典嘉宾都有独立的朝向与动作时钟。
     pub fn guest(guest: &sh_sim::campaigns_visitors::VisitorPose<'_>) -> Self {
         Self::moving(guest.position, guest.yaw.expect_text("client.motion.moving_guests_need_direction"), guest.time, guest.moving)
@@ -171,16 +181,21 @@ pub(crate) struct BenchMotion {
 //单机固定步和联机快照共用前一帧的轻量姿态缓存。
 #[derive(Default)]
 pub struct RenderMotion {
+    pub(crate) damage: std::collections::VecDeque<(f32, Vec3, f32, bool, u8)>,
     ghosts: Vec<Option<ghosts::Ghost>>,
     patrols: Vec<Option<patrol::Patrol>>,
     previous: FastIdMap<Pose>,
     remote: remote::Playback,
     previous_flights: FastIdMap<Vec3>,
+    //己方机关和技能打出的弹矢不受迷雾限制，飞行全程都要画出来。
+    own_flights: FastIdMap<()>,
     launch_points: FastIdMap<(Vec3, f32)>,
     flight_turns: FastIdMap<Vec<(Vec3, f32)>>,
     endings: Vec<flight::Ending>,
     impacts: Vec<(f32, sh_sim::CombatEffect)>,
     pub(crate) flights: Vec<FlightPose>,
+    //穿透弹矢抛出后扎在地面的模型，按落点与末段方向保留几秒。
+    pub(crate) stuck: std::collections::VecDeque<StuckFlight>,
     pub(crate) burning_hostiles: Vec<(u32, Vec3, f32)>,
     pub(crate) burning_wildlife: Vec<(u32, Vec3, f32)>,
     citizens: FastIdMap<usize>,
@@ -245,7 +260,7 @@ impl RenderMotion {
         prev.extend(world.travelers.iter().map(|t| (t.id, Pose::traveler(t))));
         prev.extend(world.visiting_guests().map(|(id, g)| (id, Pose::guest(&g))));
         prev.extend(world.hostiles.iter().map(|m| (m.id, Pose::hostile(m))));
-        prev.extend(world.wild_critters.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
+        prev.extend(world.wild_critters.iter().map(|a| (a.id, Pose::critter(a))));
         prev.extend(world.livestock.iter().map(|a| (a.id, Pose::moving(a.pos, a.yaw, a.anim_time, a.moving))));
         flights.clear();
         flights.extend(world.projectiles.iter().map(|p| (p.id, Vec3::from_array(p.pos))));

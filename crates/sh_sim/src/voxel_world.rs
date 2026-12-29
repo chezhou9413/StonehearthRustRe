@@ -4,6 +4,7 @@ pub(crate) mod ore;
 mod landmark_color;
 mod layers;
 mod map_hooks;
+mod spans;
 mod vanilla_gen;
 mod cavern;
 mod archipelago;
@@ -373,13 +374,15 @@ pub struct VoxelWorld {
 
 impl VoxelWorld {
     //预览和世界生成共用同一张地形蓝图。
-    pub fn generate_from_blueprint(
+    pub(crate) fn generate_from_blueprint(
         chunks_x: usize,
         chunks_y: usize,
         chunks_z: usize,
         bp: &VanillaWorldBlueprint,
         landing_offset: IVec2,
-    ) -> Self {
+        resources: &sh_assets::defs::ResourceCatalog,
+        options: &sh_assets::map_options::MapSettings,
+    ) -> Result<(Self, Vec<sh_assets::native::abi::MapSpan>), String> {
         let size_x = chunks_x * CHUNK_SIZE;
         let size_y = (chunks_y * CHUNK_SIZE) as i32;
         let size_z = chunks_z * CHUNK_SIZE;
@@ -453,6 +456,8 @@ impl VoxelWorld {
                     s_row[x] = h;
                 }
             });
+
+        let spans = spans::Plan::build(bp, resources, options, landing_offset, size_x, &solid_heights, &water_tops, &openings)?;
 
         //用线性距离变换计算到台阶和岸边的距离，供地形边缘着色。
         let max_ring = profile
@@ -605,14 +610,16 @@ impl VoxelWorld {
                             };
                             chunk.set_local(lx, ly, lz, mat);
                         }
+                        spans.carve(&mut chunk, col, lx, lz, base_y, solid_h);
                     }
                 }
                 chunk.compact();
                 chunk
             });
 
+        let markers = spans.finish(&mut solid_heights);
         let heights = solid_heights.into_iter().map(|h| [h as u16; 2]).collect();
-        Self::from_chunks(chunks, heights, bp.rock_layers, water_level, ceiling_y, sea_gates, updrafts)
+        Ok((Self::from_chunks(chunks, heights, bp.rock_layers, water_level, ceiling_y, sea_gates, updrafts), markers))
     }
 
     //生成供居民压力测试使用的超平坦草原。

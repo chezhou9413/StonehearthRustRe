@@ -31,6 +31,9 @@ pub struct TownOrders {
     routes: [PatrolRoute; crate::PARTY_COUNT],
     pub(crate) gear_priorities: BTreeMap<u32, BTreeMap<crate::ResourceId, i16>>,
     personal: BTreeMap<u32, Assignment>,
+    //框选狩猎跟随动物编号，优先级低于个人和编队命令。
+    #[serde(default)]
+    pub marked_prey: std::collections::BTreeSet<u32>,
     patrols: BTreeMap<u32, Patrol>,
     //寻路失败只影响当前模拟，不写入存档与联机快照。
     #[serde(skip)]

@@ -48,7 +48,8 @@ impl Citizen {
     pub fn cleric_treatment(&self, world: &GameWorld) -> Option<HealingItem> {
         let mut item = self.healing_item(world)?;
         let constants = &world.resources.vanilla.as_ref().expect_text("sim.world_gameplay.priest_needs_treatment_rules").constants;
-        item.amount = (item.amount + self.compassion(world) * constants.healing.compassion_factor).round();
+        item.amount = ((item.amount + self.compassion(world) * constants.healing.compassion_factor)
+            * self.preference_combat_multiplier(&world.resources)).round();
         Some(item)
     }
 }
@@ -159,6 +160,7 @@ impl GameWorld {
         nearby: &[usize]) {
         let c = &self.citizens[i];
         let (source, pos) = (c.id, c.pos);
+        let combat_mult = c.preference_combat_multiplier(&self.resources);
         let sight_sq = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.professional_halo_requires_visual_parameters").constants.battle.sight_sq;
         let mut pulse = false;
         for &j in nearby {
@@ -192,7 +194,7 @@ impl GameWorld {
                 if target.hp >= target.max_hp { continue; }
                 target.buffs.apply(kind, aura.duration * SIM_SECONDS_PER_HOUR, source);
                 let previous = target.hp;
-                target.hp = (previous + aura.amount * target.healing_received(&self.resources, &self.mod_state)).min(target.max_hp);
+                target.hp = (previous + aura.amount * combat_mult * target.healing_received(&self.resources, &self.mod_state)).min(target.max_hp);
                 self.events.push(SimEvent::ClericHealed {
                     owner: target.owner, citizen_id: target.id, pos: target.pos, aura: true, amount: target.hp - previous,
                 });

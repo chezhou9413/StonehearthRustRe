@@ -7,7 +7,8 @@ use crate::vanilla::jobs::parse_modifier;
 use crate::vfs::ModVfs;
 
 //难度增益分别修正生命、武器基础伤害和固有护甲，装备减伤与肌力单独计算。
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct MonsterModifiers {
     pub health: f32,
     pub weapon: f32,

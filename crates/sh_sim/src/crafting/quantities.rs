@@ -110,7 +110,8 @@ impl GameWorld {
                 if remaining == 0 { continue; }
                 let Some(recipe) = self.workshop_recipe(owner, job, &o.recipe_id) else { continue };
                 recipe.visit_products(|id, per_batch| {
-                    let produced = remaining.saturating_mul(per_batch);
+                    let reserved = u32::from(o.installation.is_some() && id == recipe.primary_item());
+                    let produced = remaining.saturating_mul(per_batch).saturating_sub(reserved);
                     let consumed = if net { self.outstanding_input(o, &recipe.ingredients, id, remaining) } else { 0 };
                     add(id, produced.saturating_sub(consumed), o.id);
                 });

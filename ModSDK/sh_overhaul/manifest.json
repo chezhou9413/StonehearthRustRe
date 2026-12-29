@@ -1,0 +1,24 @@
+{
+  "info": {
+    "name": "成长与装备",
+    "namespace": "sh_overhaul",
+    "version": "1.0.0",
+    "description": "职业进阶、偏好、工时、品质、装备词条、弓箭弹道和困难袭击。",
+    "dependencies": [
+      "sh_core"
+    ],
+    "default_enabled": false,
+    "load_after": [
+      "stonehearth_ace"
+    ]
+  },
+  "mixintos": {
+    "sh_core:modifiers": "file(data/modifiers.json)",
+    "stonehearth:jobs:footman": "file(data/jobs/footman.json)",
+    "stonehearth:jobs:archer": "file(data/jobs/archer.json)",
+    "stonehearth:jobs:knight": "file(data/jobs/knight.json)",
+    "stonehearth:weapons:bow": "file(data/weapons/bow.json)",
+    "stonehearth:weapons:recurve_bow": "file(data/weapons/recurve_bow.json)",
+    "stonehearth:weapons:legendary:bow": "file(data/weapons/legendary_bow.json)"
+  }
+}

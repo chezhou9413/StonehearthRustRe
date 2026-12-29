@@ -108,15 +108,32 @@ impl RunningState {
     //悬停、按下与松开鼠标共用地形及建筑的遮挡规则。
     pub(super) fn pointer_terrain_hit(&self, origin: Vec3, dir: Vec3) -> Option<sh_sim::VoxelRayHit> {
         let subtract = self.subtracting_mine();
-        let float = match self.tool {
+        let float = self.ui_state.mod_picker.as_ref().is_some_and(|p| p.water()) || match self.tool {
             ToolMode::PlaceFurniture => self.ui_state.selected_furniture_uri.as_deref(),
             ToolMode::MoveFurniture(id) => self.world.furniture.iter().find(|f| f.id == id).map(|f| f.uri.as_str()),
             _ => None,
         }.and_then(|uri| self.world.resources.find(uri)).is_some_and(|kind| self.world.floats_on_water(kind));
-        self.world.terrain.raycast_visible(origin, dir, self.camera.far,
+        let mut hit = self.world.terrain.raycast_visible(origin, dir, self.camera.far,
             |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract)
                 || !float && self.world.terrain.get(cell.x, cell.y, cell.z).is_water(),
-            |cell| self.renderer.building_cut.hidden(&self.world, cell))
+            |cell| self.renderer.building_cut.hidden(&self.world, cell));
+        //浮空梯没有可点击的墙面，直接拾取可见梯节，沿原梯方向补到地面。
+        if self.tool == ToolMode::BuildLadder {
+            for ladder in &self.world.standalone_ladders {
+                if ladder.owner != self.world.viewer || self.world.terrain.fixture_support_at(ladder.base - IVec3::Y) { continue; }
+                let n = IVec3::new(ladder.normal_xz.x, 0, ladder.normal_xz.y);
+                for (i, &built) in ladder.built.iter().enumerate() {
+                    let cell = ladder.base + IVec3::Y * i as i32;
+                    if !built || !self.renderer.mining_cut.entity_visible(cell) { continue; }
+                    let min = cell.as_vec3();
+                    if let Some(distance) = super::picking::ray_box_hit(origin, dir, min, min + Vec3::ONE)
+                        && distance < hit.as_ref().map_or(self.camera.far, |h| h.distance) {
+                        hit = Some(sh_sim::VoxelRayHit { cell: cell - n, normal: n, distance });
+                    }
+                }
+            }
+        }
+        hit
     }
 
     //丢弃尚未提交的框选。
@@ -285,7 +302,7 @@ impl RunningState {
                 if !was_down || !in_world || !click {
                     return;
                 }
-                if self.ui_state.mod_picker.take().is_some() { return; }
+                if self.cancel_mod_picker() { return; }
                 if self.ui_state.storage_links.take().is_some() {
                     self.audio.play_ui(SfxKind::UiCancel);
                     return;

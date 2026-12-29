@@ -69,6 +69,7 @@ pub struct VanillaRecipeDef {
     pub key: String,
     pub full_id: String,
     pub kingdom_mask: u8,
+    pub required_kingdom: Option<String>,
     pub job_alias: String,
     pub category_key: String,
     pub category_name: String,
@@ -251,7 +252,7 @@ impl RecipeCatalog {
             let ingredients: Vec<_> = r.ingredients.iter().map(|i| {
                 (&i.material, i.matcher.items(), i.count)
             }).collect();
-            (&r.full_id, r.kingdom_mask, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
+            (&r.full_id, r.kingdom_mask, &r.required_kingdom, &r.job_alias, r.level_requirement, r.manual_unlock, &r.workshop_uri,
                 &r.work_effect, r.effort, r.work_units, ingredients, &r.produces, &r.quality_scale,
                 &r.unattended_times, &r.variable_yields, r.ignore_recycling)
         }).collect();
@@ -318,6 +319,9 @@ fn parse_recipe_file(
     let level_requirement = doc.get("level_requirement").map(|v|
         v.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(|| invalid(lang::tr("assets.vanilla.value_requirement_invalid")))
     ).transpose()?.unwrap_or(0);
+    let required_kingdom = doc.get("required_kingdom").map(|v| v.as_str()
+        .filter(|id| !id.is_empty()).map(str::to_owned)
+        .ok_or_else(|| invalid("required_kingdom 应填写王国标识"))).transpose()?;
     let manual_unlock = doc.get("manual_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
     let workshop_uri = doc
         .get("workshop")
@@ -415,6 +419,7 @@ fn parse_recipe_file(
         key: recipe_key.to_string(),
         full_id,
         kingdom_mask,
+        required_kingdom,
         job_alias: job_alias.to_string(),
         category_key: cat_key.to_string(),
         category_name: cat_name.to_string(),

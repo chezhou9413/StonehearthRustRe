@@ -6,6 +6,7 @@ pub(crate) mod display;
 mod buildings;
 pub(crate) mod scene;
 mod prepare;
+mod decorations;
 mod animation;
 mod reaction;
 mod rescue;
@@ -71,20 +72,22 @@ const QUEST_CHEST: &str = "stonehearth_ace/entities/containers/quest/quest_stora
 //安装预览保留未通过检查的落点，便于显示具体受阻范围。
 #[derive(Clone)]
 pub struct FurniturePreview {
+    pub(crate) model: crate::ui_mods::placement::Model,
     pub uri: String,
     pub cell: glam::IVec3,
     pub extra: Vec<IVec3>,
-    pub variants: Vec<String>,
+    pub variants: Vec<(String, f32)>,
     pub yaw: f32,
     pub problem: Option<&'static str>,
 }
 
 impl FurniturePreview {
     //普通家具共用一种模型，混合围栏按预览顺序取各段模型。
-    pub fn pieces(&self) -> impl Iterator<Item = (&str, IVec3)> + '_ {
+    pub fn pieces(&self) -> impl Iterator<Item = (&str, IVec3, f32)> + '_ {
         self.cells().enumerate().map(|(i, cell)| {
-            let uri = if i == 0 || self.variants.is_empty() { &self.uri } else { &self.variants[i - 1] };
-            (uri.as_str(), cell)
+            if i == 0 || self.variants.is_empty() { return (self.uri.as_str(), cell, self.yaw); }
+            let (uri, yaw) = &self.variants[i - 1];
+            (uri.as_str(), cell, *yaw)
         })
     }
 
@@ -131,6 +134,7 @@ pub struct VulkanRenderer {
     pub mining_cut: crate::map_marks::MiningCut,
     pub building_cut: crate::terrain_vision::BuildingCut,
     pub(crate) scene: scene::SceneIndex,
+    decorations: HashMap<u32, decorations::Plan>,
     moving: prepare::MovingObjects,
     titan: titan::TitanScene,
     terrain: Terrain,
@@ -218,6 +222,7 @@ impl VulkanRenderer {
             mining_cut: Default::default(),
             building_cut: Default::default(),
             scene: Default::default(),
+            decorations: HashMap::new(),
             moving: Default::default(),
             titan: titan::TitanScene::load(assets)?,
             terrain: Terrain::default(),
@@ -313,11 +318,16 @@ impl VulkanRenderer {
         map_marks: &crate::map_marks::MapMarks,
         vision: &crate::terrain_vision::TerrainVision,
         entering: bool,
+        clean_frame: bool,
         egui_output: egui::FullOutput,
         egui_ctx: &egui::Context,
     ) -> Result<bool, wgpu::SurfaceError> {
         let _timing = sh_assets::profile::subsystem("client.renderer.render_submission", concat!(module_path!(), "::render_frame"));
         let frame_tex = self.ui_surface().begin(&egui_output)?;
+        //反馈截图跳过工具预览、场景标记和选中效果，保留地形、特效与光照。
+        let (selection, furn_preview, camp_preview, ladder_preview, party_banner_preview, template, draft) =
+            if clean_frame { (EntitySelection { hovered: None, selected: None }, None, None, None, None, None, None) }
+            else { (selection, furn_preview, camp_preview, ladder_preview, party_banner_preview, template, draft) };
         let color_view = frame_tex
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -406,6 +416,7 @@ impl VulkanRenderer {
             world, motion, assets, models, &main_frustum, shadow_frustum.as_ref(),
             furn_preview, template.as_ref(), draft.map_or(&[][..], |d| d.fixtures.as_slice()),
         );
+        self.prepare_decorations(world, assets, models);
         let titan_qb = sh_sim::MonsterKind::TitanGary.qb_path_for_biome(world.biome);
         if world.hostiles.iter().any(|m| m.kind == sh_sim::MonsterKind::TitanGary) {
             models.ensure_rigged_creature(&self.device, assets, titan_qb);
@@ -571,7 +582,7 @@ impl VulkanRenderer {
             sight_blend,
             static_instances: 0,
             //零关闭，最大值仅绘制地形与实墙，预览存在时记下独立的结构实例。
-            grid_instance: if map_marks.voxel_grid { u32::MAX } else { 0 },
+            grid_instance: if !clean_frame && map_marks.voxel_grid { u32::MAX } else { 0 },
             tile_scale: [light_tiles::SIDE as f32 / self.gpu.depth.width() as f32, light_tiles::SIDE as f32 / self.gpu.depth.height() as f32],
             light_tiles,
             effects: [fog as u32, shafts as u32, self.graphics.enhanced_lighting as u32],
@@ -580,7 +591,7 @@ impl VulkanRenderer {
         };
 
         self.instance_staging.clear();
-        let terrain_tint = if !self.show_designs { 1.0 }
+        let terrain_tint = if clean_frame || !self.show_designs { 1.0 }
             else if !world.ace_enabled() { 0.84 }
             else if self.graphics.enable_building_filter { 0.72 } else { 1.0 };
         self.instance_staging.push(InstanceRaw {
@@ -590,6 +601,7 @@ impl VulkanRenderer {
 
         let mut main_draws: Vec<InstancedDraw<'_>> = Vec::with_capacity(512);
         let mut water_draws: Vec<InstancedDraw<'_>> = Vec::with_capacity(64);
+        let mut translucent_draws: Vec<InstancedDraw<'_>> = Vec::with_capacity(64);
         let mut shadow_draws: Vec<InstancedDraw<'_>> = Vec::with_capacity(512);
         let mut overlay_draws: Vec<InstancedDraw<'_>> = Vec::with_capacity(16);
         let mut highlighted = SelectionInstances::default();
@@ -906,13 +918,16 @@ impl VulkanRenderer {
         if !world.resources.activities.fishing.is_empty() {
             for &index in &self.scene.furniture.visible {
                 let f = &world.furniture[index];
-                let Some(trap) = f.fish_trap() else { continue };
+                let Some(trap) = f.fishery() else { continue };
+                if trap.installed && !f.reserved_by.and_then(|id| world.citizens.by_id(id))
+                    .is_some_and(|c| c.anim_state == sh_sim::AnimState::FishWait) { continue; }
                 let rule = &world.resources.activities.fishing[&f.uri];
                 let ready = trap.due.is_some_and(|n| n <= world.tick_count);
                 let tint = vision.probe.tint(f.cell, [1.0, 1.0, 1.0, 0.0]);
                 let rotation = Quat::from_rotation_y(f.yaw);
                 let basket = trap.water.as_vec3() + Vec3::new(0.5, if ready { 0.9 } else { 0.3 }, 0.5);
-                for (qb, pos) in rule.models.iter().zip([f.pos, basket]) {
+                let positions = if trap.installed { [basket, f.pos] } else { [f.pos, basket] };
+                for (qb, pos) in rule.models.iter().zip(positions) {
                     let Some(mesh) = models.equipment_mesh(qb, 0) else { continue };
                     if !self.mining_cut.entity_visible(pos.floor().as_ivec3()) { continue; }
                     let scale = Vec3::splat(f32::from(rule.scale) / 1000.0);
@@ -1015,23 +1030,28 @@ impl VulkanRenderer {
                 [0.45, 0.85, 1.0, 0.42]
             };
             let highlight = selection.item_color(SelectedTarget::Furniture(id), tint);
+            if built && variant.is_none() && let Some(plan) = self.decorations.get(&id) {
+                plan.draw(mat, models, tint, scene_time, &mut self.instance_staging, &mut main_draws);
+            }
             if built && variant.is_none() && let Some((open, start)) = self.scene.doors.by_id.get(&id).and_then(|door| door.action)
                 && let Some(model) = models.door_models.get(uri)
                 && let Some(pose) = model.pose(open, scene_time - start)
             {
                 for part in &model.parts {
                     let transform = mat * pose(&part.bone_name);
-                    if let Some(color) = highlight { highlighted.push(&part.mesh, transform, color); }
+                    if let Some(color) = highlight { highlighted.push_pair(&part.mesh, part.translucent.as_ref(), transform, color); }
                     let raw = InstanceRaw { model: transform.to_cols_array_2d(), tint };
-                    push_bucket(&mut self.instance_staging, &[raw], &part.mesh, &mut main_draws, &mut shadow_draws);
+                    push_bucket_split(&mut self.instance_staging, &[raw], &part.mesh, part.translucent.as_ref(),
+                        &mut main_draws, &mut translucent_draws, &mut shadow_draws);
                 }
                 continue;
             }
             if built && variant.is_none() && let Some((f, kind)) = gizmo && let Some(model) = models.gizmo_models.get(&kind) {
-                model.visit(models, f, mat, scene_time, |mesh, transform| {
-                    if let Some(color) = highlight { highlighted.push(mesh, transform, color); }
+                model.visit(models, f, mat, scene_time, |mesh, clear, transform| {
+                    if let Some(color) = highlight { highlighted.push_pair(mesh, clear, transform, color); }
                     let raw = InstanceRaw { model: transform.to_cols_array_2d(), tint };
-                    push_bucket(&mut self.instance_staging, &[raw], mesh, &mut main_draws, &mut shadow_draws);
+                    push_bucket_split(&mut self.instance_staging, &[raw], mesh, clear,
+                        &mut main_draws, &mut translucent_draws, &mut shadow_draws);
                 });
                 continue;
             }
@@ -1040,19 +1060,21 @@ impl VulkanRenderer {
                 if device.moving(work.is_some()) {
                     for part in &device.parts {
                         let transform = mat * device.transform(&part.bone_name, work, scene_time);
-                        if let Some(color) = highlight { highlighted.push(&part.mesh, transform, color); }
+                        if let Some(color) = highlight { highlighted.push_pair(&part.mesh, part.translucent.as_ref(), transform, color); }
                         let raw = InstanceRaw { model: transform.to_cols_array_2d(), tint };
-                        push_bucket(&mut self.instance_staging, &[raw], &part.mesh, &mut main_draws, &mut shadow_draws);
+                        push_bucket_split(&mut self.instance_staging, &[raw], &part.mesh, part.translucent.as_ref(),
+                            &mut main_draws, &mut translucent_draws, &mut shadow_draws);
                     }
                     continue;
                 }
             }
             let uri = variant.unwrap_or(uri);
+            let clear_mesh = models.entity_translucent_mesh(uri);
             if let Some(color) = highlight && let Some(mesh) = models.entity_mesh(uri) {
-                highlighted.push(mesh, mat, color);
+                highlighted.push_pair(mesh, clear_mesh, mat, color);
             }
             if !built {
-                if let Some(mesh) = models.entity_mesh(uri) { planned.push(mesh, mat, tint); }
+                if let Some(mesh) = models.entity_mesh(uri) { planned.push_pair(mesh, clear_mesh, mat, tint); }
                 continue;
             }
             let next = furn_buckets.len();
@@ -1089,7 +1111,8 @@ impl VulkanRenderer {
                 let pos = (template.origin + fx.local_pos).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                 if let Some(mesh) = models.entity_mesh(&fx.uri) {
                     let mat = planned_transform(&fx.uri, pos, (fx.rotation_deg as f32).to_radians());
-                    designed.push(mesh, mat, if template.valid { design_tint(&fx.uri) } else { tint });
+                    designed.push_pair(mesh, models.entity_translucent_mesh(&fx.uri), mat,
+                        if template.valid { design_tint(&fx.uri) } else { tint });
                 }
             }
         }
@@ -1100,22 +1123,37 @@ impl VulkanRenderer {
                 let pos = fixture.local_pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                 if !main_frustum.intersects_sphere(pos, 3.0) { continue; }
                 let mat = planned_transform(&fixture.uri, pos, (fixture.rotation_deg as f32).to_radians());
-                if let Some(mesh) = models.entity_mesh(&fixture.uri) { designed.push(mesh, mat, design_tint(&fixture.uri)); }
+                if let Some(mesh) = models.entity_mesh(&fixture.uri) {
+                    designed.push_pair(mesh, models.entity_translucent_mesh(&fixture.uri), mat, design_tint(&fixture.uri));
+                }
             }
         }
         if let Some(prev) = furn_preview {
             let color = if prev.problem.is_some() { [1.0, 0.23, 0.16, 0.68] } else { [0.35, 0.92, 1.0, 0.55] };
-            for (uri, cell) in prev.pieces() {
-                let Some(mesh) = models.entity_mesh(uri) else { continue };
+            for (uri, cell, yaw) in prev.pieces() {
+                use crate::ui_mods::placement::Model;
                 let pos = cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+                let (mesh, scale) = match prev.model {
+                    Model::Fixture => (models.entity_mesh(uri), 1.0),
+                    Model::Landmark => (models.landmark_mesh(uri), 1.0),
+                    Model::Item(kind) => (models.loaded_resource_mesh(kind), world.resources.get(kind).iconic_scale),
+                    Model::Qb(s) => (models.entity_mesh(uri), s),
+                };
+                let Some(mesh) = mesh else { continue };
+                if !matches!(prev.model, Model::Fixture) {
+                    let transform = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(scale));
+                    planned.push(mesh, transform, color);
+                    continue;
+                }
                 let tint = if world.resources.find(uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref())
                     .is_some_and(|spec| spec.door.is_some()) && prev.problem.is_none() { [1.4, 1.08, 0.55, 0.90] } else { color };
-                planned.push(mesh, planned_transform(uri, pos, prev.yaw), tint);
+                planned.push_pair(mesh, models.entity_translucent_mesh(uri), planned_transform(uri, pos, yaw), tint);
             }
         }
         for (uri, slot) in furn_buckets {
             if let Some(mesh) = models.entity_mesh(uri) {
-                push_bucket(&mut self.instance_staging, &batches[slot], mesh, &mut main_draws, &mut shadow_draws);
+                push_bucket_split(&mut self.instance_staging, &batches[slot], mesh,
+                    models.entity_translucent_mesh(uri), &mut main_draws, &mut translucent_draws, &mut shadow_draws);
             }
         }
         drop(furniture_time);
@@ -1716,6 +1754,17 @@ impl VulkanRenderer {
             if !self.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
             draw(mesh, Mat4::from_rotation_translation(rotation, p), natural, None, None);
         }
+        //模型枢轴在箭尾、箭身沿飞行方向伸出，所以要沿反方向回拉，只让箭头尖埋进地里。
+        for stuck in &motion.stuck {
+            let Some(visual) = models.flights.get(&stuck.kind) else { continue; };
+            let Some(mesh) = visual.mesh.as_deref() else { continue; };
+            if stuck.planted_at > scene_time || !world.terrain_visible(stuck.pos)
+                || !self.mining_cut.entity_visible(stuck.pos.floor().as_ivec3()) { continue; }
+            let dir = stuck.rotation * Vec3::Z;
+            let embed = if dir.y < 0.0 { (stuck.embed / -dir.y).min(visual.reach * 0.5) } else { 0.0 };
+            let at = stuck.pos - dir * (visual.reach - embed).max(0.0);
+            draw(mesh, Mat4::from_rotation_translation(stuck.rotation, at), natural, None, None);
+        }
         //猎夹和饲料堆共用地面定位与主视野、阴影可见性判断。
         let ground_point = |cell: IVec3| {
             if !self.mining_cut.entity_visible(cell) { return None; }
@@ -1800,7 +1849,8 @@ impl VulkanRenderer {
                         .unwrap_or_else(|| kind.render_scale(&world.resources, w.growth_left)),
                 }));
             let qb = w.qb_path(world);
-            let locked = matches!(selected_order, Some((sh_sim::PartyOrder::Hunt(_), Some(id))) if id == w.id);
+            let locked = world.town(world.viewer).orders.marked_prey.contains(&w.id)
+                || matches!(selected_order, Some((sh_sim::PartyOrder::Hunt(_), Some(id))) if id == w.id);
             let hl = selection.color(SelectedTarget::WildCritter(w.id))
                 .or_else(|| locked.then_some([1.0, 0.32, 0.12, 1.0]));
             let animation = models.rigged_creature(qb).map(|rc| {
@@ -1808,7 +1858,11 @@ impl VulkanRenderer {
                 let action = if guardian {
                     scratch.and_then(|state| rc.melee.get(&state)).map(|clip| (clip, pose.anim_time, false))
                 } else {
-                    rc.summon_clip(w, world, pose.anim_time).or_else(|| {
+                    w.pet_combat().and_then(|p| p.attack_anim.as_ref()).and_then(|a| {
+                        let clip = rc.melee.get(&a.state).or(rc.anim_attack.as_ref())?;
+                        let age = (1.0 - a.remaining / a.duration).clamp(0.0, 1.0);
+                        Some((clip, age * clip.duration_sec(), false))
+                    }).or_else(|| rc.summon_clip(w, world, pose.anim_time)).or_else(|| {
                         let name = w.lure_animation().or_else(|| w.pet.and_then(|pet| pet.animation()));
                         rc.pet_clip(name, pose.anim_time, false)
                     })
@@ -1905,10 +1959,14 @@ impl VulkanRenderer {
                 if let Some(mesh) = models.entity_mesh(&fx.uri) {
                     let pos = fx.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                     let mat = planned_transform(&fx.uri, pos, fx.yaw);
+                    let extra = models.entity_translucent_mesh(&fx.uri);
                     let fixture_tint = if fx.delivered_to_site() { [0.54, 0.96, 0.67, 0.46] } else { tint };
-                    if designing { designed.push(mesh, mat, design_tint(&fx.uri)); }
-                    else { planned.push(mesh, mat, fixture_tint); }
-                    if let Some(color) = selection.color(target) { highlighted.push_preview(mesh, mat, color); }
+                    if designing { designed.push_pair(mesh, extra, mat, design_tint(&fx.uri)); }
+                    else { planned.push_pair(mesh, extra, mat, fixture_tint); }
+                    if let Some(color) = selection.color(target) {
+                        highlighted.push_preview(mesh, mat, color);
+                        if let Some(extra) = extra { highlighted.push_preview(extra, mat, color); }
+                    }
                 }
             }
         }
@@ -1984,7 +2042,7 @@ impl VulkanRenderer {
             terrain: terrain_stats,
             visible_citizens,
             visible_hostiles,
-            draw_calls: main_draws.len() + water_draws.len() + shadow_dc + overlay_draws.len()
+            draw_calls: main_draws.len() + water_draws.len() + translucent_draws.len() + shadow_dc + overlay_draws.len()
                 + mark_draws + selection_draws.len() + usize::from(!selection_draws.is_empty()) + 1
                 + usize::from(reflection_source) + 2 * usize::from(volume),
             phase_ms: self.stats.phase_ms,
@@ -2008,16 +2066,19 @@ impl VulkanRenderer {
         }
         let draws = DrawList {
             main: &main_draws, shadow: need_shadow.then_some(shadow_draws.as_slice()),
-            water: &water_draws, overlays: &overlay_draws, view_proj, sky: sky_rgb,
+            water: &water_draws, translucent: &translucent_draws,
+            overlays: if clean_frame { &[] } else { &overlay_draws }, view_proj, sky: sky_rgb,
             mirror_height: frame_u.camera_pos[3], volume, reflection_source,
         };
         self.stats.draw_calls += self.gpu.draw(&mut encoder, draws,
-            |pass, frame| self.mark_renderer.draw(pass, frame),
+            |pass, frame| if !clean_frame { self.mark_renderer.draw(pass, frame); },
             |pass, pipelines| particles.geometry.draw(pass, pipelines),
         );
 
-        self.activity_overlays.draw(&mut encoder, self.gpu.post.color(), &self.gpu.depth_view);
-        if let Some(clip) = selection_clip {
+        if !clean_frame {
+            self.activity_overlays.draw(&mut encoder, self.gpu.post.color(), &self.gpu.depth_view);
+        }
+        if !clean_frame && let Some(clip) = selection_clip {
             self.selection_renderer.draw(&mut encoder, self.gpu.post.color(), &self.gpu.depth_view,
                 &self.gpu.frame_bind_group, &self.gpu.instance_buffer, &selection_draws, clip);
         }
@@ -2045,4 +2106,27 @@ fn push_bucket<'a>(
     let end = staging.len() as u32;
     main_draws.push(InstancedDraw::new(mesh, start..end));
     shadow_draws.push(InstancedDraw::new(mesh, start..end));
+}
+
+//半透明材质（水、玻璃）的实例共用同一批实例数据，但单独绘制且不投射实心阴影。
+fn push_bucket_split<'a>(
+    staging: &mut Vec<InstanceRaw>,
+    bucket: &[InstanceRaw],
+    mesh: &'a GpuMesh,
+    translucent: Option<&'a GpuMesh>,
+    main_draws: &mut Vec<InstancedDraw<'a>>,
+    translucent_draws: &mut Vec<InstancedDraw<'a>>,
+    shadow_draws: &mut Vec<InstancedDraw<'a>>,
+) {
+    if bucket.is_empty() {
+        return;
+    }
+    let start = staging.len() as u32;
+    staging.extend_from_slice(bucket);
+    let end = staging.len() as u32;
+    main_draws.push(InstancedDraw::new(mesh, start..end));
+    shadow_draws.push(InstancedDraw::new(mesh, start..end));
+    if let Some(translucent) = translucent {
+        translucent_draws.push(InstancedDraw::new(translucent, start..end));
+    }
 }

@@ -165,6 +165,12 @@ impl WildCritter {
 }
 
 impl GameWorld {
+    //创造物品栏预览动物时按真实活体比例缩放，避免静态模型放大十倍。
+    pub fn pet_render_scale(&self, kind: ResourceId) -> f32 {
+        if self.resources.get(kind).meta.pet.is_none() { return 0.1; }
+        CritterKind::ShopPet(kind, 0).render_scale(&self.resources, 0.0)
+    }
+
     //商队和特质使用同一套宠物外观，实体创建后将选中的外观随物种保存。
     pub(crate) fn pet_appearance(&mut self, kind: ResourceId) -> CritterKind {
         let models = self.resources.get(kind).meta.pet.as_ref().unwrap().models.len();
@@ -201,7 +207,7 @@ impl GameWorld {
         self.wild_critters.push(WildCritter {
             pasture_visit: None,
             id, kind, pos, identity, growth_left: 0.0, wool_left: 0.0, yaw: 0.0, wander_target: pos,
-            pet_of: owner, pet: owner.map(|_| PetState::new(&self.resources, id, companion)), handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
+            pet_combat: None, pet_of: owner, summoned_by: None, pet: owner.map(|_| PetState::new(&self.resources, id, companion)), handler: None, lure: None, poultry: None, hunt: None, summon: None, escaping: false,
             idle_timer: 0.0, anim_time: 0.0, moving: false, path: Default::default(),
         });
     }

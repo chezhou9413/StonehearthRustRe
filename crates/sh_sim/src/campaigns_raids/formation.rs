@@ -2,12 +2,18 @@ use sh_assets::i18n::{self as lang, ExpectText as _};
 use glam::{IVec3, Vec3};
 use sh_assets::vanilla::raids::{Departure, Group, Party, PartyRole};
 use crate::{BulletinKind, GameWorld, MonsterKind};
+use sh_assets::modifiers::Raid as RaidSettings;
 use crate::campaigns_orcs::orc_kind;
 use super::{PendingRaid, Raid, SIM_SECONDS_PER_HOUR, Warband};
 
+//选址和实际编队使用相同的散开范围。
+fn raid_radius(radius: i32, settings: RaidSettings) -> i32 {
+    radius.saturating_mul(settings.radius).saturating_add(settings.padding)
+}
+
 //编队最外缘为组中心的偏移加散开半径。
-fn spread(party: &Party) -> i32 {
-    party.groups.iter().map(|g| g.offset[0].abs().max(g.offset[1].abs()) + g.radius).max()
+fn spread(party: &Party, settings: RaidSettings) -> i32 {
+    party.groups.iter().map(|g| g.offset[0].abs().max(g.offset[1].abs()) + raid_radius(g.radius, settings)).max()
         .expect_text("sim.campaigns_raids.s_least_one_group_attack")
 }
 
@@ -90,7 +96,8 @@ impl GameWorld {
             };
             (party, rules.departure)
         } else { (&rules.forest.wrath, rules.forest.departure) };
-        if let Some(origin) = req.search.entrance(self, req.owner, party.distance, spread(party))
+        let settings = self.raid_settings();
+        if let Some(origin) = req.search.entrance(self, req.owner, party.distance, spread(party, settings))
             && let Some((wave, pos)) = self.deploy_ambient_party(req.owner, party, origin, req.announcement.is_some(), departure) {
             self.mark_raid(req.owner);
             if let Some(text) = req.announcement {
@@ -115,7 +122,13 @@ impl GameWorld {
         let region = self.topology.region_of(origin);
         let destination = self.pillage_site(owner, party.pillage, &[region])?;
         let run = self.town(owner).raid_runs.get(&party.key).copied().unwrap_or(0) + 1;
-        let (wave, _) = self.form_encounter(owner, origin, &party.groups, run, &[])?;
+        let settings = self.raid_settings();
+        let scaled_groups = (settings.count != 1 || settings.radius != 1 || settings.padding != 0).then(|| party.groups.iter().cloned().map(|mut g| {
+            g.count = g.count.map(|n| n.saturating_mul(settings.count));
+            g.radius = raid_radius(g.radius, settings);
+            g
+        }).collect::<Vec<_>>());
+        let (wave, _) = self.form_encounter(owner, origin, scaled_groups.as_deref().unwrap_or(&party.groups), run, &[])?;
         let center = (origin.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).to_array();
         let data = self.resources.vanilla.as_ref().expect_text("sim.campaigns_raids.attack_requires_battle_data");
         let mut band = Warband::new(owner, wave, destination, self.sim_time, &data.tribute.aftermath.invasion);
