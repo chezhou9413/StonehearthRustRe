@@ -52,7 +52,7 @@ impl Widgets<'_> {
             QUERY if key == "hostiles" => return Some(self.view.hostiles().len() as i64),
             QUERY if key == "objects" => return Some(self.view.objects().len() as i64),
             QUERY => return ModRuntime::query(self.world, self.owner, key, label),
-            WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
+            CELL_INFO | WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
             | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET | SELECT | SELECT_NTH
             | CAN_WORK | WORK_STATUS => return self.view.request(op, key, label, n),
             //异类目录可逐项试读可选属性，缺少该字段时直接返回无效值。

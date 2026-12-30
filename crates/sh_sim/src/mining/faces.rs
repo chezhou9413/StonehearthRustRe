@@ -134,7 +134,7 @@ impl MiningZone {
         if self.faces.blocks.is_empty() { self.faces.partition(self.min, self.max, &self.cells); }
         //算边界时排除工人保留的目标及下方承重列，算完即还原计数。
         for add in [false, true] {
-            for &index in &self.active {
+            for &index in self.active.values() {
                 let p = self.cells[index].cell;
                 for y in self.min.y..=p.y {
                     let q = p.with_y(y);

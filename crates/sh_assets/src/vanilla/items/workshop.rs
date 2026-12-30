@@ -6,7 +6,7 @@ use serde_json::Value;
 #[derive(Debug, Clone)]
 pub struct WorkshopSpec {
     pub job_alias: String,
-    pub work_from_back: bool,
+    pub placement_arrow_degrees: i32,
     pub step_over_rim: bool,
     //工作台制作时间修正：0.9 表示同样配方只花 90% 工时，1.0 为无加成。
     pub crafting_time_modifier: f32,
@@ -28,9 +28,11 @@ impl WorkshopSpec {
         let path = |v: &Value| v.as_str().map(|s| s.trim_start_matches('/').to_owned());
         Some(Self {
             job_alias: workshop["job_alias"].as_str()?.to_owned(),
-            //只有背面开放而正面封闭的工位用工作侧标注朝向。
-            work_from_back: c["destination"]["adjacency_flags"].as_array().is_some_and(|sides|
-                sides.iter().any(|v| v == "back") && !sides.iter().any(|v| v == "front")),
+            //非对称设备保留风箱等部件的真实占位，单独标明箭头方向。
+            placement_arrow_degrees: c["mob"]["placement_arrow_degrees"].as_i64().map_or_else(|| {
+                if destination["adjacency_flags"].as_array().is_some_and(|sides|
+                    sides.iter().any(|v| v == "back") && !sides.iter().any(|v| v == "front")) { 180 } else { 0 }
+            }, |degrees| degrees as i32),
             //踩踏桶要跨过一格高的桶沿，普通工位的台面仍然禁止通行。
             step_over_rim: center && collision.0.y == 0 && collision.1.y == 1,
             stands: work_positions(destination, collision, center),

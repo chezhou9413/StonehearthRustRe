@@ -23,7 +23,18 @@ struct RawRigFile {
 
 #[derive(Debug, Deserialize)]
 struct RawAnimFile {
+    #[serde(default)]
+    sample_fps: Option<f32>,
     frames: Vec<HashMap<String, RawBoneFrame>>,
+}
+
+//动画和模拟帧号使用同一个采样率，未指定时沿用原始资源的帧率。
+pub(crate) fn sample_rate(rate: Option<f32>, path: &str) -> Result<f32> {
+    let fps = rate.unwrap_or(FRAMES_PER_SECOND);
+    if !fps.is_finite() || fps <= 0.0 {
+        return Err(AssetError::Definition(format!("{path} 的 sample_fps 必须是正数")));
+    }
+    Ok(fps)
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,5 +110,5 @@ pub fn load_animation(
             (name, pose)
         })
     });
-    Ok(RigAnimation::from_frames(name.to_owned(), FRAMES_PER_SECOND, frames))
+    Ok(RigAnimation::from_frames(name.to_owned(), sample_rate(raw.sample_fps, uri)?, frames))
 }

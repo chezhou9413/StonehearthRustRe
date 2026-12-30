@@ -217,8 +217,8 @@ impl MapMarks {
                 self.door_facing(min, end, degrees, invalid);
                 continue;
             }
-            if spec.workshop.as_ref().is_some_and(|w| w.work_from_back) {
-                self.fixture_footprint(min, end, degrees + 180, invalid);
+            if let Some(w) = &spec.workshop && w.placement_arrow_degrees != 0 {
+                self.fixture_footprint(min, end, degrees + w.placement_arrow_degrees, invalid);
                 continue;
             }
             if let Some((a, b, angle)) = row {

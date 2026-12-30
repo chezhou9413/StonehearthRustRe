@@ -41,6 +41,7 @@ impl ModRuntime {
         let _timing = sh_assets::profile::subsystem("mods.events.simulation_model_group", concat!(module_path!(), "::advance"));
         self.actions(world);
         let slow = !self.native.hooks(Point::SlowTick).is_empty();
+        let fixed = !self.native.hooks(Point::FixedStep).is_empty();
         let maps = !self.native.hooks(Point::MapTick).is_empty();
         let planners = !self.native.hooks(Point::WorkPlanner).is_empty();
         let combat = !self.native.hooks(Point::CombatPlanner).is_empty();
@@ -49,7 +50,7 @@ impl ModRuntime {
         let notices = [Point::SkillCast, Point::CombatHit, Point::StatusChanged, Point::NeedChanged,
             Point::CraftBatchCompleted, Point::PlanterTended].into_iter()
             .any(|point| !self.native.hooks(point).is_empty());
-        if !citizen_activity && !hostile_activity && !self.listens && !slow && !maps && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
+        if !citizen_activity && !hostile_activity && !self.listens && !fixed && !slow && !maps && !planners && !combat && !notices && self.native.hooks(Point::Story).is_empty()
             && world.mod_state.timers.is_empty() && world.mod_state.notices.is_empty()
             && world.mod_state.component_events.is_empty() {
             return world.tick_observed(dt, before, |_| {});
@@ -82,6 +83,8 @@ impl ModRuntime {
                 call.pos = event.pos;
                 self.emit(w, event.point, &event.subject, call);
             }
+            //每步只按世界通知已登记的原生处理器，单位遍历由模组自行批量安排。
+            if fixed { self.emit(w, Point::FixedStep, "", Call::new("", f64::from(FIXED_TICK_DT))); }
             if citizen_activity || hostile_activity { self.activities(w, citizen_activity, hostile_activity); }
             if self.listens {
                 self.collect(&w.events[cursor..], &mut queue);

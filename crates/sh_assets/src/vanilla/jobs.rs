@@ -47,6 +47,7 @@ pub use promotion::{PromotionClip, PromotionClips};
 pub struct JobClip {
     pub path: String,
     pub end: f32,
+    pub fps: f32,
 }
 
 impl JobClip {
@@ -60,24 +61,31 @@ impl JobClip {
         let file = effect["tracks"]["animation"]["animation"].as_str().filter(|name| !name.trim().is_empty())
             .ok_or_else(|| crate::error::AssetError::Definition(lang::trf("assets.vanilla.professional_action_lacks_animated_filename", &[format_args!("{dir}")])))?;
         let path = format!("{dir}/{file}");
-        let end = animation_seconds(vfs, registry, &path)?;
+        let (end, fps) = animation_timing(vfs, registry, &path)?;
         if end <= 0.0 {
             return Err(crate::error::AssetError::Definition(lang::trf("assets.vanilla.professional_animations_active_time", &[format_args!("{path}")])));
         }
-        Ok(Self { path, end })
+        Ok(Self { path, end, fps })
     }
 }
 
 //服务端与客户端共用动作长度，无需为计时反序列化每帧的关节。
 pub(crate) fn animation_seconds(vfs: &ModVfs, registry: &ModRegistry, path: &str) -> crate::error::Result<f32> {
+    animation_timing(vfs, registry, path).map(|(end, _)| end)
+}
+
+//只读取计时信息，出手帧和动作结束时间一次换算。
+fn animation_timing(vfs: &ModVfs, registry: &ModRegistry, path: &str) -> crate::error::Result<(f32, f32)> {
     #[derive(serde::Deserialize)]
     struct FrameList {
+        sample_fps: Option<f32>,
         frames: Vec<serde::de::IgnoredAny>,
     }
     let uri = registry.resolve_uri(path, "")?;
     let anim: FrameList = serde_json::from_slice(&vfs.read_bytes(&uri)?)
         .map_err(|source| crate::error::AssetError::Json { uri, source })?;
-    Ok(anim.frames.len().saturating_sub(1) as f32 / crate::rig::FRAMES_PER_SECOND)
+    let fps = crate::rig::sample_rate(anim.sample_fps, path)?;
+    Ok((anim.frames.len().saturating_sub(1) as f32 / fps, fps))
 }
 
 //居民和魔像共用职业描述中的任务组。

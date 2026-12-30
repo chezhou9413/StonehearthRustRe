@@ -871,14 +871,9 @@ pub fn step_citizens_and_jobs(
         .collect();
     let has_marked_nodes = !harvest_candidates.is_empty();
     let has_farm_obstacles = harvest_candidates.iter().any(|&i| world.harvest_nodes[i].clear_permanently);
-    //本轮无人能下田时不遍历田格，也不统计作物和障碍物。
-    let mut farm_jobs = if !world.farm_plots.is_empty() && idle_citizens.iter().any(|&i| {
-        JobCapabilities::for_citizen(world, &world.citizens[i]).harvest_field
-    }) {
-        fields::FieldJobs::collect(world, None)
-    } else {
-        fields::FieldJobs::empty(world.towns.len())
-    };
+    //按城镇记住抢收优先级。其他工作已接走所有农夫时无需生成选田列表。
+    let mut harvest_ready = [None; crate::MAX_TOWNS];
+    let mut farm_jobs = None;
     let has_ready_traps = world.trapping_zones.iter().any(crate::TrappingZone::needs_patrol);
 
     //普通派工从上次让出时间的位置接续。
@@ -968,9 +963,10 @@ pub fn step_citizens_and_jobs(
             if !stations.is_empty() && world.dispatch_activity(c_idx, pathfind_budget, stations, true) { continue; }
         }
         let farm_clear = caps.farm && has_farm_obstacles;
-        let fertilize = caps.farm && !farm_jobs.fertilizer[owner as usize].is_empty()
-            && world.job_benefits(&world.citizens[c_idx]).fertilize;
-        let field = if caps.harvest_field { farm_jobs.priority(owner, !caps.farm).or((farm_clear || fertilize).then_some(0.0)) } else { None };
+        let field = if caps.harvest_field && !world.farm_plots.is_empty() {
+            let ready = harvest_ready[owner as usize].get_or_insert_with(|| fields::FieldJobs::can_harvest(world, owner));
+            if *ready { Some(1.0) } else { caps.farm.then_some(0.0) }
+        } else { None };
         let trap = if caps.trap && has_ready_traps {
             world.trap_patrol_goal(c_idx, |id| pending.iter()
                 .any(|p| matches!(p, PendingAssignment::TrapPatrol { zone_id, .. } if *zone_id == id)))
@@ -1017,6 +1013,7 @@ pub fn step_citizens_and_jobs(
                     true
                 }
                 Work::Field => {
+                    let farm_jobs = farm_jobs.get_or_insert_with(|| fields::FieldJobs::collect(world, None));
                     //先收成熟作物和枯株，再清障和整地。清障仍按距离选择，不占用不可达工位。
                     let mut offer = farm_jobs.offer(world, c_idx, !caps.farm, &mut harvest_demand);
                     use ironvoxel::ai::{Behavior::*, Status};
@@ -1037,8 +1034,9 @@ pub fn step_citizens_and_jobs(
                             pending.push(PendingAssignment::FarmWork { citizen_idx: c_idx, plot_idx, kind, start, goals });
                             Status::Done
                         }
-                        Field::Fertilize if fertilize => {
-                            if !world.dispatch_fertilizer(c_idx, &farm_jobs.fertilizer[owner as usize], pathfind_budget) {
+                        Field::Fertilize if caps.farm && world.job_benefits(&world.citizens[c_idx]).fertilize => {
+                            let choices = farm_jobs.fertilizer(world, owner);
+                            if choices.is_empty() || !world.dispatch_fertilizer(c_idx, choices, pathfind_budget) {
                                 return Status::Failed;
                             }
                             labor.invalidate_boxes(owner);

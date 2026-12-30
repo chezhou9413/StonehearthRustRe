@@ -225,6 +225,8 @@ pub struct UiState {
     pub template_pasture: bool,
     //未指定地基高度时采用所选模板的下沉提示。
     pub template_sunk: Option<bool>,
+    //本次放置可跳过无法对齐的落地家具，重选模板后恢复全部配件。
+    pub skip_template_conflicts: bool,
     //未手动调整地基时，落到已有楼板会自动放在表面。
     pub template_on_floor: bool,
     pub template_adjusted: bool,
@@ -404,6 +406,7 @@ impl Default for UiState {
             blueprint_problem: None,
             template_pasture: false,
             template_sunk: None,
+            skip_template_conflicts: false,
             template_on_floor: false,
             template_adjusted: false,
             selected_custom_template: None,

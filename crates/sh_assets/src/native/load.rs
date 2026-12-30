@@ -45,7 +45,7 @@ impl NativeMods {
     pub(crate) fn load(vfs: &ModVfs, registry: &mut ModRegistry, cfg: &ModConfig,
         progress: &mut crate::loading::Progress) -> Result<Self> {
         let mut out = Self { stamp: 0xcbf29ce484222325, ..Default::default() };
-        out.groups.resize_with(Point::MapSpans as usize + 1, Vec::new);
+        out.groups.resize_with(Point::FixedStep as usize + 1, Vec::new);
         for summary in registry.summaries() {
             let Some(spec) = &summary.native else { continue };
             let ns = &summary.namespace;

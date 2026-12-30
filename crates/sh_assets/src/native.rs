@@ -39,7 +39,7 @@ pub enum Point {
     //居民属性、食物和机关品质的数值补丁。
     MaxHp, MoveSpeed, AttackSpeed, AttackRange, ArmorPierce,
     FoodShelfLife, FoodSatiety, FoodBuffDuration, GizmoAmmo, GizmoDamage, GizmoRange,
-    CitizenActivity, HostileActivity, MapSpans,
+    CitizenActivity, HostileActivity, MapSpans, FixedStep,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

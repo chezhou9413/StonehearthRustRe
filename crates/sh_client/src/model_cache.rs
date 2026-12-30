@@ -35,16 +35,44 @@ pub(crate) use fixture::{fixture_transform, preview_mesh};
 pub(crate) const FARM_SOIL_SCALE: f32 = 0.1;
 pub(crate) const FARM_SOIL_LIFT: f32 = 0.002;
 
+//田垄和作物按像素大小选网格，远景没有减少面数时共用近景资源。
+pub struct FieldMesh {
+    near: GpuMesh,
+    far: Option<GpuMesh>,
+}
+
+impl FieldMesh {
+    //同一阶段只解码一次原始体素。
+    fn load(device: &wgpu::Device, assets: &AssetDatabase, path: &str, label: &str) -> Result<Self, String> {
+        let data = model_geometry(&assets.load_qb(path).map_err(|e| format!("读取农田模型 {path} 失败，{e}"))?);
+        let near = crate::mesh::compact_faces(&data, false);
+        let far = distant_mesh(device, &data, near.indices.len(), label);
+        Ok(Self { near: GpuMesh::upload(device, &near, label), far })
+    }
+
+    //共用相同的植株原点、碰撞范围和田格位置。
+    pub fn mesh(&self, far: bool) -> &GpuMesh {
+        if far { self.far.as_ref().unwrap_or(&self.near) } else { &self.near }
+    }
+}
+
+//减少的面数足以抵消额外批次时才保留远景网格。
+fn distant_mesh(device: &wgpu::Device, data: &MeshData, count: usize, label: &str) -> Option<GpuMesh> {
+    if count < 96 { return None; }
+    let far = crate::mesh::compact_faces(data, true);
+    (far.indices.len() * 4 <= count * 3).then(|| GpuMesh::upload(device, &far, label))
+}
+
 //各阶段共用同一个种植原点，使膨大的块根自然长入土中。
 pub struct CropModel {
-    stages: Vec<GpuMesh>,
+    stages: Vec<FieldMesh>,
     pub origin_y: f32,
 }
 
 impl CropModel {
     //按模拟阶段选择对应网格。
-    pub fn stage(&self, stage: u8) -> &GpuMesh {
-        &self.stages[(stage as usize).min(self.stages.len() - 1)]
+    pub fn stage(&self, stage: u8, far: bool) -> &GpuMesh {
+        self.stages[(stage as usize).min(self.stages.len() - 1)].mesh(far)
     }
 }
 
@@ -170,8 +198,8 @@ pub struct ModelCache {
     //居中家具与保留原点的地面物品使用不同的顶点坐标，分别按解析后的路径复用。
     resource_paths: HashMap<String, Option<Arc<GpuMesh>>>,
     pub(crate) resource_revision: u64,
-    pub farm_plantable_dirt: GpuMesh,
-    pub farm_furrow_dirt: GpuMesh,
+    pub farm_plantable_dirt: FieldMesh,
+    pub farm_furrow_dirt: FieldMesh,
     pub fertilizer_models: HashMap<(sh_assets::defs::ResourceId, u8), usize>,
     pub fertilizer_meshes: Vec<GpuMesh>,
     pub crop_meshes: Vec<CropModel>,
@@ -279,13 +307,13 @@ impl ModelCache {
         let resource_meshes = vec![None; assets.resources.len()];
         let resource_paths = HashMap::new();
 
-        let farm_plantable_dirt = load_static_qb_mesh(
+        let farm_plantable_dirt = FieldMesh::load(
             device,
             assets,
             "stonehearth/entities/farming/dirt/plantable_dirt.qb",
             "farm_plantable_dirt",
         )?;
-        let farm_furrow_dirt = load_static_qb_mesh(
+        let farm_furrow_dirt = FieldMesh::load(
             device,
             assets,
             "stonehearth/entities/farming/dirt/furrow_dirt.qb",
@@ -310,13 +338,13 @@ impl ModelCache {
             }
         }
         let ridge_surface_y = FARM_SOIL_LIFT
-            + farm_plantable_dirt.model_max.y * FARM_SOIL_SCALE;
+            + farm_plantable_dirt.near.model_max.y * FARM_SOIL_SCALE;
         //以第一组可见的苗根接触垄面，保留后续阶段在同一原点下的形状变化。
         let mut crop_meshes = Vec::with_capacity(assets.crops.len());
         for def in &assets.crops.items {
             let mut stages = Vec::with_capacity(def.stage_qb_paths.len() + usize::from(def.rot_qb_path.is_some()));
             for (stage_idx, qb_path) in def.stage_qb_paths.iter().chain(&def.rot_qb_path).chain(&def.mature_models).enumerate() {
-                let mesh = load_static_qb_mesh(
+                let mesh = FieldMesh::load(
                     device,
                     assets,
                     qb_path,
@@ -324,7 +352,7 @@ impl ModelCache {
                 )?;
                 stages.push(mesh);
             }
-            let root_y = stages.iter().find(|stage| stage.index_count > 0).map_or(0.0, |stage| stage.model_min.y);
+            let root_y = stages.iter().find(|stage| stage.near.index_count > 0).map_or(0.0, |stage| stage.near.model_min.y);
             let origin_y = def.ridge_y_offset.unwrap_or(ridge_surface_y - root_y * def.model_scale);
             crop_meshes.push(CropModel { stages, origin_y });
         }

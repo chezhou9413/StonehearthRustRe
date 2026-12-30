@@ -3,6 +3,7 @@ mod battle;
 mod items;
 mod catalog;
 mod actors;
+mod routes;
 
 use std::{borrow::Cow, cell::OnceCell};
 use sh_assets::{defs::{ResourceDef, CropDef}, native::Point, vanilla::weather::exposure::Kind};
@@ -42,6 +43,7 @@ pub struct Inspector<'a> {
     owner: u8,
     ns: &'a str,
     selection: Option<Selected<'a>>,
+    route: Vec<glam::IVec3>,
     monster_stats: OnceCell<sh_sim::dev_ops::DevMonsterConfig>,
     actors: [OnceCell<Vec<actors::Actor<'a>>>; 4],
     citizens: OnceCell<Vec<&'a Citizen>>,
@@ -59,7 +61,7 @@ pub struct Inspector<'a> {
 impl<'a> Inspector<'a> {
     //只在作者真正枚举目录时建立索引。
     pub fn new(world: &'a GameWorld, owner: u8, ns: &'a str) -> Self {
-        Self { world, owner, ns, selection: None, actors: Default::default(), monster_stats: OnceCell::new(), citizens: OnceCell::new(), hostiles: OnceCell::new(),
+        Self { world, owner, ns, selection: None, route: Vec::new(), actors: Default::default(), monster_stats: OnceCell::new(), citizens: OnceCell::new(), hostiles: OnceCell::new(),
             buildings: OnceCell::new(), furniture: OnceCell::new(), objects: OnceCell::new(),
             edits: Default::default(), stock: OnceCell::new(), one_item: Default::default(), stations: None, recipes: None }
     }
@@ -67,11 +69,14 @@ impl<'a> Inspector<'a> {
     //操作失败时清空选择，避免后续命令误用上一个居民。
     pub fn request(&mut self, op: u32, a: &str, b: &str, n: i64) -> Option<i64> {
         match op {
+            sh_mod_api::ROUTE_FIND => self.find_route(a, b, n),
+            sh_mod_api::ROUTE_POINT => {
+                let p = self.route.get(usize::try_from(n).ok()?)?;
+                Some(i64::from(match a { "x" => p.x, "y" => p.y, "z" => p.z, _ => return None }))
+            }
+            sh_mod_api::CELL_INFO => self.cell_info(routes::cell(a)?, b, n),
             sh_mod_api::WATER_VOLUME | sh_mod_api::FIXTURE_CAN_PLACE => {
-                let mut xyz = a.split(',');
-                let mut coord = || xyz.next()?.parse::<i32>().ok();
-                let p = glam::IVec3::new(coord()?, coord()?, coord()?);
-                if xyz.next().is_some() { return None; }
+                let p = routes::cell(a)?;
                 if op == sh_mod_api::FIXTURE_CAN_PLACE {
                     let kind = self.world.resources.find(b)?;
                     if !matches!(n, 0 | 90 | 180 | 270) { return None; }
@@ -336,6 +341,7 @@ impl<'a> Inspector<'a> {
                 "sleepiness" => c.sleepiness.round() as i64, "happiness" => c.happiness.round() as i64,
                 "incapacitated" => c.is_incapacitated().into(),
                 "x" => c.pos.x.floor() as i64, "y" => c.pos.y.floor() as i64, "z" => c.pos.z.floor() as i64,
+                "yaw_deg" => c.yaw.to_degrees().round() as i64,
                 "work_station" => match c.task {
                     CitizenTask::ModWork { activity, .. } => activity.station.unwrap_or(0).into(), _ => 0,
                 },
@@ -375,6 +381,10 @@ impl<'a> Inspector<'a> {
                 _ => return None,
             },
             Selected::Hostile(m) => match key {
+                "boss" => m.kind.is_boss().into(),
+                "scale_milli" => (w.hostile_scale(m) * 1000.0).round() as i64,
+                "yaw_deg" => m.yaw.to_degrees().round() as i64,
+                "moving" => m.moving.into(),
                 "exposure" => m.climate_modifiers().map_or(0, |e| e.rank.into()),
                 "soaked" => m.climate_modifiers().is_some_and(|e| e.kind == Kind::Soaked).into(),
                 "attack" => w.hostile_power(m).round() as i64,

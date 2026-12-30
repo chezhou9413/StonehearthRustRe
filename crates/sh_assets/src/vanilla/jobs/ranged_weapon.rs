@@ -14,6 +14,7 @@ pub struct RangedWeapon {
     pub projectile: String,
     pub clip: JobClip,
     pub release: Vec<f32>,
+    pub volley: u8,
     pub effect: String,
     pub impact: String,
     pub pierce: f32,
@@ -50,10 +51,15 @@ impl RangedWeapon {
                 registry.load_merged_json(vfs, path)?;
             }
             let path = registry.resolve_uri(&spec.animation, "")?;
-            let end = super::animation_seconds(vfs, registry, &path)?;
+            let (end, fps) = super::animation_timing(vfs, registry, &path)?;
+            let volley = match doc.pointer("/entity_data/stonehearth:combat:weapon_data/volley") {
+                Some(value) => value.as_u64().filter(|n| (1..=32).contains(n))
+                    .ok_or_else(|| invalid("volley 必须是 1 到 32 的整数"))? as u8,
+                None => 1,
+            };
             let mut release = Vec::new();
             for frame in spec.active_frames {
-                let at = frame as f32 / crate::rig::FRAMES_PER_SECOND;
+                let at = frame as f32 / fps;
                 if at <= release.last().copied().unwrap_or(0.0) || at > end {
                     return Err(invalid(lang::tr("assets.vanilla.frame_must_incremental_within_time")));
                 }
@@ -62,7 +68,7 @@ impl RangedWeapon {
             if release.is_empty() { return Err(invalid(lang::tr("assets.vanilla.lack_frame"))); }
             flight.kind = ProjectileKind::Weapon(item.id);
             weapons.insert(item.id, Self {
-                item: item.id, flight, projectile: spec.projectile, clip: JobClip { path, end },
+                item: item.id, flight, projectile: spec.projectile, clip: JobClip { path, end, fps }, volley,
                 release, effect: spec.effect, impact: spec.impact, pierce: spec.pierce,
             });
         }

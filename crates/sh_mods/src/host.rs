@@ -311,7 +311,7 @@ impl<'a> Host<'a> {
                 if self.view.citizen().is_some_and(|c| c.is_incapacitated() || c.hp <= 0.0) { return Some(0); }
                 Command::Status(source, target, self.view.status_slot(a, true)?, op == STATUS_REMOVE)
             }
-            WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
+            ROUTE_FIND | ROUTE_POINT | CELL_INFO | WATER_VOLUME | FIXTURE_CAN_PLACE | SKILL_STATUS | SKILL_WAIT | STATUS_STACKS | STATUS_WAIT
             | AUTO_STATUS | AUTO_PRIORITY | AUTO_WAIT | COMP_HAS | COMP_GET | SELECT | SELECT_NTH | FIELD
             | CAN_WORK | WORK_STATUS => return self.view.request(op, a, b, n),
             WORK_PRODUCT if (1..=i64::from(u16::MAX)).contains(&n) => {

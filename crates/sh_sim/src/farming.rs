@@ -355,7 +355,7 @@ impl GameWorld {
 }
 
 //划田时按递增的区域编号整块追加，撤田只移除整块，续作和面板都只查当前田的地块。
-fn plot_indices(plots: &[FarmPlotCell], zone_id: u32) -> std::ops::Range<usize> {
+pub(crate) fn plot_indices(plots: &[FarmPlotCell], zone_id: u32) -> std::ops::Range<usize> {
     let first = plots.partition_point(|p| p.zone_id < zone_id);
     let len = plots[first..].partition_point(|p| p.zone_id == zone_id);
     first..first + len

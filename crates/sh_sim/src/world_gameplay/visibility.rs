@@ -180,7 +180,7 @@ impl GameWorld {
     }
 
     //房主按发令玩家收到的战役情报校验营地位置。
-    pub(crate) fn terrain_explored_for(&self, owner: u8, pos: Vec3) -> bool {
+    pub fn terrain_explored_for(&self, owner: u8, pos: Vec3) -> bool {
         if self.terrain_visibility.is_empty() { return true; }
         let Some((i, mask)) = self.terrain_sight_bit(pos) else { return false };
         if self.terrain_visibility[i][1] & mask != 0 { return true; }

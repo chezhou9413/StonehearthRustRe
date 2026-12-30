@@ -5,6 +5,8 @@ use ironvoxel::navigation::{self, AStar, Hierarchy, Navigation, StepCosts};
 
 use crate::nav::TopologyRegions;
 use crate::voxel_world::VoxelWorld;
+mod mounted;
+pub use mounted::{mounted_path, mounted_stand};
 
 const MAX_EXPANDED_NODES: usize = 3200;
 const COARSE_STEP: i32 = 8;

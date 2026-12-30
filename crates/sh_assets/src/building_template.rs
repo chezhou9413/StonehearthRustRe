@@ -189,6 +189,8 @@ pub struct TemplateMeta {
     pub mod_name: String,
     pub is_custom: bool,
     pub file_stem: Option<String>,
+    //导入后仍与结构相交的落地家具，按原始配件序号排列。
+    pub fixture_conflicts: Vec<usize>,
 }
 
 //编译完成的建筑蓝图（适用于预设模板与玩家自定义房间/墙体/地板）
@@ -491,6 +493,7 @@ pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: 
                             mod_name: mod_name.clone(),
                             is_custom: false,
                             file_stem: Some(key.clone()),
+                            fixture_conflicts: Vec::new(),
                         },
                     });
                 }
@@ -525,7 +528,7 @@ pub fn load_all_preset_templates(vfs: &ModVfs, registry: &ModRegistry, catalog: 
             .or_else(|| header_name.map(resolve_template_i18n))
             .unwrap_or_else(|| entry.base_id.replace('_', " "));
         if let Some(mut bp) = compile_building2_template(vfs, registry, &mut brushes, &entry.base_id, &name, preview, &doc, resources) {
-            bp.meta = entry.meta;
+            bp.meta = TemplateMeta { fixture_conflicts: bp.meta.fixture_conflicts, ..entry.meta };
             list.push(bp);
         }
     }
@@ -768,8 +771,9 @@ fn compile_building2_template(
     }
 
     let plan = design.finish(&mut voxel_map, sunk_floor)?;
-    preset_fixtures::clear_walls(&voxel_map, &mut fixtures, resources);
+    let conflicts = preset_fixtures::align(&mut fixtures, resources, |p| voxel_map.get(&p).map(|v| v.1));
     let mut bp = finalize_blueprint(id, name, preview_png, sunk_floor, voxel_map, fixtures)?;
+    bp.meta.fixture_conflicts = conflicts;
     bp.design = Some(plan);
     Some(bp)
 }

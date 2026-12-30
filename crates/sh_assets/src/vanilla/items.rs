@@ -616,8 +616,10 @@ fn parse_item_alias(
             .inspect_err(|e| log::error!("{alias} 仓储分类读取失败，{e}")).ok()? };
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
+        //机关和空炮座也带有防御标签，耐久由机关定义管理。
+        let data = &root_doc["entity_data"];
         if spec.door.is_none() && (spec.is_window || tag_strings.iter().any(|t| t == "fence" || t == "defense"))
-            && root_doc["entity_data"].get("stonehearth:siege_object").is_some() {
+            && data.get("stonehearth:siege_object").is_some() && SiegeSlot::from_placement(data).is_none() {
             spec.barrier = Some(super::fixtures::FixtureDurability::read(&root_doc)
                 .or_else(|| { log::error!("{alias} 围墙或窗户缺少有效生命值或维修工时"); None })?);
         }

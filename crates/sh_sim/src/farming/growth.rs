@@ -72,6 +72,8 @@ impl FarmPlotState {
 #[derive(Default, Debug)]
 pub(crate) struct GrowthIndex {
     due: BTreeSet<(u64, usize)>,
+    pub(super) harvest: BTreeSet<usize>,
+    pub(super) soil: BTreeSet<usize>,
     rates: Option<(BiomeKind, Season, [f32; MAX_TOWNS])>,
     recalculate: bool,
 }
@@ -85,13 +87,34 @@ impl GrowthIndex {
     //读档、重连和撤田重排后从现有田格恢复到期顺序。
     pub(crate) fn rebuild(&mut self, plots: &[FarmPlotCell]) {
         self.due.clear();
+        self.harvest.clear();
+        self.soil.clear();
         for (i, plot) in plots.iter().enumerate() {
-            if let Some(at) = plot.state.due_tick() { self.due.insert((at, i)); }
+            self.insert(i, plot.state);
         }
+    }
+
+    //待收和待耕的田格各自保持原地块顺序。
+    fn candidates(&mut self, state: FarmPlotState) -> Option<&mut BTreeSet<usize>> {
+        match state {
+            FarmPlotState::Mature { .. } | FarmPlotState::Withered { .. } => Some(&mut self.harvest),
+            FarmPlotState::Untilled | FarmPlotState::TilledEmpty => Some(&mut self.soil),
+            _ => None,
+        }
+    }
+
+    //新划田地及读档时同时登记派工和生长时间。
+    pub(crate) fn insert(&mut self, i: usize, state: FarmPlotState) {
+        if let Some(set) = self.candidates(state) { set.insert(i); }
+        if let Some(at) = state.due_tick() { self.due.insert((at, i)); }
     }
 
     //替换作物或收到联机差分时同步旧条目，只改预约无需重排。
     pub(crate) fn replace(&mut self, i: usize, old: FarmPlotState, new: FarmPlotState) {
+        if std::mem::discriminant(&old) != std::mem::discriminant(&new) {
+            if let Some(set) = self.candidates(old) { set.remove(&i); }
+            if let Some(set) = self.candidates(new) { set.insert(i); }
+        }
         let (before, after) = (old.due_tick(), new.due_tick());
         if before == after { return; }
         if let Some(at) = before { self.due.remove(&(at, i)); }
@@ -140,7 +163,7 @@ impl GameWorld {
     }
 
     //灾害、动物啃食和催熟会使在途农活失效，只撤销指向此格的任务。
-    pub(super) fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
+    pub(crate) fn replace_field_crop(&mut self, i: usize, state: FarmPlotState) {
         if let Some(id) = self.farm_plots[i].reserved_by
             && let Some(worker) = self.citizen_index_if(id, |c| matches!(c.task, CitizenTask::FarmWork { plot_idx, .. } | CitizenTask::Fertilize(super::FertilizeWork { plot_idx, .. }) if plot_idx == i))
         {
@@ -210,11 +233,11 @@ impl GameWorld {
         self.refresh_growth_rates(base);
         let now = self.tick_count;
         while let Some(&(at, i)) = self.crop_growth.due.first() && at <= now {
-            self.crop_growth.due.pop_first();
             let factor = self.plot_rate(i);
             let plot = &mut self.farm_plots[i];
             let rate = base * self.towns[plot.owner as usize].crop_growth_mult();
-            plot.state = match plot.state {
+            let old = plot.state;
+            plot.state = match old {
                 FarmPlotState::Growing { crop, mut stage, mut timer } => {
                     let def = self.crops.get(crop);
                     while timer.due_by(now) && stage < def.mature_stage() {
@@ -257,7 +280,7 @@ impl GameWorld {
                 }
                 _ => unreachable!("{}", lang::tr("sim.farming.empty_fields_dead_plants_should")),
             };
-            if let Some(next) = plot.state.due_tick() { self.crop_growth.due.insert((next, i)); }
+            self.crop_growth.replace(i, old, plot.state);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
     }

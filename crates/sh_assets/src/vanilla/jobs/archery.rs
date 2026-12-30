@@ -1,7 +1,6 @@
 use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
-use crate::rig::FRAMES_PER_SECOND;
 use crate::vfs::ModVfs;
 use serde_json::Value;
 use super::{ArrowRules, JobClip, RangedWeapon};
@@ -158,7 +157,7 @@ impl Archery {
             };
             let mut release = Vec::with_capacity(frames.len());
             for f in frames {
-                let at = f.as_u64().ok_or_else(invalid)? as f32 / FRAMES_PER_SECOND;
+                let at = f.as_u64().ok_or_else(invalid)? as f32 / clip.fps;
                 if at <= release.last().copied().unwrap_or(0.0) || at > clip.end { return Err(invalid()); }
                 release.push(at);
             }

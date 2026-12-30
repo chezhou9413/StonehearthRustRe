@@ -68,18 +68,15 @@ pub(super) fn choose(world: &GameWorld, i: usize) -> Option<(usize, usize, IVec3
             .filter(|d| d.stored_slot.is_none())
             .map(|d| d.cell)
             .collect();
-        for (idx, slot) in world.stockpile_slots.iter().enumerate() {
-            if !slot.is_available() {
-                continue;
-            }
+        //整批扣除工地和待安装家具，避免每个空格重复遍历家具。
+        for (idx, free) in world.receiving_slots().into_iter().enumerate() {
+            if !free { continue; }
+            let slot = &world.stockpile_slots[idx];
             let Some(&bag_idx) = zones.get(&slot.zone_id) else {
                 continue;
             };
             let p = slot.cell;
-            if !occupied.contains(&p)
-                && !world.construction_at(p)
-                && world.terrain.is_walkable(p.x, p.y, p.z)
-            {
+            if !occupied.contains(&p) {
                 consider(bag_idx, idx, p, 1.0);
             }
         }

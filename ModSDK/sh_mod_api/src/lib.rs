@@ -47,7 +47,7 @@ pub const BULLETIN: u32 = 13;
 pub const PUT_TEXT: u32 = 14;
 
 //宿主提供的接口等级，对应模组清单中的 native.min_api。
-pub const API_LEVEL: u32 = 13;
+pub const API_LEVEL: u32 = 14;
 //发送给执行城镇的短公告，持续时间为模拟秒，填零表示五秒。
 pub const SHORT_BULLETIN: u32 = 370;
 //动作回调中的受控创建、编辑和世界字幕。
@@ -56,6 +56,10 @@ pub const DEV_EDIT: u32 = 372;
 pub const DEV_RULE: u32 = 373;
 pub const SPAWN_UNIT: u32 = 374;
 pub const WORLD_TEXT: u32 = 375;
+//寻路结果只在本次回调有效，坐标采用站立格。
+pub const ROUTE_FIND: u32 = 376;
+pub const ROUTE_POINT: u32 = 377;
+pub const CELL_INFO: u32 = 378;
 pub const SELECT: u32 = 15;
 pub const FIELD: u32 = 16;
 pub const SELECT_NTH: u32 = 17;

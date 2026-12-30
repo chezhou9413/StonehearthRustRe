@@ -136,8 +136,7 @@ impl GameWorld {
                 if plot.owner != q.owner || plot.reserved_by.is_some() { continue; }
                 if let FarmPlotState::Growing { crop, .. } | FarmPlotState::Mature { crop, .. } = plot.state
                     && self.loot_count([1, 100]) <= u32::from(trick.wither_percent) {
-                    self.farm_plots[i].state = FarmPlotState::Withered { crop };
-                    self.farm_requests[q.owner as usize] = true;
+                    self.replace_field_crop(i, FarmPlotState::Withered { crop });
                 }
             }
         }

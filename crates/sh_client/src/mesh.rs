@@ -1,5 +1,7 @@
 
 pub use ironvoxel_render::mesh::{InstanceRaw, MeshData, VoxelVertex};
+mod detail;
+pub(crate) use detail::compact_faces;
 use glam::{IVec3, Vec3};
 use ironvoxel::CHUNK_SIZE;
 use ironvoxel::mesh::{ChunkSamples, FACES, FaceDef, SAMPLE_SIDE, compute_ao_level, greedy_mesh, quad_indices};

@@ -12,15 +12,15 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    //建筑编辑器的东侧朝负 X，北侧朝负 Z。
+    //从北顺时针排列。沿负 Z 向北看时，右侧的正 X 是东。
+    pub const WALL_NORMALS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+
+    //原版图纸的四个墙块编号与编辑器共用朝向顺序。
     pub(super) fn from_preset(code: i64) -> Option<Self> {
         match code {
             0 => Some(Self::Solid),
             1 => Some(Self::Roof),
-            2 => Some(Self::Wall(IVec3::NEG_Z)),
-            3 => Some(Self::Wall(IVec3::NEG_X)),
-            4 => Some(Self::Wall(IVec3::Z)),
-            5 => Some(Self::Wall(IVec3::X)),
+            2..=5 => Some(Self::Wall(Self::WALL_NORMALS[code as usize - 2])),
             _ => None,
         }
     }

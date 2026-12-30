@@ -21,7 +21,7 @@ struct ConstructionSettings {
     reserve_stand_at: usize,
     masonry_reach: HammerReach,
     ladder_rungs_per_cycle: std::num::NonZeroUsize,
-    miners_per_zone: std::num::NonZeroUsize,
+    miners_per_zone: usize,
     mine_continue_distance: u8,
     template_slide_checks: u8,
     stockpile: String,
@@ -162,7 +162,7 @@ impl ConstructionRules {
             mine_reach_up: mining("MAX_REACH_UP", 0)?, mine_reach_down: mining("MAX_REACH_DOWN", 0)?,
             mine_cell_width, mine_cell_height: mining("Y_CELL_SIZE", 4)?,
             mine_max_length: mining("MAX_LENGTH", mine_cell_width)?,
-            miners_per_zone: settings.miners_per_zone.get(), mine_continue_distance: settings.mine_continue_distance,
+            miners_per_zone: settings.miners_per_zone, mine_continue_distance: settings.mine_continue_distance,
             rate: tiers("build_rate")?.map(|v| v as usize),
             height: tiers("build_height")?, distance, speed, duration, hammer_cues })
     }

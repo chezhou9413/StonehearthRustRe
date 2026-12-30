@@ -5,7 +5,7 @@ use crate::ui::{ScreenState, SelectedTarget, ToolMode};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use sh_assets::AssetDatabase;
 use std::collections::HashSet;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use crate::settings::hotkeys::{Hold, held};
 
 //一次鼠标手势只由界面或地图中的一方接收。
@@ -28,6 +28,26 @@ pub(super) struct PointerGesture {
 
 //模态窗口独占操作，普通面板只占用自己的屏幕区域。
 impl RunningState {
+    //输入法处理过的物理按键不能再由快捷键或文本框执行，组词和上屏事件仍交给 egui。
+    pub(super) fn ime_consumes_key(&mut self, event: &WindowEvent) -> bool {
+        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+        match event {
+            WindowEvent::Ime(Ime::Enabled) if cfg!(windows) => self.ime_composing = true,
+            WindowEvent::Ime(Ime::Preedit(text, _)) => self.ime_composing = !text.is_empty(),
+            WindowEvent::Ime(Ime::Commit(_) | Ime::Disabled)
+            | WindowEvent::Focused(false) | WindowEvent::Occluded(true) => self.ime_composing = false,
+            WindowEvent::KeyboardInput { event: key, .. } if key.state.is_pressed() => {
+                //Windows 的拼音候选窗可以不发送预编辑文本，只把按键标记为 Process。
+                let handled = key.logical_key == Key::Named(NamedKey::Process)
+                    || self.ime_composing && matches!(key.physical_key,
+                        PhysicalKey::Code(KeyCode::Backspace | KeyCode::Enter | KeyCode::NumpadEnter));
+                return handled && self.editing_text();
+            }
+            _ => {}
+        }
+        false
+    }
+
     //判断局内是否允许操作地图。
     pub(super) fn world_input_enabled(&self) -> bool {
         self.screen == ScreenState::InGame

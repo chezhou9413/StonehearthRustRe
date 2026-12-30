@@ -159,26 +159,40 @@ impl Save {
     }
 }
 
-//图片和视频分别检查体积，真实格式由接收端再次核对。
-pub(super) fn media(path: &Path) -> Result<(&'static str, u64), String> {
-    let bytes = metadata(path).map_err(|e|e.to_string())?.len();
-    let ext = path.extension().and_then(|s|s.to_str()).unwrap_or_default().to_ascii_lowercase();
-    let (key, limit) = match ext.as_str() {
-        "jpeg"|"jpg"|"png"|"webp" => ("image", 15),
-        "mp4"|"webm" => ("video", 100),
-        _ => return Err(tr("ui.feedback.formats").into()),
-    };
-    if bytes == 0 || bytes > limit*MIB { return Err(tr("ui.feedback.formats").into()); }
-    Ok((key, bytes))
+//选择时确定可见范围，发送时不再根据扩展名改变玩家的选择。
+#[derive(Clone, Hash)]
+pub(super) struct Attachment {
+    pub path: PathBuf,
+    pub kind: &'static str,
+    pub size: u64,
+}
+
+impl Attachment {
+    //只公示支持预览的媒体，私密栏接收任意普通文件。
+    pub fn new(path: PathBuf, private: bool) -> Result<Self, String> {
+        let size = metadata(&path).map_err(|e|e.to_string())?.len();
+        let ext = path.extension().and_then(|s|s.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let (kind, limit) = match ext.as_str() {
+            "jpeg"|"jpg"|"png"|"webp" if !private => ("image", 15),
+            "mp4"|"webm" if !private => ("video", 100),
+            _ => ("file", 200),
+        };
+        if size > limit*MIB || size == 0 && kind != "file" { return Err(tr("ui.feedback.formats").into()); }
+        Ok(Self { path, kind, size })
+    }
 }
 
 //原生多选对话框只返回绝对路径，按取消时不改动草稿。
 #[cfg(windows)]
-pub(super) fn choose() -> Result<Vec<PathBuf>, String> {
+pub(super) fn choose(private: bool) -> Result<Vec<PathBuf>, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut buffer = vec![0u16; 32768];
-    let filter: Vec<_> = "PNG, JPEG, WebP, MP4, WebM\0*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm\0\0".encode_utf16().collect();
+    let filter: Vec<_> = if private {
+        format!("{}\0*.*\0\0", tr("ui.feedback.all_files"))
+    } else {
+        "PNG, JPEG, WebP, MP4, WebM\0*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm\0\0".into()
+    }.encode_utf16().collect();
     //文件名缓冲区和过滤条件在整个模态调用期间保持有效。
     let mut d: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     d.lStructSize = std::mem::size_of_val(&d) as u32;

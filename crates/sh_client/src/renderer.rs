@@ -407,6 +407,10 @@ impl VulkanRenderer {
         let mut terrain_stats = self.terrain.stats();
         if let Some(start) = mesh_start { terrain_stats.mesh_ms = start.elapsed().as_secs_f32() * 1000.0; }
         let eye = camera.eye_position();
+        //以一个模型体素约占两个像素为分界，分辨率和视场角变化时自动调整。
+        let pixels = projection.y_axis.y * self.gpu.depth.height() as f32 * 0.5;
+        let depth = view_proj.row(3);
+        let distant = |pos: Vec3, scale: f32| depth.dot(pos.extend(1.0)) > pixels * scale * 0.5;
         let (mirror_height, reflection_mix) = if reflect {
             let water = self.cut_meshes.water(self.terrain.water(), world, &self.mining_cut, &view_frustum);
             self.gpu.optics.surface(water, eye, egui_ctx.input(|i| i.stable_dt))
@@ -705,7 +709,8 @@ impl VulkanRenderer {
             self.highlighted_vines = (vine, world.spatial.layout.nodes, vine.map(|id| world.vine_group(id)).unwrap_or_default());
         }
         let harvest_buckets = &mut self.harvest_buckets;
-        harvest_buckets.resize_with(models.harvest_batch_count(), Vec::new);
+        let batch_count = models.harvest_batch_count();
+        harvest_buckets.resize_with(batch_count * 2, Vec::new);
         for bucket in harvest_buckets.iter_mut() { bucket.clear(); }
         for &index in &self.scene.nodes.visible {
             let node = &world.harvest_nodes[index];
@@ -716,7 +721,8 @@ impl VulkanRenderer {
             let b_idx = models.harvest_batch(node);
             let luminous = cavern && !vision.appeal_enabled && !node.depleted && node.kind.landscape(&world.resources, world.biome).is_some_and(|n| n.glow.is_some());
             let tint = vision.probe.tint(node.cell, [1.0, 1.0, 1.0, if luminous { -2.0 } else { 0.0 }]);
-            harvest_buckets[b_idx].push(InstanceRaw {
+            let far = distant(node.pos, node.scale) && models.distant_tree(b_idx).is_some();
+            harvest_buckets[if far { batch_count + b_idx } else { b_idx }].push(InstanceRaw {
                 model: model.to_cols_array_2d(),
                 tint,
             });
@@ -728,28 +734,28 @@ impl VulkanRenderer {
         }
         for (i, instances) in harvest_buckets.iter().enumerate() {
             if instances.is_empty() { continue; }
-            let Some(mesh) = models.harvest_batch_mesh(i) else { continue };
+            let Some(mesh) = (if i < batch_count { models.harvest_batch_mesh(i) }
+                else { models.distant_tree(i - batch_count) }) else { continue };
             push_bucket(&mut self.instance_staging, instances, mesh, &mut main_draws, &mut shadow_draws);
         }
 
         //合并田垄、沟渠和作物的绘制批次。
-        let mut plantable_dirt_bucket: Vec<InstanceRaw> = Vec::new();
-        let mut furrow_dirt_bucket: Vec<InstanceRaw> = Vec::new();
+        let mut soil_buckets: [[Vec<InstanceRaw>; 2]; 2] = Default::default();
         let mut fertilizer_buckets: HashMap<usize, Vec<InstanceRaw>> = HashMap::new();
-        let mut crop_buckets: HashMap<(CropId, u8), Vec<InstanceRaw>> = HashMap::new();
+        let mut crop_buckets: HashMap<(CropId, u8, bool), Vec<InstanceRaw>> = HashMap::new();
 
         for &index in &self.scene.plots.visible {
             let plot = &world.farm_plots[index];
             let p = plot.world_center();
-            let (soil, bucket) = match plot.state {
-                FarmPlotState::Untilled => continue,
-                FarmPlotState::TilledFurrow => (&models.farm_furrow_dirt, &mut furrow_dirt_bucket),
-                _ => (&models.farm_plantable_dirt, &mut plantable_dirt_bucket),
-            };
+            if plot.state == FarmPlotState::Untilled { continue; }
+            let furrow = plot.state == FarmPlotState::TilledFurrow;
+            let far = distant(p, FARM_SOIL_SCALE);
+            let bucket = &mut soil_buckets[furrow as usize][far as usize];
             let dirt_mat = Mat4::from_translation(p + Vec3::Y * FARM_SOIL_LIFT)
                 * Mat4::from_scale(Vec3::splat(FARM_SOIL_SCALE));
             if let Some(color) = selection.color(SelectedTarget::FarmZone(plot.zone_id)) {
-                highlighted.push(soil, dirt_mat, color);
+                let soil = if furrow { &models.farm_furrow_dirt } else { &models.farm_plantable_dirt };
+                highlighted.push(soil.mesh(far), dirt_mat, color);
             }
             bucket.push(InstanceRaw { model: dirt_mat.to_cols_array_2d(), tint: [1.0, 1.0, 1.0, 0.0] });
             if let Some(item) = plot.fertilizer
@@ -778,36 +784,28 @@ impl VulkanRenderer {
             };
             let yaw = (((plot.cell.x * 73 + plot.cell.z * 31) & 3) as f32) * std::f32::consts::FRAC_PI_2;
             let scale = if matches!(plot.state, FarmPlotState::Mature { .. }) { plot.giant_scale } else { 1.0 };
+            let scale = world.crops.get(crop).model_scale * scale;
             let crop_mat = Mat4::from_translation(p + Vec3::Y * models.crop_model(crop).origin_y)
                 * Mat4::from_rotation_y(yaw)
-                * Mat4::from_scale(Vec3::splat(world.crops.get(crop).model_scale * scale));
-            crop_buckets.entry((crop, stage)).or_default().push(InstanceRaw {
+                * Mat4::from_scale(Vec3::splat(scale));
+            crop_buckets.entry((crop, stage, distant(p, scale))).or_default().push(InstanceRaw {
                 model: crop_mat.to_cols_array_2d(),
                 tint: vision.probe.tint(plot.cell, [1.0, 1.0, 1.0, 0.0]),
             });
         }
-        push_bucket(
-            &mut self.instance_staging,
-            &plantable_dirt_bucket,
-            &models.farm_plantable_dirt,
-            &mut main_draws,
-            &mut shadow_draws,
-        );
-        push_bucket(
-            &mut self.instance_staging,
-            &furrow_dirt_bucket,
-            &models.farm_furrow_dirt,
-            &mut main_draws,
-            &mut shadow_draws,
-        );
+        for (model, buckets) in [&models.farm_plantable_dirt, &models.farm_furrow_dirt].into_iter().zip(&soil_buckets) {
+            for (bucket, far) in buckets.iter().zip([false, true]) {
+                push_bucket(&mut self.instance_staging, bucket, model.mesh(far), &mut main_draws, &mut shadow_draws);
+            }
+        }
         for (mesh, bucket) in fertilizer_buckets {
             push_bucket(&mut self.instance_staging, &bucket, &models.fertilizer_meshes[mesh], &mut main_draws, &mut shadow_draws);
         }
-        for ((crop, stage), bucket) in crop_buckets {
+        for ((crop, stage, far), bucket) in crop_buckets {
             push_bucket(
                 &mut self.instance_staging,
                 &bucket,
-                models.crop_model(crop).stage(stage),
+                models.crop_model(crop).stage(stage, far),
                 &mut main_draws,
                 &mut shadow_draws,
             );
@@ -1332,23 +1330,25 @@ impl VulkanRenderer {
                 }
             }
             //配方定义的工具和静态职业工具不能同时出现在同一只手中。
-            let mut use_held_tool = work.is_none() && reaction.is_none();
+            let grinding = citizen.held_tool == Some(HeldTool::Pestle) && parts.iter().any(|p| p.2 == "offHand");
+            let mut use_held_tool = work.is_none() && reaction.is_none() && !grinding;
             if let Some((action, age)) = work {
                 let mut main_hand = false;
                 for (qb, bone) in crate::citizen_models::work_parts(world, citizen, action, age) {
                     main_hand |= bone == "mainHand";
+                    if grinding && matches!(bone, "mainHand" | "offHand") { continue; }
                     if models.equipment_mesh(qb, 0).is_some() {
                         equips.push((qb, 0, attachment(bone)));
                     }
                 }
-                use_held_tool = !main_hand && action.attachments.iter().any(|a|
+                use_held_tool = !grinding && !main_hand && action.attachments.iter().any(|a|
                     matches!(a.tool, sh_assets::vanilla::recipes::work::Tool::MainHand));
             }
             let tool = citizen.held_tool.filter(|t| use_held_tool && citizen.kit_tool(world, *t).is_none())
                 .filter(|t| models.tool_meshes[*t as usize].is_some())
                 .map(|tool| (tool, attachment("mainHand")));
             //凿刻和研磨都有独立的副手工具，跟随副手骨骼运动。
-            let offhand = match citizen.held_tool.filter(|_| work.is_none() && reaction.is_none()) {
+            let offhand = match citizen.held_tool.filter(|_| work.is_none() && reaction.is_none() && !grinding) {
                 Some(HeldTool::MasonHammer) => Some(HeldTool::Chisel),
                 Some(HeldTool::Pestle) => Some(HeldTool::Mortar),
                 _ => None,
@@ -1392,12 +1392,14 @@ impl VulkanRenderer {
             }
             //被举起的角色随挂点移动，原站位不能代表最终的投影位置。
             let attached = citizen.grabbed.is_some();
+            let far = prep.highlight.is_none() && !attached && distant(citizen.pose.pos, tpl.render_scale);
             for (part, &local) in tpl.parts.iter().zip(&body.parts) {
                 let mat = prep.root * local;
                 if let Some(color) = prep.highlight {
                     highlighted.push(&models.body.meshes[part.mesh], mat, color);
                 }
-                push_body(part.mesh, InstanceRaw {
+                let mesh = if far { models.body.distant[part.mesh] } else { part.mesh };
+                push_body(mesh, InstanceRaw {
                     model: mat.to_cols_array_2d(),
                     tint,
                 }, citizen.main || attached, citizen.shadow || (attached && need_shadow));

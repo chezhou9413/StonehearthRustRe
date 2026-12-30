@@ -6,6 +6,17 @@ use sh_sim::{ConstructionSite, GameWorld};
 
 const MAX_DELIVERED_GROUPS: usize = 6;
 
+//展示原图中无法落位的家具及局部坐标，便于回到原图检查。
+pub(super) fn conflicts(ui: &mut egui::Ui, world: &GameWorld, bp: &sh_assets::building_template::CompiledBlueprint) {
+    let indices = &bp.meta.fixture_conflicts;
+    ui.label(lang::trf("ui.build_designer.fixture_conflicts", &[format_args!("{}", indices.len())]));
+    for &i in indices.iter().take(8) {
+        let f = &bp.fixtures[i];
+        ui.label(format!("{} · {}", fixture_name(world, &f.uri), f.local_pos));
+    }
+    if indices.len() > 8 { ui.label("…"); }
+}
+
 //显示施工配件各阶段统计、现场已交付分组明细及单击轮看指引。
 pub(super) fn summary(ui: &mut egui::Ui, world: &GameWorld, site: &ConstructionSite) {
     if site.fixtures.is_empty() {

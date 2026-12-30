@@ -30,6 +30,7 @@ fn template_choice(state: &RunningState) -> Option<egui::Id> {
     let ui = &state.ui_state;
     (state.tool == ToolMode::PlaceTemplate).then(|| egui::Id::new((
         ui.selected_template_idx, &ui.selected_custom_template, ui.placement_rot_steps.rem_euclid(4), ui.template_sunk,
+        ui.skip_template_conflicts,
     )))
 }
 
@@ -90,6 +91,7 @@ fn restore_draft(state: &mut RunningState) -> Option<u32> {
 pub(super) fn reload_templates(state: &mut RunningState) {
     state.template_preview = None;
     let ui = &mut state.ui_state;
+    ui.skip_template_conflicts = false;
     ui.saved_templates = crate::build_editor::load_saved_templates(&state.project_root, &state.world.resources);
     ui.template_index.invalidate_saved();
     if let Some(id) = &ui.selected_custom_template

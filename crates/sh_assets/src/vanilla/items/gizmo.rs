@@ -89,6 +89,18 @@ pub struct SiegeSlot {
     pub disposable_limit: Option<usize>,
 }
 
+impl SiegeSlot {
+    //空炮座没有武器组件，仍与装填后的炮台共用放置名额。
+    pub(super) fn from_placement(data: &Value) -> Option<Self> {
+        let is_turret = match data["stonehearth:item_placement_limit"]["tag"].as_str() {
+            Some("turret") => true,
+            Some("trap") => false,
+            _ => return None,
+        };
+        Some(Self { is_turret, disposable_limit: None })
+    }
+}
+
 impl super::ItemMeta {
     //安装和建造共用名额信息，空炮座尚未拥有攻击动作。
     pub fn siege_slot(&self) -> Option<SiegeSlot> {
@@ -171,14 +183,11 @@ impl SiegeGizmoSpec {
         let components = &doc["components"];
         let data = &doc["entity_data"];
         let Some(siege) = components.get("stonehearth:siege_weapon") else { return Ok(None) };
-        let is_turret = match data["stonehearth:item_placement_limit"]["tag"].as_str() {
-            Some("turret") => true,
-            Some("trap") => false,
-            _ => return Ok(None),
-        };
+        let Some(mut slot) = SiegeSlot::from_placement(data) else { return Ok(None) };
+        let is_turret = slot.is_turret;
         let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.definition_organ_missing_unrecognized", &[format_args!("{alias}"), format_args!("{key}")]));
         //一次性炮台与陷阱各自使用物品指定的固定名额，不计入职业提供的名额。
-        let disposable_limit = match siege.get("disposable") {
+        slot.disposable_limit = match siege.get("disposable") {
             None | Some(Value::Bool(false)) => None,
             Some(Value::Bool(true)) => Some(data["stonehearth:item_placement_limit"]["default"].as_u64()
                 .and_then(|v| usize::try_from(v).ok()).ok_or_else(|| invalid("item_placement_limit.default"))?),
@@ -275,7 +284,7 @@ impl SiegeGizmoSpec {
             ammo_per_round: if stats.get("ammo_per_round").is_some() || volley.is_some() ||
                 projectile.as_ref().is_some_and(|p| p.pierce_targets > 1) { units(stats, "ammo_per_round", 1)? } else { 0 },
             work_units: units(&data["stonehearth:siege_object"], "repair_work_units", 1)?,
-            slot: SiegeSlot { is_turret, disposable_limit }, reload_base: None, projectile, range, trap_reach,
+            slot, reload_base: None, projectile, range, trap_reach,
             damage: number(stats, if is_turret { "base_ranged_damage" } else { "base_damage" })?,
             trigger, duration, cooldown: number(action, "cooldown")? / 1000.0,
             trap, hit_statuses, status_area, rig, idle, effect, spent, rotating, attachment, release_offset, volley,

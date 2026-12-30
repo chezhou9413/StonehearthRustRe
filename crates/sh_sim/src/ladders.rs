@@ -141,6 +141,37 @@ impl GameWorld {
         Some((base, height, extend_idx))
     }
 
+    //矿区没有可达工位时，只在可从地面开工的空列安排一架临时梯，保留玩家原有的木梯。
+    pub(crate) fn plan_mining_ladder(&mut self, zi: usize, region: u32, retreat: Option<(IVec3, IVec3)>) {
+        let zone = &self.mining_zones[zi];
+        let (owner, id) = (zone.owner, zone.id);
+        if region == 0 || !zone.active.is_empty() || self.standalone_ladders.iter().any(|l|
+            l.mining_zone == Some(id) && !l.teardown && l.built.contains(&false)) { return; }
+        let mut best = None;
+        let targets = retreat.map(|(cell, _)| cell).into_iter().chain(zone.destinations().iter()
+            .filter(|_| retreat.is_none()).map(|&idx| zone.cells[idx].cell));
+        for cell in targets {
+            if !crate::mining::can_dig(&self.terrain, cell) { continue; }
+            for side in crate::mining::MINE_SIDES {
+                let normal = IVec2::new(side.x, side.z);
+                let Some((base, height, None)) = self.ladder_plan(owner, cell, normal) else { continue };
+                if height <= 1 || self.topology.region_of(base) != region
+                    || self.mining_zones.iter().any(|z| z.pending_at(base - IVec3::Y).is_some())
+                    || self.farm_lookup.contains_key(&base) || self.stockpile_lookup.contains_key(&base)
+                    || self.construction_at(base) { continue; }
+                if let Some((_, exit)) = retreat
+                    && crate::pathfinder::nearby_path(&self.terrain, exit, |_, p| p != cell + IVec3::Y,
+                        |p| p == base).is_none() { continue; }
+                if best.is_none_or(|(h, _, _)| height < h) { best = Some((height, cell, normal)); }
+            }
+        }
+        if let Some((_, wall, normal)) = best
+            && let Some(ladder) = self.place_standalone_ladder(owner, wall, normal)
+            && let Some(l) = self.standalone_ladders.iter_mut().find(|l| l.id == ladder) {
+            l.mining_zone = Some(id);
+        }
+    }
+
     //延长保留已有梯节，切换为搭建时中止正在执行的拆除动作。
     pub fn place_standalone_ladder(&mut self, owner: u8, wall: IVec3, normal: IVec2) -> Option<u32> {
         let (base, height, extend_idx) = self.ladder_plan(owner, wall, normal)?;

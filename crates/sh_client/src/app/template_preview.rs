@@ -32,7 +32,7 @@ impl Target {
 
 //保留上一次可放置的表面格，转向时重新计算它在局部坐标中的偏移。
 pub(super) struct TemplatePreview {
-    key: (bool, usize, i32),
+    key: (bool, usize, i32, bool),
     bp: CompiledBlueprint,
     footprint: Result<TemplateFootprint, &'static str>,
     mesh: Option<GpuMesh>,
@@ -96,9 +96,20 @@ pub(super) fn update_preview(state: &mut RunningState, assets: &AssetDatabase) {
         state.ui_state.template_on_floor = false;
         return;
     };
-    let key = (custom, index, state.ui_state.placement_rot_steps.rem_euclid(4));
+    let skip = state.ui_state.skip_template_conflicts && !raw.meta.fixture_conflicts.is_empty();
+    let key = (custom, index, state.ui_state.placement_rot_steps.rem_euclid(4), skip);
     if state.template_preview.as_ref().is_none_or(|p| p.key != key) {
-        let bp = raw.rotated(key.2, &assets.resources);
+        let mut bp = raw.rotated(key.2, &assets.resources);
+        //旋转保留原图配件顺序，预览、占地和提交使用同一份过滤后的副本。
+        if skip {
+            let mut index = 0;
+            bp.fixtures.retain(|_| {
+                let keep = raw.meta.fixture_conflicts.binary_search(&index).is_err();
+                index += 1;
+                keep
+            });
+            bp.meta.fixture_conflicts.clear();
+        }
         let wall_only = !bp.fixtures.is_empty() && bp.voxels.is_empty() && bp.fixtures.iter().all(|f| f.wall_mounted);
         let mesh = (!bp.voxels.is_empty()).then(||
             GpuMesh::upload(&state.renderer.device, &crate::mesh::build_template_mesh(&bp), "template_preview"));

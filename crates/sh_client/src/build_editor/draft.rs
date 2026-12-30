@@ -437,6 +437,7 @@ impl BuildingDraft {
                 mod_name: lang::tr("client.build_editor.custom_templates").to_string(),
                 is_custom: true,
                 file_stem: None,
+                fixture_conflicts: Vec::new(),
             },
         };
         Some((origin_shift, bp))

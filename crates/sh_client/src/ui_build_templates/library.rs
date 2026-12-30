@@ -272,6 +272,7 @@ pub(crate) fn choose_template(state: &mut UiState, tool: &mut ToolMode, actions:
     state.selected_custom_template = preset.is_none().then_some(id);
     state.blueprint_problem = None;
     state.template_sunk = None;
+    state.skip_template_conflicts = false;
     state.template_on_floor = false;
     state.template_adjusted = false;
     actions.clear_selection = true;

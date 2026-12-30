@@ -20,6 +20,19 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 局内按 **F8** 可附上无界面的场景截图，主菜单和 Esc 菜单也有反馈入口。填写描述及 QQ 号或邮箱，检查图片、视频后提交。在「我的反馈」中查看处理状态和开发者备注。公开内容和私有诊断材料的范围见[反馈说明](docs/Install-zh-CN.md#问题反馈)。
 
+### 试玩版 0.1.27 · 矿区协作、蓝图放置与模组接口 14
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.27/StonehearthRustRe-0.1.27-win64-Setup.exe) · [六模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.27/StonehearthRustRe-0.1.27-Mods-Plus-DragonRider-win64.zip)
+
+升级前请备份 `saves`。存档格式仍为 15，联机协议仍为 47。房主、客户端和独立服务端请一起升级。**已安装 0.1.26 六模组整合包的玩家无需重新下载。**
+
+- 同一矿区取消了原先的 4 人上限。矿工可以在不同位置同时开挖，找不到能下镐的位置时会尝试搭临时梯。
+- 导入建筑蓝图时，放不下的落地家具会在同层寻找空位。悬停「跳过冲突」可查看剩余冲突，点击后只在本次放置时略过这些家具。
+- 工坊可直接切换到其他在岗工匠的配方页。修正铁砧、锻炉等工位的朝向和铁门的位置，修复 ACE 和萤火虫氏族部分特效加载失败的问题。
+- 减少农田派工和仓储选位的重复计算，简化远处树木、农田和居民的绘制。
+- 反馈中心支持把蓝图、压缩包或视频拖到右栏，仅供开发者查看。左栏图片和视频仍会公开。
+- [模组接口 14](ModSDK/API14.md) 支持按模拟步执行回调、查询地形和骑乘路线。模组可设置动画采样率和远程武器每次齐射的弹数。
+
 ### 试玩版 0.1.26 · 反馈中心、工坊队列与模组接口 13
 
 [Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.26/StonehearthRustRe-0.1.26-win64-Setup.exe) · [六模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.26/StonehearthRustRe-0.1.26-Mods-Plus-DragonRider-win64.zip)

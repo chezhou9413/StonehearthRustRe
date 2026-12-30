@@ -7,6 +7,17 @@ use super::*;
 use crate::audio::SfxKind;
 use crate::ui_build::WallHint;
 
+pub(super) const WALL_KEYS: [&str; 4] = [
+    "ui.build_designer.north", "ui.build_designer.east", "ui.build_designer.south", "ui.build_designer.west",
+];
+
+//墙段和墙块共用同一个切换顺序，自动朝向从北开始。
+pub(super) fn next_wall(normal: Option<IVec3>) -> IVec3 {
+    let normals = BlockKind::WALL_NORMALS;
+    let index = normals.iter().position(|&n| Some(n) == normal);
+    normals[index.map_or(0, |i| (i + 1) % normals.len())]
+}
+
 //三个单选项共用一份方块材质。只有选中墙块时才可以依次切换四个朝向。
 pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase,
                    state: &mut UiState, selected: Option<BlockKind>, actions: &mut UiActions, bounds: Rect) {
@@ -44,14 +55,13 @@ pub(super) fn draw(layout: &Layout, ctx: &Context, tex: &mut UiTextures, assets:
             });
         }
         if let BlockKind::Wall(n) = kind {
-            let direction = match n {
-                IVec3::NEG_Z => lang::tr("ui.build_designer.north"), IVec3::NEG_X => lang::tr("ui.build_designer.east"), IVec3::Z => lang::tr("ui.build_designer.south"), _ => lang::tr("ui.build_designer.west"),
-            };
+            let index = BlockKind::WALL_NORMALS.iter().position(|&normal| normal == n).unwrap();
+            let direction = lang::tr(WALL_KEYS[index]);
             skin::region(ui, rect(124.0, 74.0, 154.0), |ui| {
                 let cycle = paper_btn(ui, &lang::trf("ui.build_designer.face_wall_toggle", &[format_args!("{direction}")]), false, vec2(154.0, 28.0))
                     .on_hover_text(lang::tr("ui.build_designer.determine_which_side_wall_hide"));
                 if layout.triggered(cycle, BuildKey::CycleWall) {
-                    next = BlockKind::Wall(IVec3::new(n.z, 0, -n.x));
+                    next = BlockKind::Wall(next_wall(Some(n)));
                 }
             });
         }

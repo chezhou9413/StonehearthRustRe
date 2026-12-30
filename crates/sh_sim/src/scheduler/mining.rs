@@ -118,7 +118,8 @@ fn clear_exit(world: &mut GameWorld, worker: usize, zone_id: u32, cell: IVec3) -
         && MINE_SIDES.iter().all(|d| !t.is_walkable(top.x + d.x, top.y + 1, top.z + d.z)) {
         return true;
     }
-    let Some(zone) = world.mining_zones.iter().find(|z| z.id == zone_id) else { return false };
+    let Some(zi) = world.mining_zones.iter().position(|z| z.id == zone_id) else { return false };
+    let zone = &world.mining_zones[zi];
     let (min, max) = (zone.min, zone.max);
     let outside = |p: IVec3| p.x < min.x || p.z < min.z || p.x > max.x || p.z > max.z;
     let nearby = |p: IVec3| p.y >= min.y - 2 && p.y <= max.y + 3;
@@ -129,12 +130,23 @@ fn clear_exit(world: &mut GameWorld, worker: usize, zone_id: u32, cell: IVec3) -
         //原本就与出口隔绝的地下层不依赖此格，不阻止其他楼层施工。
         let Some(mut path) = crate::pathfinder::nearby_path(t, start, |_, p| nearby(p), outside) else { continue };
         if i == worker {
-            //沿退路跨过待挖格，从出口一侧落镐。没有能挥镐的位置时到出口再选目标。
-            if let Some(cross) = path.iter().position(|&p| p == top)
-                && let Some(stand) = path.iter().rposition(|&p| stand_free(zone, p) && world.can_mine_from(cell, p))
-                && stand > cross {
-                path.truncate(stand + 1);
-            }
+            //沿出口侧寻找能挥镐的位置，允许从最短退路绕到侧面的梯子或平台。
+            let exit = *path.last().unwrap();
+            let goals = world.mining_stand_goals(cell);
+            let Some(mut turn) = crate::pathfinder::nearby_path(t, exit,
+                |_, p| p != top && nearby(p) && p.x >= min.x - 2 && p.x <= max.x + 2
+                    && p.z >= min.z - 2 && p.z <= max.z + 2,
+                |p| stand_free(zone, p) && goals.contains(&p)) else {
+                //先把矿工撤到安全侧，再从这一侧补梯，避免反复派回同一处断头路。
+                let region = world.topology.region_of(exit);
+                super::interrupt_citizen_task(world, i, false);
+                world.citizens[i].path = path.into();
+                world.citizens[i].task = CitizenTask::MoveTo;
+                world.plan_mining_ladder(zi, region, Some((cell, exit)));
+                return false;
+            };
+            if turn.first() == Some(&exit) { turn.remove(0); }
+            path.extend(turn);
             world.citizens[i].path = path.into();
         } else if matches!(c.task, CitizenTask::MineWork { .. } | CitizenTask::Idle) && c.path.is_empty() {
             super::interrupt_citizen_task(world, i, false);
@@ -203,11 +215,11 @@ impl MineSearch {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::pick"));
         let region = world.topology.region_of(start);
         if region == 0 { return None; }
-        let rules = world.resources.construction_rules();
         let heights = world.mine_heights();
         let mut best = None;
         let mut rank = (i32::MAX, Reverse(i32::MIN), usize::MAX, usize::MAX);
         for zi in 0..world.mining_zones.len() {
+            let rules = world.resources.construction_rules();
             let zone = &mut world.mining_zones[zi];
             if zone.owner != owner || zone.paused || zone.active.len() >= zone.worker_limit(rules)
                 || zone.exposed_indices.is_empty() || self.unavailable.contains(&(zi, region)) { continue; }
@@ -217,6 +229,7 @@ impl MineSearch {
                 best = Some((zi, idx, vec![start]));
                 break;
             }
+            let mut needs_ladder = zone.active.is_empty();
             for &idx in zone.destinations() {
                 let cell = zone.cells[idx].cell;
                 //四根邻柱到工人的最短直线距离只作剪枝，最终以可达站位排序。
@@ -224,7 +237,11 @@ impl MineSearch {
                 let (x, z) = (delta.x.abs(), delta.z.abs());
                 let dy = delta.y - delta.y.clamp(*heights.start(), *heights.end());
                 let lower = (x.max(z) - 1).pow(2) + x.min(z).pow(2) + dy * dy;
-                if (lower, Reverse(cell.y), zi, idx) >= rank || !available(world, zone, cell) { continue; }
+                if (lower, Reverse(cell.y), zi, idx) >= rank { continue; }
+                if !available(world, zone, cell) {
+                    needs_ladder = false;
+                    continue;
+                }
                 let mut goals = world.mining_stand_goals(cell);
                 goals.retain(|&p| stand_free(zone, p) && world.topology.region_of(p) == region);
                 let Some(distance) = goals.iter().map(|&p| (p - start).length_squared()).min() else { continue };
@@ -234,7 +251,11 @@ impl MineSearch {
                     best = Some((zi, idx, goals));
                 }
             }
-            if best.is_none() { self.unavailable.push((zi, region)); }
+            if best.is_none() {
+                self.unavailable.push((zi, region));
+                //冷却或等待另一名矿工不表示工位缺梯。
+                if needs_ladder { world.plan_mining_ladder(zi, region, None); }
+            }
         }
         let (zi, idx, goals) = best?;
         let zone = &mut world.mining_zones[zi];

@@ -36,7 +36,7 @@ pub struct MiningZone {
     #[serde(skip)]
     pub(crate) frontier_slots: Vec<usize>,
     #[serde(skip)]
-    pub(crate) active: Vec<usize>,
+    pub(crate) active: crate::pathfinder::FastMap<IVec2, usize>,
     #[serde(skip)]
     faces: faces::WorkFaces,
 }
@@ -56,11 +56,10 @@ impl MiningZone {
         Self::face_limit(self.max - self.min + IVec3::ONE, rules)
     }
 
-    //按挖掘单元的水平面积分配矿工，竖井加深不会增加可同时站人的位置。
+    //每根承重列允许一人作业。核心包不设人数上限，模组可以指定正数限额。
     fn face_limit(size: IVec3, rules: &sh_assets::vanilla::construction::ConstructionRules) -> usize {
-        let width = rules.mine_cell_width as usize;
-        let faces = (size.x as usize).div_ceil(width) * (size.z as usize).div_ceil(width);
-        rules.miners_per_zone.min(faces)
+        let columns = size.x as usize * size.z as usize;
+        if rules.miners_per_zone == 0 { columns } else { columns.min(rules.miners_per_zone) }
     }
 
     //只拷贝开挖状态和预约，矿区的反向索引在地图就绪后重建。
@@ -68,7 +67,7 @@ impl MiningZone {
         Self {
             owner: self.owner, id: self.id, min: self.min, max: self.max, is_tunnel: self.is_tunnel, paused: self.paused,
             cells: self.cells.clone(), exposed_indices: Vec::new(),
-            index: HashMap::new(), remaining: 0, frontier_slots: Vec::new(), active: Vec::new(), faces: Default::default(),
+            index: HashMap::new(), remaining: 0, frontier_slots: Vec::new(), active: Default::default(), faces: Default::default(),
         }
     }
 
@@ -118,7 +117,7 @@ impl MiningZone {
                 continue;
             }
             self.remaining += 1;
-            if mc.reserved_by.is_some() { self.active.push(i); }
+            if mc.reserved_by.is_some() { self.active.insert(IVec2::new(mc.cell.x, mc.cell.z), i); }
             if SIDES.iter().any(|&d| {
                 let p = mc.cell + d;
                 terrain.in_bounds(p.x, p.y, p.z) && !terrain.get(p.x, p.y, p.z).is_solid()
@@ -129,18 +128,16 @@ impl MiningZone {
         }
     }
 
-    //两个目标的承重列只要同列就会相交，只需检查正在施工的几格。
+    //按水平坐标查询承重列，不随矿工人数重复遍历。
     pub(crate) fn column_free(&self, cell: IVec3) -> bool {
-        self.active.iter().all(|&i| {
-            let other = self.cells[i].cell;
-            other.x != cell.x || other.z != cell.z
-        })
+        !self.active.contains_key(&IVec2::new(cell.x, cell.z))
     }
 
     //预约以格为单位保存，整列互斥只在当前矿区内生效。
     pub(crate) fn reserve(&mut self, idx: usize, cid: u32) -> IVec3 {
         self.cells[idx].reserved_by = Some(cid);
-        self.active.push(idx);
+        let p = self.cells[idx].cell;
+        self.active.insert(IVec2::new(p.x, p.z), idx);
         self.faces.invalidate();
         self.cells[idx].cell
     }
@@ -148,7 +145,9 @@ impl MiningZone {
     //中断和开挖都会归还整列的工作许可。
     pub(crate) fn release(&mut self, idx: usize) {
         self.cells[idx].reserved_by = None;
-        self.active.retain(|&i| i != idx);
+        let p = self.cells[idx].cell;
+        let column = IVec2::new(p.x, p.z);
+        if self.active.get(&column) == Some(&idx) { self.active.remove(&column); }
         self.faces.invalidate();
     }
 

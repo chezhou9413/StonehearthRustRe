@@ -90,7 +90,15 @@ pub(crate) fn equipment_parts<'a>(world: &'a GameWorld, c: &Citizen, rig: Citize
     let race = c.race;
     let locked = c.gear.offhand_locked();
     let deployed = c.pavise(world).is_some();
-    let tool = c.held_tool.and_then(|t| c.kit_tool(world, t)).and_then(|item| variant(&item.models, race, female));
+    //研钵占用饰品槽，但使用手持模型坐标，只有研磨时才显示整套工具。
+    let pestle = c.attachments(world, GearSlot::Accessory).and_then(|kit| kit.pestle.as_deref());
+    let grinding = pestle.filter(|_| anim == AnimState::HerbalistGrind && !carrying
+        && c.held_tool == Some(HeldTool::Pestle)).and_then(|p| {
+        let mortar = models_for(world, c, GearSlot::Accessory)?;
+        Some([(variant(mortar, race, female)?, 0, "offHand"), (variant(p, race, female)?, 0, "mainHand")])
+    });
+    let tool = c.held_tool.filter(|_| grinding.is_none()).and_then(|t| c.kit_tool(world, t))
+        .and_then(|item| variant(&item.models, race, female));
     [
         (GearSlot::MainHand, 0, "mainHand"),
         (GearSlot::LeftArm, 0, "leftArm"),
@@ -103,9 +111,11 @@ pub(crate) fn equipment_parts<'a>(world: &'a GameWorld, c: &Citizen, rig: Citize
         if deployed { (GearSlot::Pavise, 0, "pavise") } else { (GearSlot::Pavise, rig.equip_torso_mode(), "torso") },
     ].map(|(slot, mode, bone)| {
         if !armed && matches!(slot, GearSlot::MainHand | GearSlot::LeftArm) { return None; }
+        if slot == GearSlot::Accessory && pestle.is_some() { return None; }
         if slots & slot.bit() == 0 && c.gear.slot(slot).is_none() { return None; }
         if slot == GearSlot::LeftArm && locked { return None; }
         let model = variant(models_for(world, c, slot)?, race, female)?;
         Some((model, mode, bone))
     }).into_iter().flatten().chain(tool.map(|model| (model, 0, "mainHand")))
+        .chain(grinding.into_iter().flatten())
 }

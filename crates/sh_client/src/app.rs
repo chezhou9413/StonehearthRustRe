@@ -146,6 +146,7 @@ struct RunningState {
     renderer: VulkanRenderer,
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
+    ime_composing: bool,
     ui_textures: UiTextures,
     game_cursors: cursors::GameCursors,
     ui_state: UiState,
@@ -285,6 +286,7 @@ impl GameApp {
             renderer,
             egui_ctx,
             egui_winit,
+            ime_composing: false,
             ui_textures,
             game_cursors,
             ui_state,
@@ -477,7 +479,7 @@ impl ApplicationHandler for GameApp {
         if matches!(event, WindowEvent::RedrawRequested) && state.background_tick() {
             return;
         }
-        if state.walk_event(&event) { return; }
+        if state.ime_consumes_key(&event) || state.walk_event(&event) { return; }
         if state.mod_job.is_some() {
             match event {
                 WindowEvent::RedrawRequested => loading::reload(state, assets),
@@ -2091,7 +2093,10 @@ fn tick_and_render(
     }
     let cursor_icon = full_output.platform_output.cursor_icon;
     //搜索框先绘制、物品卡后选中时，不把已失焦的输入法请求再传给窗口。
-    if !state.editing_text() { full_output.platform_output.ime = None; }
+    if !state.editing_text() {
+        full_output.platform_output.ime = None;
+        state.ime_composing = false;
+    }
     state
         .egui_winit
         .handle_platform_output(&state.window, std::mem::take(&mut full_output.platform_output));

@@ -9,6 +9,8 @@ use super::{GpuMesh, ModelCache, harvest_bucket};
 pub(super) struct Landscape {
     key: Option<(BiomeKind, Season)>,
     meshes: Vec<Option<Arc<GpuMesh>>>,
+    far_trees: HashMap<String, Arc<GpuMesh>>,
+    distant: Vec<Option<Arc<GpuMesh>>>,
     previous: Vec<usize>,
     surfaces: HashMap<String, Arc<[Vec3]>>,
     batches: Vec<Option<Arc<[Vec3]>>>,
@@ -23,6 +25,7 @@ impl Landscape {
     //切换地图前也保留各基础批次，供鼠标命中查询。
     pub(super) fn new(count: usize) -> Self {
         Self { surfaces: HashMap::new(), batches: vec![None; count], key: None, meshes: vec![None; count], previous: (0..count).collect(),
+            far_trees: HashMap::new(), distant: vec![None; count],
             revision: 0, threshold: u32::MAX, seed: 0, progress: 0.0, colors: [[0.0; 4]; 6] }
     }
 
@@ -122,6 +125,7 @@ impl ModelCache {
         //分帧预备两季模型。整批就绪后再切换，避免逐棵更新时反复重建空间索引。
         let mut budget = 4;
         let mut meshes = vec![None; self.harvest_models.len()];
+        let mut distant = vec![None; self.harvest_models.len()];
         let mut batches = vec![None; self.harvest_models.len()];
         let mut previous_indices = Vec::with_capacity(self.harvest_models.len());
         for i in 0..self.harvest_models.len() {
@@ -142,9 +146,11 @@ impl ModelCache {
             }
             batches[i] = current.and_then(|p| self.landscape.surfaces.get(p).cloned());
             meshes[i] = current.and_then(|p| self.entity_meshes[p].clone());
+            distant[i] = current.and_then(|p| self.landscape.far_trees.get(p).cloned());
             if previous != current && let Some(mesh) = previous.and_then(|p| self.entity_meshes[p].clone()) {
                 previous_indices.push(meshes.len());
                 meshes.push(Some(mesh));
+                distant.push(previous.and_then(|p| self.landscape.far_trees.get(p).cloned()));
                 batches.push(previous.and_then(|p| self.landscape.surfaces.get(p).cloned()));
             } else {
                 previous_indices.push(i);
@@ -153,6 +159,7 @@ impl ModelCache {
         self.landscape.key = Some((biome, season));
         self.landscape.revision = self.landscape.revision.wrapping_add(1);
         self.landscape.meshes = meshes;
+        self.landscape.distant = distant;
         self.landscape.batches = batches;
         self.landscape.previous = previous_indices;
     }
@@ -183,6 +190,9 @@ impl ModelCache {
         cells.dedup();
         let points: Arc<[Vec3]> = cells.into_iter().map(|p| glam::IVec3::from(p).as_vec3() * 0.5).collect();
         self.landscape.surfaces.insert(path.into(), points);
+        if let Some(far) = super::distant_mesh(device, &data, data.indices.len(), path) {
+            self.landscape.far_trees.insert(path.into(), Arc::new(far));
+        }
         self.entity_meshes.entry(path.into()).or_insert_with(|| Some(Arc::new(GpuMesh::upload(device, &data, path))));
     }
 
@@ -211,6 +221,11 @@ impl ModelCache {
 
     //批次包含所有有可见差异的上季模型。
     pub fn harvest_batch_count(&self) -> usize { self.landscape.meshes.len() }
+
+    //季节混合先决定树种和色板，再按距离选择对应网格。
+    pub fn distant_tree(&self, index: usize) -> Option<&GpuMesh> {
+        self.landscape.distant[index].as_deref()
+    }
 
     //可见植株每帧只做整数索引与切换时点比较。
     pub fn harvest_batch(&self, node: &HarvestNode) -> usize { self.landscape.batch(node) }

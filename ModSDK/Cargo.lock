@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "api13_probe"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "sh_mod_api",
 ]
@@ -83,21 +83,21 @@ dependencies = [
 
 [[package]]
 name = "sh_banter"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_caves"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_dragon_call"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "serde_json",
  "sh_mod_api",
@@ -105,14 +105,14 @@ dependencies = [
 
 [[package]]
 name = "sh_gunner"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "sh_mod_api",
 ]
 
 [[package]]
 name = "sh_inspector"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "serde_json",
  "sh_mod_api",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "sh_mod_api"
-version = "0.1.26"
+version = "0.1.27"
 
 [[package]]
 name = "syn"

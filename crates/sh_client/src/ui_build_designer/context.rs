@@ -137,13 +137,12 @@ pub(super) fn draw(
             }
         });
         if let Some(current) = facing {
-            use glam::IVec3;
+            use sh_assets::building_template::BlockKind;
             ui.horizontal(|ui| {
                 ui.colored_label(PAPER_BORDER, lang::tr("ui.build_designer.wall_facing"));
-                let directions = [(None, "ui.build_designer.wall_auto"), (Some(IVec3::NEG_Z), "ui.build_designer.north"),
-                    (Some(IVec3::NEG_X), "ui.build_designer.east"), (Some(IVec3::Z), "ui.build_designer.south"),
-                    (Some(IVec3::X), "ui.build_designer.west")];
-                let next = current.map_or(IVec3::NEG_Z, |n| IVec3::new(n.z, 0, -n.x));
+                let directions = std::iter::once((None, "ui.build_designer.wall_auto"))
+                    .chain(BlockKind::WALL_NORMALS.map(Some).into_iter().zip(blocks::WALL_KEYS));
+                let next = blocks::next_wall(current);
                 for (value, key) in directions {
                     let button = paper_btn(ui, lang::tr(key), current == value, Vec2::new(53.0, 24.0))
                         .on_hover_text(lang::tr("ui.build_designer.determine_which_side_wall_hide"));

@@ -269,7 +269,9 @@ pub(crate) fn advance(world: &mut GameWorld, i: usize, dt: f32, budget: &mut usi
         FarmWorkKind::Till => {
             world.clear_surface_grass_to_dirt(cell);
             let plot = &mut world.farm_plots[plot_idx];
-            plot.state = if plot.is_furrow { FarmPlotState::TilledFurrow } else { FarmPlotState::TilledEmpty };
+            let next = if plot.is_furrow { FarmPlotState::TilledFurrow } else { FarmPlotState::TilledEmpty };
+            world.crop_growth.replace(plot_idx, plot.state, next);
+            plot.state = next;
             if !plot.is_furrow { world.farm_requests[owner as usize] = true; }
             world.events.push(SimEvent::FarmSoilTilled { pos });
         }

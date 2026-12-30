@@ -124,9 +124,9 @@ impl GameWorld {
     ) -> bool {
         let feet = self.combat_target_position(target, truce, self.citizens[i].pos);
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.archers_need_career_watch").constants.archery;
-        let (end, release) = if let ProjectileKind::Weapon(id) = launch.kind {
+        let (end, release, volley) = if let ProjectileKind::Weapon(id) = launch.kind {
             let weapon = &rules.weapons[&id];
-            (weapon.clip.end, &weapon.release)
+            (weapon.clip.end, &weapon.release, weapon.volley)
         } else {
             let action = match self.citizens[i].anim_state {
                 AnimState::BowShot => &rules.normal,
@@ -134,7 +134,7 @@ impl GameWorld {
                 AnimState::BowDouble => &rules.double,
                 _ => return false,
             };
-            (action.clip.end, &action.release)
+            (action.clip.end, &action.release, 1)
         };
         let speed = self.citizens[i].melee.action_speed.unwrap_or(1.0);
         self.citizens[i].anim_time = end - self.citizens[i].attack_cd * speed;
@@ -163,13 +163,16 @@ impl GameWorld {
             if rules.armor_per_body > 0. {
                 rules.armor_bonus += rules.armor_per_body * f32::from(c.condition_body(&self.resources));
             }
-            launched.push(CombatProjectile {
-                id: flight::launch(&mut self.next_entity_id, &mut self.events, from, launched_at),
-                launched_at,
-                pos: from.to_array(), vel, defense,
-                target, target_height: launch.height, kind, attack: ProjectileAttack::Archer,
-                shooter_id: c.id, rules, pierced: Vec::new(),
-            });
+            //一次出手只播放一次动作和声音，每支箭独立处理格挡、穿透与命中。
+            for _ in 0..volley {
+                launched.push(CombatProjectile {
+                    id: flight::launch(&mut self.next_entity_id, &mut self.events, from, launched_at),
+                    launched_at,
+                    pos: from.to_array(), vel, defense,
+                    target, target_height: launch.height, kind, attack: ProjectileAttack::Archer,
+                    shooter_id: c.id, rules, pierced: Vec::new(),
+                });
+            }
         }
         c.attack_cd > 0.0
     }

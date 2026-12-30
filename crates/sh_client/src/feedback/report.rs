@@ -157,7 +157,7 @@ impl Read for Body {
 pub(super) struct Upload {
     pub report: Report,
     pub frame: Option<Arc<[u8]>>,
-    pub media: Vec<PathBuf>,
+    pub attachments: Vec<materials::Attachment>,
     pub diagnostics: Vec<(&'static str, PathBuf)>,
     pub save: Option<Save>,
     pub progress: Arc<AtomicUsize>,
@@ -174,27 +174,31 @@ impl Upload {
         let mut body = Body { chunks:Default::default(), total:0, sent:0, progress:self.progress };
         body.text(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"report\"\r\n\r\n{}", serde_json::to_string(&r)?));
         let mut size = 0;
-        let mut add = |key: &str, n: u64, stream: Box<dyn Read>| -> Result<(), String> {
+        let mut add = |key: &str, name: &str, n: u64, stream: Box<dyn Read>| -> Result<(), String> {
             size += n;
             if size > 200*MIB || (key == "image" && n > 15*MIB) { return Err(tr("ui.feedback.large").into()); }
-            body.text(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"; filename=\"{key}\"\r\nContent-Type: application/octet-stream\r\n\r\n"));
+            body.text(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"));
             body.total += n;
             body.chunks.push_back(Box::new(stream.take(n)));
             Ok(())
         };
-        if !r.log.is_empty() { add("log", r.log.len() as u64, Box::new(Cursor::new(r.log.into_bytes())))?; }
-        add("mods", r.mods.len() as u64, Box::new(Cursor::new(r.mods)))?;
-        if let Some(frame) = self.frame { add("image", frame.len() as u64, Box::new(Cursor::new(frame)))?; }
-        for p in self.media {
-            let (kind,n) = materials::media(&p)?;
-            add(kind,n,Box::new(File::open(&p)?))?;
+        if !r.log.is_empty() { add("log", "log", r.log.len() as u64, Box::new(Cursor::new(r.log.into_bytes())))?; }
+        add("mods", "mods", r.mods.len() as u64, Box::new(Cursor::new(r.mods)))?;
+        if let Some(frame) = self.frame { add("image", "image", frame.len() as u64, Box::new(Cursor::new(frame)))?; }
+        for file in self.attachments {
+            if materials::metadata(&file.path)?.len() != file.size { return Err(tr("ui.feedback.changed_file").into()); }
+            //私密文件只发送基本文件名，公开媒体保持匿名。
+            let name = if file.kind == "file" {
+                file.path.file_name().unwrap().to_string_lossy().replace(['\r', '\n', '"', '\\'], "_")
+            } else { file.kind.to_owned() };
+            add(file.kind, &name, file.size, Box::new(File::open(file.path)?))?;
         }
         for (key,p) in self.diagnostics {
-            add(key, materials::metadata(&p)?.len(), Box::new(File::open(&p)?))?;
+            add(key, key, materials::metadata(&p)?.len(), Box::new(File::open(&p)?))?;
         }
         if let Some(save) = self.save {
             let zip = save.pack()?;
-            add("save", zip.metadata()?.len(), Box::new(zip))?;
+            add("save", "save", zip.metadata()?.len(), Box::new(zip))?;
         }
         body.text(format!("\r\n--{boundary}--\r\n"));
         let mut result = agent().post(format!("{SITE}/api/upload"))

@@ -912,8 +912,7 @@ pub fn draw_original_unit_frame(
                     format_args!("{}", mz.min.y), format_args!("{}", mz.max.y), format_args!("{}", mz.max.y - mz.min.y + 1)]),
                 if mz.paused { lang::tr("ui.hud.paused_undrilled").to_owned() }
                 else if mz.exposed_indices.is_empty() { lang::tr("ui.hud.s_job_opening_we_need").to_owned() }
-                else { lang::trf("ui.hud.number_extractives", &[format_args!("{}", mz.miners()),
-                    format_args!("{}", world.resources.construction_rules().miners_per_zone)]) },
+                else { lang::trf("ui.hud.number_extractives", &[format_args!("{}", mz.miners())]) },
                 None,
                 2,
             )

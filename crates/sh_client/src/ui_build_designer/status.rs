@@ -83,6 +83,8 @@ pub(super) fn draw(
     let template = if *tool == ToolMode::PlaceTemplate {
         state.selected_blueprint(assets).map(|(_, _, bp)| bp)
     } else { None };
+    let conflicts = template.map_or(&[][..], |bp| bp.meta.fixture_conflicts.as_slice());
+    let has_conflicts = !conflicts.is_empty();
 
     //收起明细时只计件数。展开后按品种合并，零号列是普通或未限定品质的需求。
     let expanded = panels.costs;
@@ -111,7 +113,8 @@ pub(super) fn draw(
             &showing.fixtures
         };
         let mut pending = 0;
-        for f in fixtures {
+        for (index, f) in fixtures.iter().enumerate() {
+            if state.skip_template_conflicts && conflicts.binary_search(&index).is_ok() { continue; }
             if remodel.is_some_and(|(_, r)| r.installed.get(&f.local_pos) == Some(&f.uri)) { continue; }
             pending += 1;
             if expanded {
@@ -166,7 +169,7 @@ pub(super) fn draw(
         let block = |x, y, w, h| Rect::from_min_size(r.min + egui::vec2(x, y), Vec2::new(w, h));
         //蓝图和开工操作并排，左侧两行留给名称和当前施工状态。
         let plan = block(181.0, 11.0, 97.0, 32.0);
-        let paired = can_plan || can_edit.is_some();
+        let paired = can_plan || can_edit.is_some() || has_conflicts;
         let name = block(24.0, 5.0, if paired { 152.0 } else { 252.0 }, 27.0);
         if let Some(site) = selected_site.filter(|s| s.owner != owner || s.phase == ConstructionPhase::Demolishing) {
             state.custom_build.name_edit = None;
@@ -357,6 +360,19 @@ pub(super) fn draw(
                     }
                 });
             }
+        } else if has_conflicts {
+            skin::region(ui, plan, |ui| {
+                let skip = state.skip_template_conflicts;
+                let (icon, label) = if skip { (ToolIcon::Undo, lang::tr("ui.build_designer.restore_fixtures")) }
+                    else { (ToolIcon::Clear, lang::tr("ui.build_designer.skip_conflicts")) };
+                if icon.labeled(ui, tex, label, skip, plan.size()).on_hover_ui(|ui| {
+                    if let Some((_, _, bp)) = state.selected_blueprint(assets) { fixtures::conflicts(ui, world, bp); }
+                }).clicked() {
+                    state.skip_template_conflicts = !skip;
+                    actions.clicked_ui = true;
+                    actions.sfx.push(crate::audio::SfxKind::BuildButton);
+                }
+            });
         } else if can_plan {
             skin::region(ui, plan, |ui| {
                 if ToolIcon::Templates.labeled(ui, tex, lang::tr("ui.build_designer.place_blueprints"), false, plan.size())

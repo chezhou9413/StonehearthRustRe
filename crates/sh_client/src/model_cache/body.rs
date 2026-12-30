@@ -84,6 +84,7 @@ pub(crate) struct BodyMeshes {
     indices: HashMap<([u32; 3], Vec<QbMatrix>), usize>,
     silhouettes: HashMap<([u32; 3], Vec<ShadowLayer>), usize>,
     pub shadow_mesh: Vec<usize>,
+    pub distant: Vec<usize>,
     pub meshes: Vec<GpuMesh>,
 }
 
@@ -130,6 +131,14 @@ impl BodyMeshes {
                 let shadow = *self.silhouettes.entry((key.0, layers)).or_insert(id);
                 self.shadow_mesh.push(shadow);
                 self.meshes.push(GpuMesh::upload(device, &data, &bone_name));
+                self.distant.push(id);
+                if let Some(far) = super::distant_mesh(device, &data, data.indices.len(), &bone_name) {
+                    let lod = self.meshes.len();
+                    self.distant[id] = lod;
+                    self.distant.push(lod);
+                    self.shadow_mesh.push(self.distant[shadow]);
+                    self.meshes.push(far);
+                }
                 self.indices.insert(key, id);
                 id
             };

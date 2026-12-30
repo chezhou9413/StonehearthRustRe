@@ -78,7 +78,7 @@ impl RunningState {
                 marks.door_facing(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, f.rotation_deg, invalid);
                 continue;
             }
-            let arrow = if spec.workshop.as_ref().is_some_and(|w| w.work_from_back) { f.rotation_deg + 180 } else { f.rotation_deg };
+            let arrow = f.rotation_deg + spec.workshop.as_ref().map_or(0, |w| w.placement_arrow_degrees);
             marks.fixture_footprint(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, arrow, invalid);
             let paint = if invalid { Paint::new([255, 0, 0], 128, 128, 0.0) }
                 else if selected.contains(&i) { Paint::new([255, 255, 0], 16, 128, 0.0) }

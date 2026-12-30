@@ -35,6 +35,7 @@ pub struct Attachments {
     pub pick: Option<Box<WorkTool>>,
     pub axe: Option<Box<WorkTool>>,
     pub shovel: Option<Box<WorkTool>>,
+    pub pestle: Option<Box<EquipmentModels>>,
     pub pavise: Option<Box<Pavise>>,
 }
 
@@ -55,6 +56,9 @@ impl Attachments {
                 ..Default::default()
             }))
         };
+        if let Some(uri) = piece["pestle"].as_str() {
+            parts.pestle = Some(models(uri, &registry.load_merged_json(vfs, uri)?)?);
+        }
         for (uri, enabled) in piece["additional_equipment"].as_object().into_iter().flatten() {
             if enabled != true { continue; }
             let doc = registry.load_merged_json(vfs, uri)?;

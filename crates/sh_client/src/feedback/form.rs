@@ -17,6 +17,11 @@ impl Feedback {
     //左栏编辑报告和公开附件，右栏核对联系方式与诊断资料。
     pub(super) fn form(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, source: &Source) {
         ui.columns(2, |cols| {
+            if cols[0].is_enabled() {
+                let dropped = cols[0].input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+                let public = cols[0].rect_contains_pointer(cols[0].max_rect());
+                self.attach(dropped, !public);
+            }
             section(&mut cols[0], "ui.feedback.public", Color32::from_rgb(255, 213, 102), |ui| {
                 self.details(ui, tex, assets, source.playing);
             });
@@ -58,10 +63,10 @@ impl Feedback {
         ui.horizontal_wrapped(|ui| {
             #[cfg(windows)]
             if skin_button(ui, tex, assets, tr("ui.feedback.add"), vec2(162., 37.), false).clicked() {
-                self.picker = Some(thread::spawn(materials::choose));
+                self.picker = Some(thread::spawn(|| materials::choose(false).map(|paths| (paths, false))));
             }
             if playing {
-                ui.add_enabled_ui(self.media.len() < 12, |ui| {
+                ui.add_enabled_ui(self.attachments.len() < 12, |ui| {
                     if skin_button(ui, tex, assets, tr("ui.feedback.frame"), vec2(159., 37.), false).clicked() {
                         self.capture = true;
                     }
@@ -69,10 +74,6 @@ impl Feedback {
             }
             ui.small(tr("ui.feedback.drag"));
         });
-        if ui.is_enabled() {
-            let dropped = ui.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-            self.attach(dropped);
-        }
         self.media(ui, true);
         ui.small(tr("ui.feedback.formats"));
     }
@@ -94,9 +95,19 @@ impl Feedback {
                 }
             });
         });
-        ui.add(TextEdit::singleline(&mut self.preset.contact).desired_width(f32::INFINITY)
-            .margin(9).char_limit(254).hint_text(tr("ui.feedback.contact_hint")));
+        //录制复现步骤时，避免把记住的联系方式一同录入公开视频。
+        let contact_id = ui.make_persistent_id("feedback_contact");
+        let editing = ui.memory(|m| m.has_focus(contact_id));
+        ui.add(TextEdit::singleline(&mut self.preset.contact).id(contact_id).password(!editing)
+            .desired_width(f32::INFINITY).margin(9).char_limit(254).hint_text(tr("ui.feedback.contact_hint")));
         ui.small(tr("ui.feedback.remember"));
+        ui.separator();
+        #[cfg(windows)]
+        if skin_button(ui, tex, assets, tr("ui.feedback.add_file"), vec2(186., 37.), false).clicked() {
+            self.picker = Some(thread::spawn(|| materials::choose(true).map(|paths| (paths, true))));
+        }
+        ui.small(tr("ui.feedback.private_files"));
+        self.file_list(ui, true, true);
         ui.separator();
         ui.label(tr("ui.feedback.auto"));
         if self.preset.kind == Kind::Performance { self.reports(ui, tex, assets); }
@@ -152,11 +163,20 @@ impl Feedback {
             });
             if remove { self.frame=None; self.nonce=None; }
         }
-        self.media.retain(|path|{
+        self.file_list(ui, false, edit);
+    }
+
+    //编辑和确认页面采用相同的分栏规则，私密文件不会出现在公示摘要里。
+    fn file_list(&mut self, ui: &mut Ui, private: bool, edit: bool) {
+        self.attachments.retain(|file|{
+            if (file.kind == "file") != private { return true; }
             let mut keep = true;
-            ui.horizontal_wrapped(|ui|{
-                ui.label(path.file_name().unwrap().to_string_lossy());
-                if edit { keep = !ui.link(tr("ui.feedback.remove")).clicked(); }
+            ui.push_id(&file.path, |ui| {
+                ui.horizontal_wrapped(|ui|{
+                    ui.label(file.path.file_name().unwrap().to_string_lossy());
+                    ui.small(format!("{:.1} KiB", file.size as f64 / 1024.));
+                    if edit { keep = !ui.link(tr("ui.feedback.remove")).clicked(); }
+                });
             });
             keep
         });
@@ -169,7 +189,8 @@ impl Feedback {
         self.media(ui,false);
         ui.separator();
         ui.strong(tr("ui.feedback.private"));
-        ui.label(&self.preset.contact);
+        if !self.preset.contact.is_empty() { ui.label(format!("{}  ••••••", tr("ui.feedback.contact"))); }
+        self.file_list(ui, true, false);
         if self.live { ui.label(tr("ui.feedback.live")); }
         if !self.slot.is_empty() { ui.label(&self.slot); }
         for (item,on) in self.available.iter().zip(self.checked) {

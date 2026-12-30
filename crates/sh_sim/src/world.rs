@@ -946,6 +946,7 @@ impl GameWorld {
                         _ => false,
                     }
                 } else { !underground && (x - min_x) % 2 == 1 };
+                self.crop_growth.insert(self.farm_plots.len(), FarmPlotState::Untilled);
                 self.farm_plots.push(FarmPlotCell {
                     owner,
                     zone_id,

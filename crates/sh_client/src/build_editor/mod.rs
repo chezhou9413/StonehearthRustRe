@@ -236,7 +236,7 @@ pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) ->
             })
             .collect();
         let material_voxels = BuildMaterial::counts(voxels.iter().map(|v| v.mat));
-        out.push(CompiledBlueprint {
+        let mut bp = CompiledBlueprint {
             design: doc.design,
             id: stem.to_owned(),
             display_name: doc.display_name,
@@ -265,8 +265,11 @@ pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) ->
                 mod_name: lang::tr("client.build_editor.custom_templates").to_string(),
                 is_custom: true,
                 file_stem: Some(stem.to_owned()),
+                fixture_conflicts: Vec::new(),
             },
-        });
+        };
+        if stem.starts_with("vanilla_") { bp.align_imported_fixtures(resources); }
+        out.push(bp);
     }
     out.sort_by(|a, b| a.display_name.cmp(&b.display_name).then_with(|| a.id.cmp(&b.id)));
     out

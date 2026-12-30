@@ -28,44 +28,74 @@ struct Offer {
 //每轮按城镇收集一次农活，保留同分任务原有的地块顺序。
 pub(crate) struct FieldJobs {
     work: Vec<Vec<Offer>>,
-    pub(crate) fertilizer: Vec<Vec<(usize, usize)>>,
-    harvest: Vec<bool>,
+    fertilizer: Vec<Option<Vec<(usize, usize)>>>,
+    harvest: Vec<usize>,
+    soil_ready: bool,
     fields: FastMap<u32, Field>,
     needs: Vec<HashMap<ResourceId, u32>>,
 }
 
 impl FieldJobs {
     //只为世界中实际分配的城镇建表。
-    pub(crate) fn empty(towns: usize) -> Self {
+    fn empty(towns: usize) -> Self {
         Self {
             work: (0..towns).map(|_| Vec::new()).collect(),
-            fertilizer: vec![Vec::new(); towns],
-            harvest: vec![false; towns],
+            fertilizer: vec![None; towns],
+            harvest: vec![0; towns],
+            soil_ready: false,
             fields: Default::default(),
             needs: (0..towns).map(|_| HashMap::new()).collect(),
         }
     }
 
-    //空手派工需要所有工序，带篮续收只找本城能装进这一篮的作物。
+    //排序只需知道是否有抢收工作，实际轮到农活再计算每格的天气、土壤和缺货量。
+    pub(crate) fn can_harvest(world: &GameWorld, owner: u8) -> bool {
+        world.crop_growth.harvest.iter().any(|&i| {
+            let plot = &world.farm_plots[i];
+            plot.owner == owner && plot.reserved_by.is_none()
+                && world.farm_zones.binary_search_by_key(&plot.zone_id, |z| z.id)
+                    .is_ok_and(|idx| !world.farm_zones[idx].keeps_crop(plot.state))
+        })
+    }
+
+    //只有具备施肥能力且没有更紧急农活的农夫才需要检查启用施肥的田。
+    pub(crate) fn fertilizer(&mut self, world: &GameWorld, owner: u8) -> &[(usize, usize)] {
+        self.fertilizer[owner as usize].get_or_insert_with(|| {
+            let mut choices = Vec::new();
+            if world.crops.fertilizers.is_empty() { return choices; }
+            for (zone, z) in world.farm_zones.iter().enumerate() {
+                if z.owner != owner || z.fertilizer == super::FertilizerChoice::Off { continue; }
+                for idx in super::plot_indices(&world.farm_plots, z.id) {
+                    let p = &world.farm_plots[idx];
+                    if p.reserved_by.is_none() && p.fertilizer.is_none()
+                        && matches!(p.state, FarmPlotState::Growing { crop, .. } if z.crop == Some(crop)) {
+                        choices.push((idx, zone));
+                    }
+                }
+            }
+            choices
+        })
+    }
+
+    //采收工和带篮续收都不需要查看待耕格。
     pub(crate) fn collect(world: &GameWorld, basket: Option<(u8, ResourceId)>) -> Self {
         let _timing = sh_assets::profile::subsystem("sim.farming.movement_agricultural_land", concat!(module_path!(), "::collect"));
         let mut jobs = Self::empty(world.towns.len());
-        let mut plans = HashMap::new();
         for (zone, z) in world.farm_zones.iter().enumerate() {
             if basket.is_some_and(|(owner, _)| z.owner != owner) { continue; }
             jobs.fields.insert(z.id, Field { workers: 0, zone, ready: None });
         }
-        for (idx, plot) in world.farm_plots.iter().enumerate() {
-            if matches!(plot.state, FarmPlotState::TilledFurrow) { continue; }
-            let Some(field) = jobs.fields.get_mut(&plot.zone_id) else { continue };
-            if let FarmPlotState::Growing { crop, .. } = plot.state {
-                if basket.is_none() && !world.crops.fertilizers.is_empty() && plot.fertilizer.is_none()
-                    && world.farm_zones[field.zone].crop == Some(crop)
-                    && plot.reserved_by.is_none() && world.farm_zones[field.zone].fertilizer != super::FertilizerChoice::Off {
-                    jobs.fertilizer[plot.owner as usize].push((idx, field.zone));
-                }
-                continue;
-            }
+        jobs.collect_plots(world, &world.crop_growth.harvest, basket);
+        for (end, work) in jobs.harvest.iter_mut().zip(&jobs.work) { *end = work.len(); }
+        jobs
+    }
+
+    //同一轮先存采收候选，轮到农夫时才在后面追加整地和播种候选。
+    fn collect_plots(&mut self, world: &GameWorld, indices: &std::collections::BTreeSet<usize>, basket: Option<(u8, ResourceId)>) {
+        let mut plans = HashMap::new();
+        for &idx in indices {
+            let plot = &world.farm_plots[idx];
+            let Some(field) = self.fields.get_mut(&plot.zone_id) else { continue };
             if world.farm_zones[field.zone].keeps_crop(plot.state) { continue; }
             if plot.reserved_by.is_some() {
                 field.workers += 1;
@@ -75,7 +105,7 @@ impl FieldJobs {
                 let FarmPlotState::Mature { crop, .. } = plot.state else { continue };
                 if world.crops.get(crop).drop_resource != product { continue; }
             } else if let FarmPlotState::Mature { crop, .. } = plot.state {
-                jobs.needs[plot.owner as usize].entry(world.crops.get(crop).drop_resource).or_default();
+                self.needs[plot.owner as usize].entry(world.crops.get(crop).drop_resource).or_default();
             }
             //有空垄时才查本田选种，一轮派工只查一次。
             if matches!(plot.state, FarmPlotState::TilledEmpty) {
@@ -87,19 +117,9 @@ impl FieldJobs {
                 let owner = plot.owner as usize;
                 let plan = plans.entry(plot.owner).or_insert_with(|| world.growth_plan(plot.owner));
                 let priority = work_priority(world, plot, kind, plan);
-                jobs.harvest[owner] |= kind == FarmWorkKind::Harvest;
-                jobs.work[owner].push(Offer { index: idx, kind, priority });
+                self.work[owner].push(Offer { index: idx, kind, priority });
             }
         }
-        jobs
-    }
-
-    //成熟和枯萎地块按采收派工，空田才需要能翻土播种的农夫。
-    pub(crate) fn priority(&self, owner: u8, harvest_only: bool) -> Option<f32> {
-        let town = owner as usize;
-        if self.harvest[town] { Some(1.0) }
-        else if !harvest_only && !self.work[town].is_empty() { Some(0.0) }
-        else { None }
     }
 
     //普通派工和提前复工共用本轮的缺货量、仓储限制和田格预约。
@@ -109,7 +129,11 @@ impl FieldJobs {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::offer"));
         let worker = &world.citizens[i];
         let owner = worker.owner;
-        self.priority(owner, harvest_only)?;
+        if !harvest_only && !self.soil_ready {
+            self.collect_plots(world, &world.crop_growth.soil, None);
+            self.soil_ready = true;
+        }
+        if self.work[owner as usize].is_empty() || harvest_only && self.harvest[owner as usize] == 0 { return None; }
         //各地采收能满足的口粮缺口不同，同种产物在本次选田时只查一次。
         let needs = &mut self.needs[owner as usize];
         if needs.len() > 1 && !world.town(owner).inventory_full() {
@@ -148,8 +172,9 @@ pub(crate) fn pick_field(
     let full = worker.carrying.is_none() && world.town(owner).inventory_full();
     let scoring = &world.crops.scoring;
     let mut last_field = None;
-    for &Offer { index: idx, kind, priority: (tier, rot) } in &jobs.work[owner as usize] {
-        if harvest_only && kind != FarmWorkKind::Harvest { continue; }
+    let work = &jobs.work[owner as usize];
+    let end = if harvest_only { jobs.harvest[owner as usize] } else { work.len() };
+    for &Offer { index: idx, kind, priority: (tier, rot) } in &work[..end] {
         if (tier, rot) > (rank.0, rank.1) { continue; }
         let p = &world.farm_plots[idx];
         if p.owner != owner || p.reserved_by.is_some()

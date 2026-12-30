@@ -9,7 +9,7 @@ use egui::{Context,TextureHandle};
 use serde::{Deserialize,Serialize};
 use sh_assets::{AssetDatabase, i18n::tr, logger};
 use sh_sim::GameWorld;
-use materials::{Material, Save};
+use materials::{Attachment, Material, Save};
 use report::{Report, Upload, redact, tail};
 pub(crate) use report::environment;
 pub(crate) use materials::save_stress;
@@ -111,8 +111,8 @@ pub(crate) struct Feedback {
     preview: bool,
     frame: Option<Frame>,
     encode: Worker<(Vec<u8>,egui::ColorImage)>,
-    media: Vec<PathBuf>,
-    picker: Worker<Vec<PathBuf>>,
+    attachments: Vec<Attachment>,
+    picker: Worker<(Vec<PathBuf>, bool)>,
     slots: Vec<String>,
     slot: String,
     live: bool,
@@ -151,7 +151,7 @@ impl Feedback {
         self.open = true;
         self.tab = Tab::Form;
         self.preview = false;
-        if self.upload.is_none() && self.encode.is_none() && self.picker.is_none() && self.media.len() < 12 {
+        if self.upload.is_none() && self.encode.is_none() && self.picker.is_none() && self.attachments.len() < 12 {
             self.capture = playing;
         }
     }
@@ -199,15 +199,18 @@ impl Feedback {
     }
 
     //从所有入口统一检查附件数量与大小。
-    fn attach(&mut self, paths: Vec<PathBuf>) {
+    fn attach(&mut self, paths: Vec<PathBuf>, private: bool) {
         for path in paths {
-            if self.media.contains(&path) { continue; }
-            if self.media.len() + usize::from(self.frame.is_some()) >= 12 {
+            if let Some(existing) = self.attachments.iter_mut().find(|a| a.path == path) {
+                if private { existing.kind = "file"; }
+                continue;
+            }
+            if self.attachments.len() + usize::from(self.frame.is_some()) >= 12 {
                 self.notice = tr("ui.feedback.formats").into();
                 return;
             }
-            match materials::media(&path) {
-                Ok(_) => self.media.push(path),
+            match Attachment::new(path, private) {
+                Ok(file) => self.attachments.push(file),
                 Err(e) => self.notice = e,
             }
         }
@@ -230,7 +233,7 @@ impl Feedback {
             }
         }
         if let Some(result) = completed(&mut self.picker) {
-            match result { Ok(paths) => self.attach(paths), Err(e) => self.notice = e }
+            match result { Ok((paths, private)) => self.attach(paths, private), Err(e) => self.notice = e }
         }
     }
 
@@ -270,7 +273,7 @@ impl Feedback {
         }
         if !self.slot.is_empty() && source.saving { return Err(tr("ui.feedback.busy_save").into()); }
         let mut h = DefaultHasher::new();
-        (&report.description,c,report.kind,self.previous,&self.media,&self.slot,self.live,self.checked).hash(&mut h);
+        (&report.description,c,report.kind,self.previous,&self.attachments,&self.slot,self.live,self.checked).hash(&mut h);
         let signature = h.finish();
         if self.nonce.as_ref().is_none_or(|n|n.0!=signature) {
             let mut bytes = [0u8; 16];
@@ -286,7 +289,7 @@ impl Feedback {
         let diagnostics = self.available.iter().zip(self.checked).filter(|(_,on)|*on)
             .flat_map(|(m,_)|m.as_ref().unwrap().paths.clone()).collect();
         self.progress = Arc::default();
-        let work = Upload { report, media:self.media.clone(), frame:self.frame.as_ref().map(|f|f.data.clone()),
+        let work = Upload { report, attachments:self.attachments.clone(), frame:self.frame.as_ref().map(|f|f.data.clone()),
             save, diagnostics, progress:self.progress.clone() };
         let mut preset = self.preset.clone();
         self.notice.clear();

@@ -34,12 +34,14 @@ impl GameWorld {
             if value != 0.0 { visit(node.pos, value); }
         }
         let center = glam::IVec2::new(eye.x.floor() as i32, eye.z.floor() as i32);
-        if !self.farm_zones.iter().any(|zone| {
+        //田格按区域连续排列，只访问与采样范围相交的田，稀疏布局仍按实际田格计算。
+        let plots = self.farm_zones.iter().filter(|zone| {
             let p = center - zone.origin_xz;
-            p.min_element() >= -extent && (p - zone.size_xz).max_element() < extent
-        }) { return; }
-        for plot in &self.farm_plots {
-            let pos = plot.cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            (zone.y as f32 - eye.y).abs() <= extent as f32 &&
+                p.min_element() >= -extent && (p - zone.size_xz).max_element() < extent
+        }).flat_map(|z| &self.farm_plots[crate::farming::plot_indices(&self.farm_plots, z.id)]);
+        for plot in plots {
+            let pos = plot.world_center();
             if !near(pos) { continue; }
             let crop = match plot.state {
                 FarmPlotState::Growing { crop, .. } | FarmPlotState::Mature { crop, .. }
