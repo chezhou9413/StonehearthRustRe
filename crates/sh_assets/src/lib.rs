@@ -22,6 +22,7 @@ pub mod gameplay;
 pub mod modifiers;
 pub mod i18n;
 pub mod map_options;
+pub mod orbital;
 pub mod logger;
 pub mod loading;
 use loading::{BasePack, Progress};
@@ -154,6 +155,7 @@ impl AssetDatabase {
         resources_raw.native = native;
         resources_raw.biomes = biomes;
         resources_raw.map_options = map_options::load(&vfs, &registry)?;
+        resources_raw.orbit = orbital::load(&vfs, &registry)?;
         for path in registry.summaries().iter().filter_map(|m| m.embark_editor.as_deref()) {
             let rules: defs::EmbarkEditor = registry.definition(&vfs, path)?;
             if !(1..=8).contains(&rules.max_traits) || rules.max_items == 0 {

@@ -72,6 +72,7 @@ pub struct MeleeClips {
 #[derive(Debug, Clone, Serialize)]
 pub struct MeleeRules {
     pub clips: [MeleeClips; MOTIONS.len()],
+    pub thrust: [Option<JobClip>; 3],
     pub defense: [MeleeClips; DefenseMotion::ALL.len()],
     pub human_hit_stun: JobClip,
     pub goblin_hit_stun: JobClip,
@@ -107,6 +108,24 @@ impl MeleeRules {
             })
         };
         let clips: Result<Vec<_>> = MOTIONS.iter().map(|m| clip(m.effect())).collect();
+        //短矛按骨架读取动作。部分内容包的兔人动作只放在自己的资源目录里。
+        let thrust_path = "stonehearth/data/rigs/entities/humans/effects/combat_1h_thrust.json";
+        let source = registry.override_path(thrust_path);
+        let mut thrust = [None, None, None];
+        if vfs.contains_file(source) {
+            let effect = registry.load_merged_json(vfs, thrust_path)?;
+            let file = effect["tracks"]["animation"]["animation"].as_str()
+                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.actions_animated_tracks", &[format_args!("{source}")])))?;
+            let root = source.rsplit_once("/humans/effects/").map(|(base, _)| base);
+            let dirs = ["humans/animations/male", "humans/animations/female", "rabbit_biped/animations"];
+            for (clip, dir) in thrust.iter_mut().zip(dirs) {
+                if vfs.contains_file(registry.override_path(&format!("stonehearth/data/rigs/entities/{dir}/{file}"))) {
+                    *clip = Some(JobClip::from_effect(vfs, registry, dir, &effect)?);
+                } else if let Some(root) = root && vfs.contains_file(&format!("{root}/{dir}/{file}")) {
+                    *clip = Some(JobClip::from_animation_root(vfs, registry, &format!("{root}/{dir}"), &effect)?);
+                }
+            }
+        }
         let defense: Result<Vec<_>> = DefenseMotion::ALL.iter().map(|m| clip(m.effect())).collect();
         let buff = registry.load_merged_json(vfs, "stonehearth:buffs:knight:taunted_effect")?;
         let taunt_hours = buff["duration"].as_str().and_then(parse_duration_hours).filter(|&v| v > 0.0)
@@ -136,6 +155,7 @@ impl MeleeRules {
         }
         Ok(Self {
             clips: clips?.try_into().expect_text("assets.vanilla.s_set_clips_each_attack"),
+            thrust,
             defense: defense?.try_into().expect_text("assets.vanilla.each_defense_operation_set_clips"), taunt_hours,
             human_hit_stun: hit_stun("humans", "humans/animations/male")?,
             goblin_hit_stun: hit_stun("monster/goblins/goblin", "monster/goblins/goblin/animations")?,
@@ -206,7 +226,12 @@ impl MeleeAction {
                 .ok_or_else(|| AssetError::Definition(lang::tr("assets.vanilla.close_action_missing_name").into()))?;
             let invalid = |key: &str| AssetError::Definition(lang::trf("assets.vanilla.we_re_close_combat_s", &[format_args!("{name}"), format_args!("{key}")]));
             let id = action_id(name);
-            let motion = MOTIONS.into_iter().chain(special.iter().copied()).find(|m| action["effect"] == m.effect()).ok_or_else(|| invalid("effect"))?;
+            //旧短矛定义借用了正手挥击的效果名，仍按招式名识别突刺。
+            let motion = if special.is_empty() && (name == MeleeMotion::Thrust.effect() || action["effect"] == MeleeMotion::Thrust.effect()) {
+                MeleeMotion::Thrust
+            } else {
+                MOTIONS.into_iter().chain(special.iter().copied()).find(|m| action["effect"] == m.effect()).ok_or_else(|| invalid("effect"))?
+            };
             let frame = action["active_frame"].as_u64().ok_or_else(|| invalid("active_frame"))?;
             let cooldown = action["cooldown"].as_u64().ok_or_else(|| invalid("cooldown"))?;
             let priority = action["priority"].as_u64().and_then(|x| x.try_into().ok()).ok_or_else(|| invalid("priority"))?;

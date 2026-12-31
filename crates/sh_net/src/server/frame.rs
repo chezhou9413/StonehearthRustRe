@@ -125,6 +125,7 @@ impl HostNetworkServer {
                     gold: world.gold, rtt_ms: rtt_ms.clone(), walkers: world.walkers.clone(), poses, progress,
                     hostiles: peer.pending.hostile_update(world, tick, elapsed), projectiles: world.projectiles.clone(),
                     fireballs: world.fireballs.clone(),
+                    orbit: world.orbit.clone(),
                     animals: peer.pending.animal_update(world, tick, elapsed),
                     travelers: travelers(world), signal_pings: world.signal_pings.clone(),
                 }))
@@ -160,6 +161,7 @@ impl sync::Pending {
                 *value = 0.0;
             }
             match task {
+                CitizenTask::Manual { expires, .. } => *expires = 0,
                 CitizenTask::BuildWork { remaining, swing_timer, .. } | CitizenTask::MineWork { remaining, swing_timer, .. } => {
                     *remaining = 0.0;
                     *swing_timer = 0.0;

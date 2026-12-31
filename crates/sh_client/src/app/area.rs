@@ -118,7 +118,7 @@ impl RunningState {
             if min.cmpgt(max).any() || high < low {
                 return None;
             }
-        } else if matches!(self.tool, ToolMode::Stockpile | ToolMode::Farm) {
+        } else if matches!(self.tool, ToolMode::Stockpile | ToolMode::Farm | ToolMode::LayGrass) {
             //沿初始支撑面拖动，楼板和矿洞不借用地表高度。
             for z in min.y..=max.y {
                 for x in min.x..=max.x {

@@ -1,5 +1,11 @@
 {
   "harvest_radius": 220,
   "clearing_radius": 240,
-  "demand_limit": 40
+  "demand_limit": 40,
+  "wild_growth": {
+    "category": "fungi",
+    "radii": [18, 64],
+    "daily": 3,
+    "limit": 9
+  }
 }

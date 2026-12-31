@@ -77,7 +77,7 @@ impl HaulOffers {
     }
 
     //先查地面，再查公共箱柜。只在最初货源周围搜索，不随每次拾取继续扩张范围。
-    pub(super) fn nearby(&self, world: &GameWorld, region: u32, main: &Pickup, slot: usize, slots: &[usize]) -> Vec<(usize, usize)> {
+    pub(super) fn nearby(&self, world: &GameWorld, region: u32, main: &Pickup, slot: usize, slots: &[usize], mut room: usize) -> Vec<(usize, usize)> {
         let dest = is_container_slot(slot).then(|| &world.furniture[decode_container_idx(slot)]);
         let target = dest.and_then(|f| f.storage.as_ref());
         let filter = if target.is_none() {
@@ -110,10 +110,12 @@ impl HaulOffers {
         for pos in 0..candidates.len() {
             if pos == nearest { candidates[nearest..].sort_unstable(); }
             let (_, _, idx, units) = candidates[pos];
-            if self.pickups[idx].goals(world, region).next().is_none() { continue; }
-            for _ in 0..units {
+            let weight = world.resources.carry_weight(self.pickups[idx].kind);
+            if weight > room || self.pickups[idx].goals(world, region).next().is_none() { continue; }
+            for _ in 0..units.min(room / weight) {
+                room -= weight;
                 extra.push((idx, slots[extra.len()]));
-                if extra.len() == slots.len() { return extra; }
+                if room == 0 || extra.len() == slots.len() { return extra; }
             }
         }
         extra

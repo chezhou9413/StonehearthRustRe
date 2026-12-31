@@ -128,6 +128,8 @@ pub struct GameSettings {
     pub show_perf_hud: bool,
     pub show_citizen_paths: bool,
     pub fence_presets: Vec<Vec<String>>,
+    pub placement_favorites: std::collections::BTreeSet<String>,
+    pub classic_farm: bool,
     pub zone_visibility: ZoneVisibility,
     pub hud_scale_percent: u16,
     // 游戏与镜头控制设置
@@ -194,6 +196,8 @@ impl Default for GameSettings {
             show_perf_hud: false,
             show_citizen_paths: false,
             fence_presets: Vec::new(),
+            placement_favorites: Default::default(),
+            classic_farm: false,
             zone_visibility: ZoneVisibility::default(),
             hud_scale_percent: 100,
             camera_pan_speed: 1.0,

@@ -80,6 +80,7 @@ pub struct Berries {
 pub struct Vegetation {
     pub bands: Vec<Band>,
     pub sites: Vec<PlantSite>,
+    pub wild_growth: Vec<u16>,
     pub forest_offset: Offset,
     pub berries: Berries,
     pub tree_offset: f32,
@@ -216,8 +217,15 @@ impl Vegetation {
         if !(0.0..=medium).contains(&small) || medium > 1.0 {
             return Err(AssetError::Definition(lang::trf("assets.vanilla.slotting_rock_pile_must_between", &[format_args!("{namespace}")])));
         }
+        //只补充本群系原本会生成、可以采摘的成熟植株。
+        let category = &reader.resources.harvesting.wild_growth.category;
+        let wild_growth = sites.iter().filter_map(|site| {
+            let node = &landmarks.flora[site.species as usize].node;
+            let item = reader.resources.get(node.transplant?);
+            (node.harvest.is_some() && item.meta.raw_category == *category).then_some(site.species)
+        }).collect();
         Ok(Self {
-            bands, sites, berry_site, rock_sites, rock_cutoffs: [small, medium],
+            bands, sites, wild_growth, berry_site, rock_sites, rock_cutoffs: [small, medium],
             forest_offset: parse(&trees["noise_map_parameters"]["mean_offset"], "forest_offset")?,
             berries: parse(berries, "berries")?,
             tree_offset: parse(&berries["mean_offset"]["tree"], "berries.mean_offset.tree")?,

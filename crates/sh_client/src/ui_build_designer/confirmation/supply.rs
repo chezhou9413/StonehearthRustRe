@@ -13,7 +13,6 @@ pub(super) fn draw(
     actions: &mut crate::ui::UiActions,
     mut preview: Box<Preview>,
 ) {
-    actions.clicked_ui = true;
     let size = egui::vec2(600.0, 680.0);
     let sh_sim::CraftRequest::Build { site_id, town } = preview.request else {
         unreachable!("{}", lang::tr("ui.build_designer.site_preview_received_only_requests"));

@@ -30,7 +30,7 @@ impl GameWorld {
         scores
     }
 
-    //按定义偏好、保质期和距离选一份未预约的完整实物。有可达路径才中断劳动。
+    //按饮用偏好、保质期和距离选择可达货源。完整瓶装品按杯的效果参与比较。
     pub(crate) fn begin_mod_need(&mut self, i: usize, urgent: bool) -> bool {
         let c = &self.citizens[i];
         let (owner, who) = (c.owner, c.id);
@@ -44,8 +44,13 @@ impl GameWorld {
             }
         }
         let mut best = None;
-        work_supplies::visit_sources(self, owner, false, |kind, _| wanted.iter().any(|row| row.0 == kind), |offer| {
-            let &(_, slot, supply) = wanted.iter().find(|row| row.0 == offer.kind).unwrap();
+        let pours = &self.recipe_book.pours[self.player_kingdom(owner) as usize];
+        let wanted_supply = |kind| {
+            let serving = pours.get(&kind).map_or(kind, |p| p.0);
+            wanted.iter().find(|row| row.0 == serving)
+        };
+        let mut consider = |offer: work_supplies::Offer| {
+            let &(_, slot, supply) = wanted_supply(offer.kind).unwrap();
             let score = (slot, supply, offer.expiry_order, (offer.cell - start).length_squared(), offer.id());
             if best.as_ref().is_some_and(|(old, _, _, _)| *old <= score)
                 || self.cooldowns.is_cooling(FailureCooldowns::pack_id(8, offer.id()), self.tick_count) { return false; }
@@ -53,7 +58,11 @@ impl GameWorld {
             goals.retain(|p| self.topology.are_connected(start, *p));
             if !goals.is_empty() { best = Some((score, offer.source, offer.kind, goals)); }
             false
-        });
+        };
+        work_supplies::visit_sources(self, owner, false, |kind, _| wanted_supply(kind).is_some(), &mut consider);
+        if !pours.is_empty() {
+            self.open_drinks(owner, |kind| pours.contains_key(&kind) && wanted_supply(kind).is_some(), consider);
+        }
         for (idx, item, food) in self.table_servings(owner, true) {
             let Some(&(_, slot, supply)) = wanted.iter().find(|row| row.0 == item) else { continue };
             let f = &self.furniture[idx];
@@ -130,10 +139,14 @@ impl ConsumeNeed {
             world.citizens[i].task = CitizenTask::ConsumeNeed(Self { elapsed: self.elapsed + 1, ..self });
             return;
         }
-        let restore = def.supplies[self.supply].1;
+        let (serving, restore) = def.supplies[self.supply];
+        let pouring = world.recipe_book.pours[world.player_kingdom(owner) as usize].get(&self.item).copied();
         let pickup = self.box_pickup();
         let poured = pickup.and_then(|(v, kind, grade)| world.serve_one(owner, v, kind, grade).map(|_| grade));
         let quality = poured.or_else(|| {
+            if let Some((_, count)) = pouring {
+                return world.pour_drink(i, self.source, self.item, count);
+            }
             if let Some((box_id, kind, grade)) = pickup
                 && !world.reserved_unit_in_box(&world.citizens[i], box_id, kind, grade) { return None; }
             let item = work_supplies::take_unit(world, self.source, self.item, id)?;
@@ -141,8 +154,8 @@ impl ConsumeNeed {
             Some(item.quality)
         });
         if let Some(quality) = quality {
-            world.update_need(i, self.slot, restore.into(), Some(self.item));
-            world.finish_taste(i, self.item, quality);
+            world.update_need(i, self.slot, restore.into(), Some(serving));
+            world.finish_taste(i, serving, quality);
         }
         interrupt_citizen_task(world, i, false);
     }

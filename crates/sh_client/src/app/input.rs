@@ -53,6 +53,7 @@ impl RunningState {
         self.screen == ScreenState::InGame
             && crate::ui_mods::active_scene(&self.scripts, &self.ui_state).is_none()
             && !self.ui_state.show_esc_menu
+            && !self.ui_state.announcements.open
             && !self.ui_state.show_settings_panel
             && !self.ui_state.show_clock_popup
             && !self.ui_state.show_mods_panel
@@ -388,17 +389,28 @@ impl RunningState {
     //区分水平平移、水平旋转和俯仰的组合键。
     pub(super) fn update_camera_input(&mut self, dt: f32) {
         if !self.world_input_enabled() {
+            self.stop_control();
             self.reset_world_input();
             return;
         }
         if self.editing_text() || self.popup_open() {
+            self.stop_control();
             self.keys_down.clear();
             self.pointer_gesture.drag_origin = None;
             self.camera.stop_keyboard_motion();
             return;
         }
         let axis = |a, b| (i8::from(held(&self.keys_down, a)) - i8::from(held(&self.keys_down, b))) as f32;
-        self.camera.pan_keyboard(axis(Hold::Forward, Hold::Back), axis(Hold::Right, Hold::Left), dt);
-        self.camera.rotate_keyboard(axis(Hold::TurnRight, Hold::TurnLeft), axis(Hold::LookUp, Hold::LookDown), dt);
+        let forward = axis(Hold::Forward, Hold::Back);
+        let right = axis(Hold::Right, Hold::Left);
+        let turn = axis(Hold::TurnRight, Hold::TurnLeft);
+        let up = axis(Hold::LookUp, Hold::LookDown);
+        if self.control.is_some() {
+            self.camera.rotate_keyboard(turn, 0.0, dt);
+            self.update_control(forward, right, up);
+        } else {
+            self.camera.pan_keyboard(forward, right, dt);
+            self.camera.rotate_keyboard(turn, up, dt);
+        }
     }
 }

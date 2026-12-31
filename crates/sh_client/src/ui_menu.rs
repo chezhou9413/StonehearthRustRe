@@ -264,7 +264,7 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
                     ),
                     StartSubMenu::Zone => matches!(
                         tool,
-                        ToolMode::Farm | ToolMode::Stockpile | ToolMode::ZoneTrapping | ToolMode::ZonePasture
+                        ToolMode::Farm | ToolMode::Stockpile | ToolMode::ZoneTrapping | ToolMode::ZonePasture | ToolMode::LayGrass
                     ),
                     StartSubMenu::Crafter => state.show_workshop_panel,
                     StartSubMenu::Fight => {

@@ -8,6 +8,7 @@ use sh_assets::vanilla::jobs::CombatStance;
 use crate::{Citizen, CitizenTask, GameWorld, PartyOrder};
 
 mod formation;
+mod garrison;
 mod patrol;
 mod routes;
 mod siege;
@@ -39,6 +40,10 @@ pub struct TownOrders {
     #[serde(skip)]
     siege_blocks: BTreeMap<u32, siege::SiegeBlock>,
     visited: BTreeMap<u32, u64>,
+    #[serde(default)]
+    pub barracks: Option<u32>,
+    #[serde(default)]
+    pub(crate) duty: BTreeMap<u32, PartyOrder>,
 }
 
 impl TownOrders {
@@ -48,7 +53,7 @@ impl TownOrders {
     }
 
     pub(crate) fn has_orders(&self) -> bool {
-        !self.personal.is_empty()
+        !self.personal.is_empty() || !self.duty.is_empty()
     }
 }
 
@@ -110,6 +115,10 @@ impl GameWorld {
     {
         let p = Vec3::from_array(position);
         if !p.is_finite() || index as usize >= crate::PARTY_COUNT { return; }
+        if kind == 6 && target.is_none() {
+            self.recall_soldiers(owner, index, citizen);
+            return;
+        }
         if kind != 0 && !self.terrain.in_bounds(p.x as i32, p.y as i32, p.z as i32) { return; }
         let mut order = match kind {
             0 => PartyOrder::None,
@@ -165,6 +174,7 @@ impl GameWorld {
         //再次点名正在攻击的敌人时保留拉弓、连射和近战的出手进度。
         let c = &self.citizens[i];
         self.towns[c.owner as usize].orders.siege_blocks.remove(&c.id);
+        self.towns[c.owner as usize].orders.duty.remove(&c.id);
         let (order, target) = self.current_order(c);
         if let Some(id) = target {
             if matches!(order, PartyOrder::Attack(_)) && c.fighting_monster() == Some(id) { return; }
@@ -190,7 +200,7 @@ impl GameWorld {
             && !matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::Teleport { .. } | CitizenTask::Panic { .. }) {
             //新指令接管执行中的任务，归还工作或取餐预约，撤令时仍能继续吃饭。
             self.begin_fighter_task(i, None);
-        } else if matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Idle
+        } else if matches!(c.task, CitizenTask::Fight { .. } | CitizenTask::MoveTo | CitizenTask::Manual { .. } | CitizenTask::Idle
             | CitizenTask::PatrolDuty { .. } | CitizenTask::ConsumeNeed(_) | CitizenTask::ClericCare { .. }
             | CitizenTask::HealPatient { magic: true, .. }) {
             crate::scheduler::interrupt_citizen_task(self, i, false);
@@ -265,7 +275,10 @@ impl GameWorld {
                 self.refresh_siege_blocks(owner);
             }
         }
-        if self.tick_count % 20 == 0 { self.refresh_patrols(); }
+        if self.tick_count % 20 == 0 {
+            self.refresh_duties();
+            self.refresh_patrols();
+        }
     }
 
     //个人命令优先，其余队员按尚未完成的队令行动。
@@ -277,6 +290,11 @@ impl GameWorld {
         }
         if let Some(p) = c.party.and_then(|i| town.parties.get(i as usize)) && p.has_order_for(c.id) {
             return (p.order, p.target_id);
+        }
+        if !town.town_alert && !town.in_combat() && c.job.is_combat() && c.work_orders.job && town.work_enabled.job
+            && matches!(c.task, CitizenTask::Idle | CitizenTask::PatrolDuty { .. } | CitizenTask::Fight { target: None, .. })
+            && let Some(&order) = town.orders.duty.get(&c.id) {
+            return (order, None);
         }
         (PartyOrder::None, None)
     }
@@ -344,6 +362,8 @@ impl GameWorld {
 
     //正常到达不会像手动取消那样重领旧队令。
     pub(crate) fn finish_position_order(&mut self, i: usize) {
+        let c = &self.citizens[i];
+        self.towns[c.owner as usize].orders.duty.remove(&c.id);
         self.finish_personal_order(i);
         self.release_party_order(i);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);

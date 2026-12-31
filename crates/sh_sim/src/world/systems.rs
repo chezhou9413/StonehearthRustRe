@@ -65,6 +65,7 @@ impl GameWorld {
             self.set_season(next_season);
         }
         if crossed_weather_hour && !self.tower_test {
+            self.replenish_wild_plants();
             let today_weather = self.weather_forecast[0];
             let today_variant = self.weather_events.variants[1];
             let (next_roll, variant) = self.forecast_for_day(3, season_starts);

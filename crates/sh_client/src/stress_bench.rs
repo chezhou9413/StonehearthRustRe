@@ -109,6 +109,7 @@ impl ColonyLiveSnapshot {
                 | CitizenTask::ClericCare { .. } => s.active_care += 1,
                 CitizenTask::Idle
                 | CitizenTask::MoveTo
+                | CitizenTask::Manual { .. }
                 | CitizenTask::Teleport { .. } | CitizenTask::Dance { .. }
                 | CitizenTask::Celebrate { .. }
                 | CitizenTask::VictoryParty { .. } | CitizenTask::Farewell { .. } | CitizenTask::DepartTown { .. }

@@ -14,6 +14,7 @@ pub(crate) use paths::PathRenderer;
 pub use ruler::{draw_ruler, draw_split_ruler};
 pub use terrain::MiningCut;
 pub use zones::{FARM, PASTURE, STOCK, TRAP, zone_marks, zone_preview};
+pub(crate) use zones::ZoneCache;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{IVec2, IVec3, Vec3};
@@ -217,8 +218,8 @@ impl MapMarks {
                 self.door_facing(min, end, degrees, invalid);
                 continue;
             }
-            if let Some(w) = &spec.workshop && w.placement_arrow_degrees != 0 {
-                self.fixture_footprint(min, end, degrees + w.placement_arrow_degrees, invalid);
+            if spec.placement_arrow_degrees != 0 {
+                self.fixture_footprint(min, end, degrees + spec.placement_arrow_degrees, invalid);
                 continue;
             }
             if let Some((a, b, angle)) = row {

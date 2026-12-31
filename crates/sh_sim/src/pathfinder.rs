@@ -9,6 +9,8 @@ mod mounted;
 pub use mounted::{mounted_path, mounted_stand};
 
 const MAX_EXPANDED_NODES: usize = 3200;
+//行军和返城不占普通派工的查询名额，复杂地形允许沿连通走廊搜索更远。
+const MARCH_NODES: usize = MAX_EXPANDED_NODES * 8;
 const COARSE_STEP: i32 = 8;
 const MAX_COARSE_NODES: usize = 450;
 
@@ -86,7 +88,12 @@ pub fn find_path_to_any(world: &VoxelWorld, start: IVec3, goals: &[IVec3]) -> Op
 
 //派工与送货使用实际连通的分块引导远途搜索，地下站位不投影到地表。
 pub(crate) fn work_path(game: &crate::GameWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
-    SEARCH.with_borrow_mut(|search| search_inside(search, &game.terrain, start, goals, Some(&game.topology), |_| true))
+    SEARCH.with_borrow_mut(|search| search_inside(search, &game.terrain, start, goals, Some(&game.topology), MAX_EXPANDED_NODES, |_| true))
+}
+
+//军事移动仍受真实站位、台阶、城门和连通性约束。
+pub(crate) fn march_path(game: &crate::GameWorld, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
+    SEARCH.with_borrow_mut(|search| search_inside(search, &game.terrain, start, goals, Some(&game.topology), MARCH_NODES, |_| true))
 }
 
 //连通表已包含站位判定。隔墙、隔层的不可达目标不参与估算范围和反向搜索。
@@ -112,7 +119,7 @@ pub(crate) fn find_build_path(game: &crate::GameWorld, start: IVec3, goals: &[IV
         for p in walkable_goals(world, start, goals, Some(&game.topology)) {
             search.route.visit(p, p, 0, start, start);
         }
-        search_open(search, world, (start, start), true, Some((&game.topology, start, goals)),
+        search_open(search, world, (start, start), true, Some((&game.topology, start, goals)), MAX_EXPANDED_NODES,
             |_, _| true, |_, p| p == start)?;
         //反向搜索的前驱就是工人下一步要走的格子，根节点为选中的真实工位。
         let mut path = Vec::new();
@@ -211,19 +218,19 @@ fn hierarchical_fallback(
 
 //普通寻路不限制可行区域。
 fn search_path(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goals: &[IVec3], hostile: bool) -> Option<Vec<IVec3>> {
-    search_inside(search, world, start, goals, None, |p| !hostile || !world.hostile_blocked(p))
+    search_inside(search, world, start, goals, None, MAX_EXPANDED_NODES, |p| !hostile || !world.hostile_blocked(p))
 }
 
 //牧场最多五十格见方，直接在栏内搜索，避免跨界捷径掩盖栏内的绕行路线。
 pub(crate) fn pasture_path(world: &VoxelWorld, start: IVec3, goals: &[IVec3], zone: &crate::PastureZone) -> Option<Vec<IVec3>> {
     if !zone.contains(start) { return None; }
-    SEARCH.with_borrow_mut(|search| search_inside(search, world, start, goals, None, |p|
+    SEARCH.with_borrow_mut(|search| search_inside(search, world, start, goals, None, MAX_EXPANDED_NODES, |p|
         zone.contains(p) && !world.pasture_barriers.contains(&p)))
 }
 
 //搜索时同时限制候选目标、中途落脚点和斜向行走需要的两侧空地。
 fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goals: &[IVec3], topology: Option<&TopologyRegions>,
-                 inside: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
+                 budget: usize, inside: impl Fn(IVec3) -> bool) -> Option<Vec<IVec3>> {
     search.route.reset(world);
     let mut goal_min = IVec3::splat(i32::MAX);
     let mut goal_max = IVec3::splat(i32::MIN);
@@ -237,7 +244,7 @@ fn search_inside(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, goal
     if search.route.goals.is_empty() {
         return None;
     }
-    search_stands(search, world, start, (goal_min, goal_max), topology.map(|t| (t, goals)), |_, p| inside(p),
+    search_stands(search, world, start, (goal_min, goal_max), topology.map(|t| (t, goals)), budget, |_, p| inside(p),
         |s, cell| s.goals.contains(&cell))
 }
 
@@ -247,7 +254,7 @@ pub(crate) fn receiving_path(game: &crate::GameWorld, start: IVec3, bounds: (IVe
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::receiving_path"));
     SEARCH.with_borrow_mut(|search| {
         search.route.reset(&game.terrain);
-        search_stands(search, &game.terrain, start, bounds, Some((&game.topology, goals)), |_, _| true, |_, p| accepts(p))
+        search_stands(search, &game.terrain, start, bounds, Some((&game.topology, goals)), MAX_EXPANDED_NODES, |_, _| true, |_, p| accepts(p))
     })
 }
 
@@ -259,7 +266,8 @@ pub(crate) fn path_to_stand(game: &crate::GameWorld, start: IVec3, bounds: (IVec
     let (lo, hi) = bounds;
     SEARCH.with_borrow_mut(|search| {
         search.route.reset(world);
-        search_stands(search, world, start, bounds, guide, |_, p| !hostile || !world.hostile_blocked(p), |_, cell| {
+        let budget = if hostile { MAX_EXPANDED_NODES } else { MARCH_NODES };
+        search_stands(search, world, start, bounds, guide, budget, |_, p| !hostile || !world.hostile_blocked(p), |_, cell| {
             cell.cmpge(lo).all() && cell.cmple(hi).all()
                 && (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
         })
@@ -272,7 +280,7 @@ pub(crate) fn nearby_path(world: &VoxelWorld, start: IVec3, allowed_step: impl F
     let extent = IVec3::new(world.size_x(), world.size_y(), world.size_z());
     SEARCH.with_borrow_mut(|search| {
         search.route.reset(world);
-        search_stands(search, world, start, (IVec3::ZERO, extent), None, allowed_step, |_, cell| {
+        search_stands(search, world, start, (IVec3::ZERO, extent), None, MAX_EXPANDED_NODES, allowed_step, |_, cell| {
             (cell != start || world.is_walkable(cell.x, cell.y, cell.z)) && accepts(cell)
         })
     })
@@ -280,18 +288,18 @@ pub(crate) fn nearby_path(world: &VoxelWorld, start: IVec3, allowed_step: impl F
 
 //目标包围盒只用于估算剩余路程，经过的格子仍受通行规则和任务区域约束。
 fn search_stands(search: &mut PathSearch, world: &VoxelWorld, start: IVec3, bounds: (IVec3, IVec3),
-                 guide: Option<(&TopologyRegions, &[IVec3])>,
+                 guide: Option<(&TopologyRegions, &[IVec3])>, budget: usize,
                  allowed_step: impl Fn(IVec3, IVec3) -> bool,
                  arrived: impl Fn(&AStar, IVec3) -> bool) -> Option<Vec<IVec3>> {
     search.route.visit(start, start, 0, bounds.0, bounds.1);
-    let end = search_open(search, world, bounds, false, guide.map(|(t, goals)| (t, start, goals)), allowed_step, arrived)?;
+    let end = search_open(search, world, bounds, false, guide.map(|(t, goals)| (t, start, goals)), budget, allowed_step, arrived)?;
     if end == start { return Some(vec![start]); }
     Some(search.route.path(start, end))
 }
 
 //两个方向共用通行规则和搜索预算。道路与水域费用始终按工人实际走入的格子计算。
 fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec3), reverse: bool,
-               guide: Option<(&TopologyRegions, IVec3, &[IVec3])>,
+               guide: Option<(&TopologyRegions, IVec3, &[IVec3])>, budget: usize,
                allowed_step: impl Fn(IVec3, IVec3) -> bool,
                arrived: impl Fn(&AStar, IVec3) -> bool) -> Option<IVec3> {
     let _timing = sh_assets::profile::function(concat!(module_path!(), "::search_open"));
@@ -304,7 +312,7 @@ fn search_open(search: &mut PathSearch, world: &VoxelWorld, bounds: (IVec3, IVec
         } else { goals };
         topology.corridor(world, start, goals)
     };
-    let end = navigation::search_open(&mut search.route, world, bounds, reverse, MAX_EXPANDED_NODES,
+    let end = navigation::search_open(&mut search.route, world, bounds, reverse, budget,
         corridor, allowed_step, &arrived);
     sh_assets::profile::count("sim.pathfinder.find_way_spread_nodes", search.route.expanded);
     if end.is_none() { sh_assets::profile::count("sim.pathfinder.path_search", 1); }

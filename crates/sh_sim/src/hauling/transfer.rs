@@ -79,15 +79,16 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
             let input_only = super::restock_source(world.public_cabinet(f), st.is_output_box, st.is_input_bin,
                 st.accepts(kind, &world.resources))?;
             if input_only && !input { return None; }
-            let food = world.resources.get(kind).meta.food.as_ref();
+            let meta = &world.resources.get(kind).meta;
             if !st.items.iter().any(|it| it.resource_id() == kind && it.stacks_left > 0 && it.quality == quality
                 && it.build_voxels == voxels && !it.food.expired(world.tick_count)
-                && (it.stacks_left > 1 || food.is_none_or(|spec| it.food.portions == it.food.full_portions(spec)))) {
+                && (it.stacks_left > 1 || it.food.intact(meta))) {
                 return None;
             }
             (kind, f.pos, world.installation_stands(f))
         }
     };
+    if c.carry_weight(world) + world.resources.carry_weight(kind) > c.carry_capacity(world) { return None; }
     reserved_destination(world, slot, c.id, owner, kind, None)?;
     Some((pos, goals))
 }

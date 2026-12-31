@@ -233,8 +233,12 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                     let count = format!("×{}", stock.total);
                     skin::caption(ui, r.shrink(2.0), Align2::RIGHT_BOTTOM, &count, 15.0, Color32::WHITE);
                     let resp = resp.on_hover_ui(|ui| {
-                        show_tooltip(ui, world, key, &stock, own, seed, usable);
+                            show_tooltip(ui, world, key, &stock, own, seed, usable);
                             if own {
+                                if let Some((have, need)) = world.loose_seed_stock(player, kind) {
+                                    ui.label(lang::trf("ui.farm.loose_seed_cost", &[format_args!("{}", def.display_name), format_args!("{have}"), format_args!("{need}")]));
+                                    ui.colored_label(Color32::GOLD, lang::tr(if have >= need { "ui.farm.shift_unlock" } else { "ui.farm.need_more_seeds" }));
+                                }
                                 use crate::ui_mods::slots::{self, Detail};
                                 slots::draw(ui, tex, assets, world, store.id(), &def.uri, Detail {
                                     slot: "slot:storage_hover", kind: "storage", quality: grade as u8,
@@ -244,7 +248,12 @@ pub(super) fn draw(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, wo
                     });
                     if let Some(item) = source && resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         let source = StockSelection::Exact(item);
-                        if tonic && (def.meta.furniture.is_none() || ui.input(|i| i.modifiers.shift)) {
+                        if ui.input(|i| i.modifiers.shift) && let Some((have, need)) = world.loose_seed_stock(player, kind) {
+                            if have >= need {
+                                actions.player_commands.push(PlayerCommand::UseCropSeed { item_key: def.key.clone(), source });
+                            }
+                            actions.clicked_ui = true;
+                        } else if tonic && (def.meta.furniture.is_none() || ui.input(|i| i.modifiers.shift)) {
                             actions.player_commands.push(PlayerCommand::UseTownTonic {
                                 item_key: def.key.clone(), source: sh_sim::TonicSource::Stock(source),
                             });

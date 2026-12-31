@@ -9,6 +9,8 @@ mod dispatch;
 pub(crate) use choice::TownChoice;
 mod proclamation;
 
+pub(crate) const DELIVERY_SIZE: Vec2 = egui::vec2(603.0, 602.0);
+
 use crate::audio::SfxKind;
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;

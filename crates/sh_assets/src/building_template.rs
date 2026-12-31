@@ -189,7 +189,7 @@ pub struct TemplateMeta {
     pub mod_name: String,
     pub is_custom: bool,
     pub file_stem: Option<String>,
-    //导入后仍与结构相交的落地家具，按原始配件序号排列。
+    //导入后仍与结构相交的家具和缺少支撑的挂件，按原始配件序号排列。
     pub fixture_conflicts: Vec<usize>,
 }
 

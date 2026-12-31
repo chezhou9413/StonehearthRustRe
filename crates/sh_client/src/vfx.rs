@@ -6,6 +6,7 @@ mod waterfall;
 mod surface;
 mod emission;
 mod geometry;
+pub(crate) mod orbital;
 mod weather;
 mod scenery;
 mod relic;

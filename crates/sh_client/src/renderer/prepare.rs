@@ -80,7 +80,7 @@ impl VulkanRenderer {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_models<'w>(
         &mut self, world: &'w GameWorld, motion: &RenderMotion, assets: &AssetDatabase,
-        models: &mut ModelCache, main: &Frustum, shadow: Option<&Frustum>,
+        models: &mut ModelCache, main: &Frustum, shadow: Option<&Frustum>, sun_dir: Vec3,
         preview: Option<&FurniturePreview>, template: Option<&TemplateGhost<'_>>, draft: &[BlueprintFixture],
     ) -> Vec<(&'w str, u8, &'static str)> {
         let _timing = sh_assets::profile::subsystem("client.renderer.visible_model", concat!(module_path!(), "::prepare_models"));
@@ -109,6 +109,11 @@ impl VulkanRenderer {
             }
         }
         let mut equipment = Vec::new();
+        //阴影贴图远宽于画面。只保留本体、倒影或投影可能进入画面的居民。
+        let cast = -sun_dir * (5.0 / sun_dir.y.max(0.1));
+        let extent = Vec3::splat(2.6);
+        let shadow_min = cast.min(Vec3::ZERO) - extent;
+        let shadow_max = cast.max(Vec3::ZERO) + extent;
         for (index, citizen) in world.citizens.iter().enumerate() {
             if citizen.anim_state == sh_sim::AnimState::SleepFlat {
                 self.moving.patients.insert(citizen.id);
@@ -130,7 +135,7 @@ impl VulkanRenderer {
             let center = pose.pos + Vec3::Y * 1.6;
             let in_main = main.intersects_sphere(center, 2.6);
             let in_shadow = shadow.is_some_and(|s| s.intersects_sphere(center, 2.6));
-            if !in_main && !in_shadow { continue; }
+            if !in_main && !(in_shadow && main.intersects_aabb(center + shadow_min, center + shadow_max)) { continue; }
             pose = pose.styled(world, citizen);
             let template = models.citizen_template(device, assets, world, citizen, &mut appearances);
             let rig_kind = models.citizen_templates[template].rig_kind;

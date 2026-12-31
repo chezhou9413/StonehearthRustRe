@@ -1,3 +1,4 @@
+pub(crate) mod announcements;
 mod board;
 mod form;
 mod materials;
@@ -59,16 +60,16 @@ struct Preset {
     ids: Vec<u64>,
 }
 
-impl Preset {
-    //按系统用户隔离联系方式和本机反馈编号。
-    fn path() -> Result<PathBuf,String> {
-        let root = std::env::var_os(if cfg!(windows) {"LOCALAPPDATA"} else {"HOME"}).ok_or("找不到用户配置目录")?;
-        Ok(PathBuf::from(root).join("StonehearthRustRe/feedback.json"))
-    }
+//反馈预设和公告阅读记录按系统用户分别存放，不写进存档。
+fn user_file(name: &str) -> Result<PathBuf,String> {
+    let root = std::env::var_os(if cfg!(windows) {"LOCALAPPDATA"} else {"HOME"}).ok_or("找不到用户配置目录")?;
+    Ok(PathBuf::from(root).join("StonehearthRustRe").join(name))
+}
 
+impl Preset {
     //没有提交记录时使用空白表单。
     fn read() -> Result<Self,String> {
-        let path = Self::path()?;
+        let path = user_file("feedback.json")?;
         if !path.try_exists().map_err(|e|e.to_string())? { return Ok(Self::default()); }
         let file = fs::File::open(path).map_err(|e|e.to_string())?;
         serde_json::from_reader(file).map_err(|e|e.to_string())
@@ -76,7 +77,7 @@ impl Preset {
 
     //落盘只保存成功提交过的预设，报告和附件不持久化。
     fn write(&self) -> Result<(),Box<dyn std::error::Error>> {
-        let path = Self::path()?;
+        let path = user_file("feedback.json")?;
         let parent = path.parent().unwrap();
         fs::create_dir_all(parent)?;
         let file = tempfile::NamedTempFile::new_in(parent)?;

@@ -28,9 +28,10 @@ pub struct Work {
     remaining: f32,
 }
 
-//未列出职业的普通动作由工人执行。
+//现场加工按居民职业派发，未列出职业时仅限普通工人。
 fn qualified(w: &GameWorld, i: usize, action: &Alter<ResourceId>) -> bool {
     let c = &w.citizens[i];
+    if c.race == crate::CitizenRace::Construct { return false; }
     if action.jobs.is_empty() { c.job == JobId::Worker }
     else { action.jobs.iter().any(|j| j == c.job.alias(&w.resources)) }
 }

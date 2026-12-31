@@ -265,9 +265,19 @@ impl BlueprintPayload {
     }
 }
 
-// 全游戏统一权威玩家操作指令（单人、房主直开、独立服务端共用同一套指令流）
+//只有明确接管才允许打断工作，延迟到达的方向指令不能重新接管居民。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum CitizenControl {
+    Begin,
+    Move([i8; 3]),
+    End,
+}
+
+//单人、房主直开和独立服务端共用同一套玩家指令。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PlayerCommand {
+    //房主按漫步姿态核对投球起点，落点与伤害只由模拟计算。
+    ThrowOrbital { kind: sh_assets::orbital::Kind, origin: [f32; 3], dir: [f32; 3] },
     //由服务端按发送玩家和 Def 授权处理，不接收函数地址。
     ModAction { id: String, text: String, value: i64 },
     MarkHarvestRect {
@@ -375,7 +385,7 @@ pub enum PlayerCommand {
         build: bool,
         job: bool,
     },
-    SetCraftSpecialty { citizen_id: u32, job_idx: usize, category: Option<String> },
+    SetCraftSpecialty { citizen_id: u32, job_idx: usize, category: Option<String>, enabled: bool },
     SetIngredientPreference { job_idx: usize, recipe_id: String, row: usize, kind: Option<crate::ResourceId> },
     EnqueueCraft {
         front: bool,
@@ -623,4 +633,11 @@ pub enum PlayerCommand {
     LootItem { id: u32 },
     //在点选的设备上安排一次装填和加工。
     FillStation { id: u32, recipe_id: String },
+    //每座城镇可指定一栋已竣工的建筑作为日常留守地点。
+    SetBarracks { building_id: u32, enabled: bool },
+    //铺草只替换指定高度的表土，不增减地形。
+    LayGrass { a: [i32; 2], b: [i32; 2], floor_y: i32 },
+    ControlCitizen { citizen_id: u32, input: CitizenControl },
+    //按实物编号取消搬运，同一格的其他掉落物不受影响。
+    CancelItemHaul { id: u32 },
 }

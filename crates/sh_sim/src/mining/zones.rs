@@ -99,7 +99,7 @@ impl GameWorld {
         let mut zone = MiningZone {
             owner, id, min, max, is_tunnel, paused: false, cells,
             exposed_indices: Vec::new(), index: Default::default(), remaining: 0, frontier_slots: Vec::new(),
-            active: Default::default(), faces: Default::default(),
+            active: Default::default(), faces: Default::default(), pending_chunks: Default::default(),
         };
         zone.refresh_frontier(&self.terrain);
         self.mining_zones.push(zone);

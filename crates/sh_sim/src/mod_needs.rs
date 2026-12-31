@@ -4,6 +4,7 @@ use sh_assets::{native::Point, needs::Need};
 use crate::{CitizenRace, GameWorld, ResourceId, mod_combat::Notice};
 
 mod consume;
+mod drinks;
 pub use consume::ConsumeNeed;
 
 //每行按存档已核对的需求目录排序。初值没有变化的居民不分配记录。

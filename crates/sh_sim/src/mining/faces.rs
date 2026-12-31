@@ -8,6 +8,7 @@ pub(super) struct WorkFaces {
     sections: Vec<Section>,
     blocks: Vec<Block>,
     destinations: Vec<usize>,
+    by_chunk: crate::pathfinder::FastMap<IVec3, Vec<usize>>,
     current: bool,
 }
 
@@ -174,12 +175,17 @@ impl MiningZone {
             }
         }
         self.faces.destinations.clear();
+        self.faces.by_chunk.values_mut().for_each(Vec::clear);
         for &idx in &self.exposed_indices {
             let b = &mut self.faces.blocks[idx];
             let s = &self.faces.sections[b.section as usize];
             //整个分区没有顶面或侧面时，允许从其余外露面开通入口。
             b.selected = !s.any || b.selected && (!b.unsupported || b.sides.count_ones() >= s.corners);
-            if b.selected { self.faces.destinations.push(idx); }
+            if b.selected {
+                self.faces.destinations.push(idx);
+                let chunk = self.cells[idx].cell / crate::CHUNK_SIZE as i32;
+                self.faces.by_chunk.entry(chunk).or_default().push(idx);
+            }
         }
         self.faces.current = true;
     }
@@ -187,6 +193,20 @@ impl MiningZone {
     //普通派工只枚举当前工作面。
     pub(crate) fn destinations(&self) -> &[usize] {
         &self.faces.destinations
+    }
+
+    //用站位范围到矿工的最短距离排序，保留相同距离的所有候选供高度和下标决胜。
+    pub(crate) fn nearby_faces(&self, start: IVec3, heights: &std::ops::RangeInclusive<i32>) -> Vec<(i32, &[usize])> {
+        let side = crate::CHUNK_SIZE as i32;
+        let mut chunks: Vec<_> = self.faces.by_chunk.iter().filter_map(|(&chunk, cells)| {
+            if cells.is_empty() { return None; }
+            let base = chunk * side;
+            let lo = base - IVec3::new(1, *heights.end(), 1);
+            let hi = base + IVec3::splat(side - 1) + IVec3::new(1, -*heights.start(), 1);
+            Some(((start.clamp(lo, hi) - start).length_squared(), cells.as_slice()))
+        }).collect();
+        chunks.sort_unstable_by_key(|c| c.0);
+        chunks
     }
 
     //原地连挖按四个邻柱直接核对相同的工作面。

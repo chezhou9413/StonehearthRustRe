@@ -36,8 +36,9 @@ impl Citizen {
         matches!(self.task, CitizenTask::Sleep { in_bed: true, approach: Some(_), for_injury: true, .. })
     }
 
-    //包扎、投料、剪毛和归栏都按同一骨架的 fiddle 响应帧交接。
+    //魔像按自身骨架的响应帧交接工作，无需读取居民的护理动作。
     pub(crate) fn fiddle_seconds(&self, resources: &ResourceCatalog) -> f32 {
+        if self.race == CitizenRace::Construct { return resources.careers.golem_fiddle_seconds; }
         self.care_clips(resources).treatment.end
     }
 

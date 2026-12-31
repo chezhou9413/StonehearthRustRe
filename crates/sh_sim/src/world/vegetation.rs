@@ -6,6 +6,57 @@ use crate::{GameWorld, HarvestKind, voxel_world::{FEATURE_BLOCK_SIZE, TerrainKin
 const WIDTH: i32 = FEATURE_BLOCK_SIZE as i32;
 
 impl GameWorld {
+    //每天清晨在各城可达的野地补充本地植株。没有母株时也能重新长出。
+    pub(super) fn replenish_wild_plants(&mut self) {
+        let slot = self.biome.slot as usize;
+        if !self.is_camp_placed || self.resources.biomes[slot].cavern.is_some() { return; }
+        let resources = self.resources.clone();
+        let Some(data) = &resources.vanilla else { return };
+        let species = &data.vegetation[slot].wild_growth;
+        if species.is_empty() { return; }
+        let rule = &resources.harvesting.wild_growth;
+        let [inner, outer] = rule.radii.map(i32::from);
+        for i in 0..self.players.len() {
+            if !self.players[i].is_camp_placed { continue; }
+            let owner = self.players[i].player_id;
+            let center = self.player_camp(owner);
+            let regions: std::collections::HashSet<_> = self.citizens.iter()
+                .filter(|c| c.work_player() == owner && !c.is_incapacitated()
+                    && crate::ai::JobCapabilities::for_citizen(self, c).harvest)
+                .map(|c| self.topology.region_of(c.cell_pos())).filter(|&r| r != 0).collect();
+            if regions.is_empty() { continue; }
+            //空间索引按桶取候选，隔山无法采到的菌群不占本城名额。
+            let count = self.nearby_harvest_nodes(center, outer as f32).filter(|n| {
+                matches!(n.kind, HarvestKind::Flora { species: id, .. } if species.contains(&id))
+                    && (n.pos - center).with_y(0.0).length_squared() <= (outer * outer) as f32
+                    && regions.contains(&self.topology.region_of(n.cell))
+                    && self.terrain_explored_for(owner, n.pos)
+            }).take(rule.limit as usize).count();
+            let mut left = rule.daily.min(rule.limit - count as u8);
+            //按地形特征格的边长限制每株的采样次数，地面不合适时不强行生成。
+            for _ in 0..i32::from(left) * WIDTH {
+                let dx = self.plant_coord(-outer, outer);
+                let dz = self.plant_coord(-outer, outer);
+                if !(inner * inner..=outer * outer).contains(&(dx * dx + dz * dz)) { continue; }
+                let (x, z) = (center.x.floor() as i32 + dx, center.z.floor() as i32 + dz);
+                let Some(y) = self.terrain.surface_y(x, z).map(|y| y + 1) else { continue };
+                let cell = IVec3::new(x, y, z);
+                if !super::is_farmable_terrain(self.terrain.get(x, y - 1, z))
+                    || !self.terrain.get(x, y, z).is_air() || self.terrain.is_road(x, y, z)
+                    || self.terrain.is_sheltered(x, y, z) || self.animal_zone_at(cell)
+                    || !regions.contains(&self.topology.region_of(cell))
+                    || !self.terrain_explored_for(owner, cell.as_vec3()) { continue; }
+                let id = species[self.plant_coord(0, species.len() as i32 - 1) as usize];
+                let plant = &data.landmarks.flora[id as usize];
+                let yaw = (self.next_rand_u32() >> 30) as f32 * std::f32::consts::FRAC_PI_2;
+                if self.try_spawn_harvest_node(HarvestKind::flora(id, plant, yaw), cell, yaw, plant.scale) {
+                    left -= 1;
+                    if left == 0 { break; }
+                }
+            }
+        }
+    }
+
     //在闭区间内抽取整数，使用随机数的高位避免连续坐标出现奇偶条纹。
     fn plant_coord(&mut self, low: i32, high: i32) -> i32 {
         low + ((u64::from(self.next_rand_u32()) * (high - low + 1) as u64) >> 32) as i32

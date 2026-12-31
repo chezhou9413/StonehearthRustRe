@@ -215,7 +215,7 @@ impl GameWorld {
         ));
         if nodes_replaced { layout.nodes += 1; }
         if delta.dropped_items.as_ref().is_some_and(|d| d.changes_cells(
-            &self.dropped_items, |i| (i.kind, i.pos, i.loot_requested_by, i.clear_requested_by),
+            &self.dropped_items, |i| (i.kind, i.pos, i.loot_requested_by, i.clear_requested_by, i.haul_paused),
         )) {
             layout.items += 1;
         }
@@ -223,7 +223,7 @@ impl GameWorld {
             |f| (f.id, f.pos, f.yaw, f.built, f.should_restock, f.opening_pile()))) {
             layout.furniture += 1;
         }
-        let slots = delta.stockpile_slots.as_ref().is_some_and(|d| d.changes_cells(&self.stockpile_slots, |s| s.cell));
+        let slots = delta.stockpile_slots.as_ref().is_some_and(|d| d.changes_cells(&self.stockpile_slots, |s| (s.cell, s.zone_id)));
         let plots = delta.farm_plots.as_ref().is_some_and(|d| d.changes_cells(&self.farm_plots, |p| (p.cell, p.zone_id)));
         if plots { layout.plots += 1; }
         if let Some(zones) = &mut delta.mining_zones {

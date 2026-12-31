@@ -9,6 +9,7 @@ pub struct LayoutRevisions {
     pub nodes: u64,
     pub items: u64,
     pub plots: u64,
+    pub stockpiles: u64,
     pub furniture: u64,
 }
 

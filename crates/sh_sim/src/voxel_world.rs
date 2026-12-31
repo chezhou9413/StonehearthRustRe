@@ -343,6 +343,8 @@ pub struct VoxelWorld {
     //由本次建图选出的海拱及风道，坐标相对于玩家选择的落地区。
     pub sea_gates: Vec<IVec2>,
     pub updrafts: Vec<IVec2>,
+    //每步由烟幕弹重建，遮挡识别视线但不改变寻路或实体碰撞。
+    pub(crate) smoke: Vec<(Vec3, f32)>,
     //自然顶岩从这一层开始，露天地图取世界上界。
     pub ceiling_y: i32,
     chunks: World<VoxelChunk>,
@@ -687,6 +689,7 @@ impl VoxelWorld {
         let grid = chunks.grid();
         Self {
             layers: None, rock_layers, water_level, sea_gates, updrafts, ceiling_y, chunks,
+            smoke: Vec::new(),
             skyline_dirty: 0..surface_cache.len(),
             surface_cache,
             interior_cells: HashSet::new(),
@@ -1411,6 +1414,10 @@ impl VoxelWorld {
     pub fn has_line_of_sight(&self, from: Vec3, to: Vec3) -> bool {
         let delta = to - from;
         let dist = delta.length();
+        if dist > 2.0 && self.smoke.iter().any(|&(center, radius)| {
+            let t = ((center - from).dot(delta) / delta.length_squared()).clamp(0.0, 1.0);
+            (from + delta * t).distance_squared(center) < radius * radius
+        }) { return false; }
         if dist <= 0.6 || (dist <= 4.0 * CHUNK_SIZE as f32 && self.clear_sight_layer(from, to)) {
             return true;
         }

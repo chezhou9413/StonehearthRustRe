@@ -72,6 +72,17 @@ pub(super) fn parts(
     Ok((mesh, translucent, parts, absolute))
 }
 
+//先合并同一坐标系下的模型层，再统一定位，避免把汤面单独对齐地面。
+fn fixture_model(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<sh_assets::qb::QbModel, String> {
+    let mut model = assets.load_qb(&entry.qb_path).map_err(|e| e.to_string())?;
+    if let Some(spec) = entry.resource_id.and_then(|id| assets.resources.get(id).meta.furniture.as_ref()) {
+        for path in &spec.placed_layers {
+            model.matrices.extend(assets.load_qb(path).map_err(|e| e.to_string())?.matrices);
+        }
+    }
+    Ok(model)
+}
+
 //模板卡片只读取关门姿态和工位待机首帧，不上传独立的动画网格。
 pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<MeshData, String> {
     let (mut mesh, clear) = preview_mesh_split(assets, entry)?;
@@ -82,6 +93,26 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
 
 //安装与静态展示把透明面拆到独立网格，交给透明管线混合。
 pub(crate) fn preview_mesh_split(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<(MeshData, MeshData), String> {
+    let (mut mesh, mut clear) = fixture_geometry(assets, entry)?;
+    //压缩灯罩的水平占地，灯杆高度、壁挂高度和光效挂点保持不变。
+    if entry.resource_id.and_then(|id| assets.resources.get(id).meta.lamp.as_ref()).is_some_and(|l| !l.is_firepit) {
+        let mut radius = 0.0_f32;
+        for v in mesh.vertices.iter().chain(&clear.vertices) {
+            radius = radius.max(v.position[0].abs()).max(v.position[2].abs());
+        }
+        if radius * entry.scale > 0.49 {
+            let factor = 0.49 / (radius * entry.scale);
+            for v in mesh.vertices.iter_mut().chain(&mut clear.vertices) {
+                v.position[0] *= factor;
+                v.position[2] *= factor;
+            }
+        }
+    }
+    Ok((mesh, clear))
+}
+
+//根据家具的挂点和骨架生成与安装姿态一致的网格。
+fn fixture_geometry(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<(MeshData, MeshData), String> {
     let spec = entry.resource_id.and_then(|id| assets.resources.get(id).meta.furniture.as_ref())
         .ok_or_else(|| lang::trf("client.model_cache.lack_definition_accessories", &[format_args!("{}", entry.uri)]))?;
     let invasion = &assets.vanilla.tribute.aftermath.invasion;
@@ -98,7 +129,8 @@ pub(crate) fn preview_mesh_split(assets: &AssetDatabase, entry: &CatalogEntry) -
     } else if spec.is_portal || spec.workshop.is_some() {
         return combine(assets, entry, None, &[], |_, _, _| {}).map(|(mesh, clear, _)| (mesh, clear));
     } else {
-        return super::centered_qb_data_material(assets, &entry.qb_path, entry.material_remap.as_ref());
+        let (mesh, clear, _) = super::centered_model_geometry_material(&fixture_model(assets, entry)?, entry.material_remap.as_ref());
+        return Ok((mesh, clear));
     };
     let folder = rig_path.rsplit_once('/').ok_or_else(|| lang::trf("client.model_cache.fitting_skeleton_path_missing_directory", &[format_args!("{rig_path}")]))?.0;
     let rig = assets.load_rig(rig_path).map_err(|e| e.to_string())?;
@@ -109,14 +141,22 @@ pub(crate) fn preview_mesh_split(assets: &AssetDatabase, entry: &CatalogEntry) -
 
 //静态家具的顶点、法线和货位共用同一局部变换。无挂点的箱柜按占地中心摆放。
 pub(super) fn static_mesh(assets: &AssetDatabase, entry: &CatalogEntry, anchored: bool) -> Result<(MeshData, MeshData, Mat4), String> {
-    let (mut mesh, mut clear, center) = super::centered_geometry_material(assets, &entry.qb_path, entry.material_remap.as_ref())?;
+    let (mut mesh, mut clear, center) = super::centered_model_geometry_material(&fixture_model(assets, entry)?, entry.material_remap.as_ref());
     let axes = Vec3::new(-1.0, 1.0, -1.0);
     let local = if anchored {
         let offset = center * axes * entry.scale - entry.model_origin;
         fixture_transform(Some(entry), Vec3::ZERO, 0.0).inverse().transform_vector3(offset)
     } else { Vec3::ZERO };
-    //床椅在乘坐变换中已转换到实体坐标。
-    let basis = if entry.is_chair || entry.category == sh_assets::catalog::CatalogCategory::Bed { Vec3::ONE } else { axes };
+    let meta = entry.resource_id.map(|id| &assets.resources.get(id).meta);
+    //无挂点的箱柜沿用模型原始朝向，锁扣、内部货位与摆放箭头共用这一变换。
+    let basis = if entry.is_chair || entry.category == sh_assets::catalog::CatalogCategory::Bed
+        || !anchored && meta.is_some_and(|m| m.storage.is_some()) { Vec3::ONE } else { axes };
+    let mut local = local;
+    if meta.and_then(|m| m.furniture.as_ref()).is_some_and(|s| s.wall_sign) {
+        //招牌以靠墙的托架末端为准，牌面从墙体向外伸，避免模型居中后半截埋墙。
+        let back = mesh.vertices.iter().chain(&clear.vertices).map(|v| v.position[2] * basis.z).fold(f32::NEG_INFINITY, f32::max);
+        if back.is_finite() { local.z = 0.5 / entry.scale - back; }
+    }
     for v in mesh.vertices.iter_mut().chain(&mut clear.vertices) {
         v.position = (Vec3::from(v.position) * basis + local).to_array();
         v.normal = (Vec3::from(v.normal) * basis).to_array();
@@ -206,7 +246,7 @@ fn combine(
     assets: &AssetDatabase, entry: &CatalogEntry, rig: Option<&RigSkeleton>, clips: &[&RigAnimation],
     mut part_ready: impl FnMut(&str, &MeshData, &MeshData),
 ) -> Result<(MeshData, MeshData, bool), String> {
-    let qb = assets.load_qb(&entry.qb_path).map_err(|e| e.to_string())?;
+    let qb = fixture_model(assets, entry)?;
     let remap = entry.material_remap.as_ref();
     let origin = entry.model_origin / entry.scale;
     let absolute = match (rig, clips.first()) {

@@ -148,16 +148,32 @@ impl GameWorld {
     pub(super) fn begin_melee(&mut self, i: usize, target: CombatTarget, nearby: &mut Vec<usize>) {
         let Some(action) = self.choose_melee(i, target) else { return };
         let rules = &self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.close_action_loaded_yet").constants.melee;
-        let clip = rules.clips[action.motion as usize];
+        let c = &self.citizens[i];
+        let (motion, duration) = if action.motion == MeleeMotion::Thrust {
+            let clip = match c.race {
+                CitizenRace::Rabbit => rules.thrust[2].as_ref(),
+                CitizenRace::Human | CitizenRace::Orc | CitizenRace::Custom(_) => {
+                    let female = crate::HumanAppearanceSpec::decode(c.appearance_id).is_female;
+                    rules.thrust[usize::from(female)].as_ref()
+                }
+                _ => None,
+            };
+            match clip {
+                Some(clip) => (action.motion, clip.end),
+                None => (MeleeMotion::Forehand, c.melee_clip_end(rules.clips[MeleeMotion::Forehand as usize])),
+            }
+        } else {
+            (action.motion, c.melee_clip_end(rules.clips[action.motion as usize]))
+        };
         //攻速数值补丁加快出手时，整段动画和命中帧按同一倍率缩短。
         let speed = self.mod_attack_speed(&self.citizens[i]);
         let c = &mut self.citizens[i];
-        let end = c.melee_clip_end(clip) / speed;
+        let end = duration / speed;
         let contact = self.resources.modifiers.melee_contact.get(&action.motion)
             .map_or(action.contact / speed, |&frame| f32::from(frame) / sh_assets::rig::FRAMES_PER_SECOND / speed).min(end);
         c.melee.action_speed = Some(speed);
         c.path.clear();
-        c.set_anim(animation(action.motion), true);
+        c.set_anim(animation(motion), true);
         c.attack_cd = end;
         if action.cooldown > 0.0 { c.melee.cooldowns.push((action.id, action.cooldown)); }
         c.melee.contact = (contact > 0.0).then_some((target, action.id, end - contact));

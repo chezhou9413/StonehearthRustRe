@@ -86,6 +86,7 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
         slot_id.contains(token)
             || town_name.contains(token)
             || details.contains(token)
+            || meta.world_seed.is_some_and(|seed| seed.to_string().contains(token))
             || meta
                 .mods
                 .iter()
@@ -159,7 +160,7 @@ pub(super) fn draw_save_row(
 ) {
     let is_sel = ui_state.selected_save_slot.as_deref() == Some(meta.slot_id.as_str());
     let row_r = ui
-        .allocate_exact_size(Vec2::new(row_width, 62.0), Sense::hover())
+        .allocate_exact_size(Vec2::new(row_width, if meta.world_seed.is_some() { 78.0 } else { 62.0 }), Sense::hover())
         .0;
     //写入成功后只定位一次，随后允许玩家自由滚动。
     if is_sel && ui_state.focus_saved_slot {
@@ -181,7 +182,7 @@ pub(super) fn draw_save_row(
         },
     );
     let left = if let Some(texture) = super::thumbnail(ui.ctx(), meta) {
-        let frame = Rect::from_min_size(row_r.min + Vec2::splat(4.0), Vec2::new(96.0, 54.0));
+        let frame = Rect::from_min_size(row_r.left_center() + Vec2::new(4.0, -27.0), Vec2::new(96.0, 54.0));
         crate::ui_shell_kit::paint_icon_contain(ui.painter(), frame, &texture, Color32::WHITE);
         110.0
     } else { 14.0 };
@@ -207,7 +208,7 @@ pub(super) fn draw_save_row(
         String::new()
     };
     ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
-        row_r.min + Vec2::new(left, 10.0),
+        row_r.min + Vec2::new(left, 7.0),
         Align2::LEFT_TOP,
         lang::trf("ui.save.day_town_tier", &[format_args!("{tag}"),
                 format_args!("{}", meta.town_name),
@@ -218,7 +219,7 @@ pub(super) fn draw_save_row(
         Color32::from_rgb(255, 234, 158),
     );
     ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
-        row_r.min + Vec2::new(left, 36.0),
+        row_r.min + Vec2::new(left, 31.0),
         Align2::LEFT_TOP,
         lang::trf("ui.save.hearthlings_net_worth_slot", &[format_args!("{}", meta.kingdom_name.as_deref().unwrap_or(k.short_label())),
                 format_args!("{}", meta.biome_label),
@@ -229,6 +230,19 @@ pub(super) fn draw_save_row(
         FontId::proportional(12.0),
         Color32::from_rgb(206, 214, 198),
     );
+    if let Some(seed) = meta.world_seed {
+        let area = ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
+            row_r.min + Vec2::new(left, 52.0), Align2::LEFT_TOP,
+            lang::trf("ui.save.seed", &[format_args!("{seed}")]),
+            FontId::proportional(13.0), Color32::from_rgb(223, 210, 169),
+        );
+        if ui.interact(area.expand(2.0).intersect(row_r), ui.id().with(("copy_seed", &meta.slot_id)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(lang::tr("ui.save.copy_seed")).clicked() {
+            ui.ctx().copy_text(seed.to_string());
+            actions.small_click = true;
+            return;
+        }
+    }
     if resp.clicked() {
         ui_state.selected_save_slot = Some(meta.slot_id.clone());
         ui_state.save_confirmation = None;

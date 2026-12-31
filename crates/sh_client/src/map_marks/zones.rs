@@ -2,7 +2,7 @@ use ironvoxel::coords::FastMap;
 
 use super::{MapMarks, MiningCut, Paint};
 use crate::camera::Frustum;
-use glam::{IVec2, IVec3, Vec3};
+use glam::{IVec2, IVec3};
 use sh_sim::GameWorld;
 use crate::ui::SelectedTarget;
 
@@ -31,71 +31,126 @@ fn cell_edges(cell: IVec3, mut same: impl FnMut(IVec3) -> bool) -> u32 {
     mask
 }
 
-//区域边界只从真实顶面画一次，悬停、选中与常显复用同一份几何。
+//区域几何与悬停颜色分开保存，镜头移动时只裁剪合并后的横条。
+#[derive(Default)]
+pub struct ZoneCache {
+    revisions: [u64; 6],
+    zones: Vec<(SelectedTarget, IVec3, IVec3, bool)>,
+    next: Vec<(SelectedTarget, IVec3, IVec3, bool)>,
+    paints: Vec<Paint>,
+    cells: FastMap<IVec3, usize>,
+    strips: Vec<(IVec3, i32, u32, usize)>,
+}
+
+impl ZoneCache {
+    //同一行上下边界一致的格子共用一个面，两端保留实际缺口。
+    fn rebuild(&mut self, world: &GameWorld, cut: &MiningCut, buildings: &crate::terrain_vision::BuildingCut) {
+        self.cells.clear();
+        self.strips.clear();
+        let supported = |p| cut.supports_zone_mark(p - IVec3::Y);
+        let mut stock = FastMap::default();
+        for (idx, &(target, lo, hi, spaced)) in self.zones.iter().enumerate() {
+            if let SelectedTarget::StockpileZone(id) = target {
+                stock.insert(id, idx);
+                continue;
+            }
+            let farm = matches!(target, SelectedTarget::FarmZone(_));
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let p = IVec3::new(x, lo.y, z);
+                    if supported(p) && (farm || world.terrain.surface_y(x, z) == Some(lo.y - 1)) {
+                        self.cells.insert(p, idx);
+                    }
+                }
+            }
+            if spaced && let SelectedTarget::FarmZone(id) = target {
+                let start = world.farm_plots.partition_point(|p| p.zone_id < id);
+                for p in world.farm_plots[start..].iter().take_while(|p| p.zone_id == id) {
+                    if !p.is_furrow && supported(p.cell) {
+                        self.strips.push((p.cell, p.cell.x, 15, 0));
+                    }
+                }
+            }
+        }
+        if !stock.is_empty() {
+            for s in &world.stockpile_slots {
+                if let Some(&idx) = stock.get(&s.zone_id) && supported(s.cell)
+                    && !buildings.hidden(world, s.cell - IVec3::Y) {
+                    self.cells.entry(s.cell).or_insert(idx);
+                }
+            }
+        }
+        for (&cell, &id) in &self.cells {
+            let same = |p| self.cells.get(&p) == Some(&id);
+            let edges = |p| cell_edges(p, same);
+            let left = edges(cell);
+            if left & 1 == 0 && edges(cell - IVec3::X) & 12 == left & 12 { continue; }
+            let mut end = cell;
+            let mut right = left;
+            while right & 2 == 0 {
+                let next = edges(end + IVec3::X);
+                if next & 12 != left & 12 { break; }
+                end.x += 1;
+                right = next;
+            }
+            self.strips.push((cell, end.x, (left & !2) | (right & 2), id + 1));
+        }
+    }
+}
+
+//只在区域占地、可见范围或支撑面变化时重算邻接关系，首个颜色保留给果园种植点。
 pub fn zone_marks(
-    marks: &mut MapMarks, cells: &mut FastMap<IVec3, (SelectedTarget, Paint)>,
+    marks: &mut MapMarks, cache: &mut ZoneCache,
     world: &GameWorld, frustum: &Frustum, cut: &MiningCut,
     buildings: &crate::terrain_vision::BuildingCut,
     paint_for: impl Fn(SelectedTarget, [u8; 3]) -> Option<Paint>,
 ) {
-    //只为视野内的格子和相邻一圈计算边线，镜头外的城镇不进入哈希表。
-    cells.clear();
-    let visible = |cell: IVec3| frustum.intersects_sphere(cell.as_vec3() + Vec3::splat(0.5), 2.5)
-        && cut.supports_zone_mark(cell - IVec3::Y);
-    for s in &world.stockpile_slots {
-        let zone = SelectedTarget::StockpileZone(s.zone_id);
-        if let Some(paint) = paint_for(zone, STOCK) && visible(s.cell) && !buildings.hidden(world, s.cell - IVec3::Y) {
-            cells.insert(s.cell, (zone, paint));
+    cache.next.clear();
+    cache.paints.clear();
+    cache.paints.push(Paint::new([196, 255, 116], 95, 218, 0.1));
+    for z in &world.stockpile_zones {
+        let target = SelectedTarget::StockpileZone(z.id);
+        if let Some(paint) = paint_for(target, STOCK) {
+            cache.next.push((target, IVec3::ZERO, IVec3::ZERO, false));
+            cache.paints.push(paint);
         }
     }
-    //果园、灌木园的留空格也占地，按田界画外框并单独标出实际种植点。
+    let stock = !cache.next.is_empty();
     for field in &world.farm_zones {
-        let zone = SelectedTarget::FarmZone(field.id);
-        let Some(paint) = paint_for(zone, FARM) else { continue };
-        let min = field.origin_xz;
-        let end = min + field.size_xz;
-        let lo = IVec3::new(min.x, field.y, min.y).as_vec3();
-        let hi = IVec3::new(end.x, field.y + 1, end.y).as_vec3();
-        if !frustum.intersects_aabb(lo, hi) { continue; }
-        for z in min.y..end.y {
-            for x in min.x..end.x {
-                let cell = IVec3::new(x, field.y, z);
-                if visible(cell) { cells.insert(cell, (zone, paint)); }
-            }
-        }
-        if !field.underground && world.crops.layouts.get(field.layout as usize)
-            .is_some_and(|shape| shape.border > 0 || shape.pattern.iter().any(|line| line.contains(&0))) {
-            let start = world.farm_plots.partition_point(|p| p.zone_id < field.id);
-            for p in world.farm_plots[start..].iter().take_while(|p| p.zone_id == field.id) {
-                if !p.is_furrow && visible(p.cell) {
-                    let at = IVec2::new(p.cell.x, p.cell.z);
-                    marks.ground(at, at, p.cell.y as f32, 15, Paint::new([196, 255, 116], 95, 218, 0.1));
-                }
-            }
-        }
+        let target = SelectedTarget::FarmZone(field.id);
+        let Some(paint) = paint_for(target, FARM) else { continue };
+        let lo = IVec3::new(field.origin_xz.x, field.y, field.origin_xz.y);
+        let hi = lo + IVec3::new(field.size_xz.x - 1, 0, field.size_xz.y - 1);
+        let spaced = !field.underground && world.crops.layouts.get(field.layout as usize)
+            .is_some_and(|shape| shape.border > 0 || shape.pattern.iter().any(|line| line.contains(&0)));
+        cache.next.push((target, lo, hi, spaced));
+        cache.paints.push(paint);
     }
+    let before = cache.next.len();
     let pastures = world.pasture_zones.iter().map(|s| (SelectedTarget::PastureZone(s.id),
         IVec2::from_array(s.min_xz), IVec2::from_array(s.max_xz), s.center.y, PASTURE));
     let traps = world.trapping_zones.iter().map(|s| (SelectedTarget::TrappingZone(s.id), s.min_xz, s.max_xz, s.floor_y, TRAP));
-    for (zone, min, max, y, rgb) in pastures.chain(traps) {
-        let Some(paint) = paint_for(zone, rgb) else { continue; };
-        let lo = IVec3::new(min.x, y, min.y).as_vec3() - Vec3::splat(2.0);
-        let hi = IVec3::new(max.x, y, max.y).as_vec3() + Vec3::splat(3.0);
-        if !frustum.intersects_aabb(lo, hi) { continue; }
-        for z in min.y..=max.y {
-            for x in min.x..=max.x {
-                let cell = IVec3::new(x, y, z);
-                if visible(cell) && world.terrain.surface_y(x, z) == Some(y - 1) {
-                    cells.insert(cell, (zone, paint));
-                }
-            }
+    for (target, min, max, y, rgb) in pastures.chain(traps) {
+        if let Some(paint) = paint_for(target, rgb) {
+            cache.next.push((target, IVec3::new(min.x, y, min.y), IVec3::new(max.x, y, max.y), false));
+            cache.paints.push(paint);
         }
     }
-    for (&cell, &(id, paint)) in cells.iter() {
-        if !frustum.intersects_sphere(cell.as_vec3() + Vec3::splat(0.5), 1.5) { continue; }
-        let edges = cell_edges(cell, |n| cells.get(&n).is_some_and(|&(other, _)| other == id));
-        let at = IVec2::new(cell.x, cell.z);
-        marks.ground(at, at, cell.y as f32, edges, paint);
+    if cache.next.is_empty() { return; }
+    let layout = &world.spatial.layout;
+    let revisions = [layout.plots, cut.visibility_revision, cut.designation_revision,
+        if stock { layout.stockpiles } else { 0 }, if stock { buildings.visibility_revision } else { 0 },
+        if before != cache.next.len() { world.terrain.nav_revision } else { 0 }];
+    if cache.zones != cache.next || cache.revisions != revisions {
+        std::mem::swap(&mut cache.next, &mut cache.zones);
+        cache.revisions = revisions;
+        cache.rebuild(world, cut, buildings);
+    }
+    for &(p, x, edges, id) in &cache.strips {
+        let end = IVec3::new(x + 1, p.y + 1, p.z + 1);
+        if frustum.intersects_aabb(p.as_vec3(), end.as_vec3()) {
+            marks.ground(IVec2::new(p.x, p.z), IVec2::new(x, p.z), p.y as f32, edges, cache.paints[id]);
+        }
     }
 }
 

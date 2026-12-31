@@ -20,19 +20,30 @@ pub(super) fn draw(ui: &mut Ui, rect: Rect, view: &RecipeView<'_>, recipe: &Reso
             }
             ScrollArea::vertical().id_salt("specialties").max_height(220.0).show(ui, |ui| {
                 for c in world.citizens.iter().filter(|c| c.owner == view.owner && c.job == view.job && c.golem.is_none()) {
-                    let selected = town.craft_specialties.get(&c.id).filter(|(job, _)| *job == c.job)
-                        .map(|(_, key)| key.as_str());
+                    let excluded = town.craft_exclusions.get(&c.id).filter(|(job, _)| *job == c.job)
+                        .map(|(_, keys)| keys);
+                    let accepts = |key: &str| excluded.is_none_or(|set| !set.contains(key));
+                    let count = categories.keys().filter(|k| accepts(k)).count();
                     let all = lang::tr("ui.workshop.all_categories");
-                    let label = selected.and_then(|k| categories.get(k).copied()).unwrap_or(all);
+                    let label = if count == categories.len() { all.to_owned() } else { format!("{count}/{}", categories.len()) };
                     ui.push_id(c.id, |ui| ui.menu_button(format!("{}  ·  {label}", c.name), |ui| {
-                        for (key, title) in std::iter::once((None, all)).chain(categories.iter().map(|(&k, &v)| (Some(k), v))) {
-                            if ui.selectable_label(selected == key, title).clicked() {
-                                actions.player_commands.push(PlayerCommand::SetCraftSpecialty {
-                                    citizen_id: c.id, job_idx, category: key.map(str::to_owned),
-                                });
-                                ui.close_menu();
-                            }
+                        let mut checked = count == categories.len();
+                        if ui.checkbox(&mut checked, all).changed() {
+                            actions.player_commands.push(PlayerCommand::SetCraftSpecialty {
+                                citizen_id: c.id, job_idx, category: None, enabled: checked,
+                            });
                         }
+                        ui.separator();
+                        ScrollArea::vertical().id_salt(("categories", c.id)).max_height(280.0).show(ui, |ui| {
+                            for (&key, &title) in &categories {
+                                let mut enabled = accepts(key);
+                                if ui.push_id(key, |ui| ui.checkbox(&mut enabled, title)).inner.changed() {
+                                    actions.player_commands.push(PlayerCommand::SetCraftSpecialty {
+                                        citizen_id: c.id, job_idx, category: Some(key.to_owned()), enabled,
+                                    });
+                                }
+                            }
+                        });
                     }));
                 }
             });

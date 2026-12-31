@@ -161,7 +161,7 @@ pub fn draw_title_screen(
             ctx,
             tex,
             assets,
-            rect(0.0, 446.0, 700.0, 68.0),
+            rect(0.0, 446.0, 346.0, 68.0),
             &t("ui.title.mods"),
             36.0 * s,
             s,
@@ -172,6 +172,13 @@ pub fn draw_title_screen(
         {
             state.show_mods_panel = true;
             actions.small_click = true;
+        }
+        if sh_flat_button(
+            ui, ctx, tex, assets, rect(354.0, 446.0, 346.0, 68.0),
+            lang::tr("ui.announcements.title"), 34.0 * s, s, true,
+        ).clicked() {
+            state.announcements.browse();
+            actions.opened_menu = true;
         }
         for (idx, label) in [t("ui.title.about"), t("ui.title.settings"), t("ui.feedback.short"), t("ui.title.quit")].iter().enumerate() {
             if sh_flat_button(

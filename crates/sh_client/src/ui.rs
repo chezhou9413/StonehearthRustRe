@@ -199,6 +199,7 @@ pub struct UiState {
     pub show_settings_panel: bool,
     pub show_esc_menu: bool,
     pub feedback: crate::feedback::Feedback,
+    pub(crate) announcements: crate::feedback::announcements::Announcements,
     pub quit_request: Option<QuitTarget>,
     pub show_about_panel: bool,
     pub about_tab: AboutTab,
@@ -381,6 +382,7 @@ impl Default for UiState {
             show_settings_panel: false,
             show_esc_menu: false,
             feedback: Default::default(),
+            announcements: Default::default(),
             quit_request: None,
             show_about_panel: false,
             about_tab: AboutTab::Version,
@@ -553,6 +555,7 @@ pub struct UiActions {
     pub test_audio: bool,
     pub reset_camera: bool,
     pub enter_walk: bool,
+    pub control_citizen: Option<u32>,
     pub focus_pos: Option<Vec3>,
     pub select_target: Option<SelectedTarget>,
     pub clear_selection: bool,
@@ -836,7 +839,7 @@ pub fn build_ui(
     {
         draw_original_unit_frame(ctx, tex, assets, ui_state, tool, world, local_player_id, target, settings, &mut actions);
     }
-    draw_crop_palette(ctx, tex, assets, ui_state, world, local_player_id, selected, &mut actions);
+    draw_crop_palette(ctx, tex, assets, ui_state, world, local_player_id, selected, &mut settings.classic_farm, &mut actions);
     let mut notices = draw_build_window(ctx, tex, assets, world, local_player_id, selected,
         settings, top, ui_state, tool, &mut actions);
     crate::ui_build_designer::confirm_action(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions);

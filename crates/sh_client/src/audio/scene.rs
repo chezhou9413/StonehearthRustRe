@@ -152,6 +152,7 @@ fn citizen_cue(world: &GameWorld, c: &Citizen, workshop: &WorkshopAudio) -> Opti
         //战斗中的居民近战动作按对应效果音轨播放。
         AnimState::MeleeSwing if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeSwing),
         AnimState::MeleeTwoHanded if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeTwoHanded),
+        AnimState::Thrust if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::Thrust),
         AnimState::MeleeBackhand if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeBackhand),
         AnimState::MeleeSpin if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::MeleeSpin),
         AnimState::PowerSpike if matches!(c.task, CitizenTask::Fight { .. }) => Some(Cue::PowerSpike),
@@ -319,7 +320,7 @@ impl Scene {
         let keep = |cue: Cue| !cue.is_work() && !cue.is_meal()
             && !matches!(cue, Cue::Door(..) | Cue::Equip(_) | Cue::Gizmo(_)
                 | Cue::BowShot | Cue::BowFast | Cue::BowDouble | Cue::Ranged(_)
-                | Cue::MeleeSwing | Cue::MeleeTwoHanded | Cue::MeleeBackhand | Cue::MeleeSpin | Cue::PowerSpike
+                | Cue::MeleeSwing | Cue::MeleeTwoHanded | Cue::MeleeBackhand | Cue::MeleeSpin | Cue::PowerSpike | Cue::Thrust
                 | Cue::MonsterMelee(_) | Cue::CorruptForehand | Cue::CorruptBackhand
                 | Cue::EntlingMageForehand | Cue::EntlingMageBackhand
                 | Cue::GoblinForehand | Cue::GoblinBackhand
@@ -500,7 +501,7 @@ impl Scene {
             let anim_cue = cue.is_work() || cue.is_meal()
                 || matches!((entity, cue), (Entity::Hostile(_), Cue::Animal(..)))
                 || matches!(cue, Cue::Promote | Cue::Furious | Cue::BowShot | Cue::BowFast | Cue::BowDouble | Cue::Ranged(_)
-                    | Cue::MeleeSwing | Cue::MeleeTwoHanded | Cue::MeleeBackhand | Cue::MeleeSpin | Cue::PowerSpike
+                    | Cue::MeleeSwing | Cue::MeleeTwoHanded | Cue::MeleeBackhand | Cue::MeleeSpin | Cue::PowerSpike | Cue::Thrust
                     | Cue::MonsterMelee(_) | Cue::CorruptForehand | Cue::CorruptBackhand
                     | Cue::GoblinForehand | Cue::GoblinBackhand
                     | Cue::Block | Cue::Parry | Cue::Dodge

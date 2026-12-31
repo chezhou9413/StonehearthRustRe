@@ -19,6 +19,17 @@ pub struct HarvestRules {
     harvest_radius: u16,
     clearing_radius: u16,
     pub demand_limit: u8,
+    pub wild_growth: WildGrowth,
+}
+
+//按物品分类选取本地物种，限定每座城镇周边的野生植株数量。
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WildGrowth {
+    pub category: String,
+    pub radii: [u8; 2],
+    pub daily: u8,
+    pub limit: u8,
 }
 
 impl HarvestRules {
@@ -27,6 +38,12 @@ impl HarvestRules {
         let cfg: Self = registry.definition(vfs, "sh_core:harvesting")?;
         if cfg.harvest_radius == 0 || cfg.clearing_radius == 0 || cfg.demand_limit == 0 {
             return Err(AssetError::Definition(lang::tr("assets.gameplay.sh_core_harvesting_collection_radius").into()));
+        }
+        let rule = &cfg.wild_growth;
+        let [inner, outer] = rule.radii;
+        if rule.category.is_empty() || inner >= outer || u16::from(outer) > cfg.harvest_radius
+            || rule.daily == 0 || rule.daily > rule.limit {
+            return Err(AssetError::Definition(lang::tr("assets.gameplay.invalid_wild_growth").into()));
         }
         Ok(cfg)
     }
@@ -165,10 +182,24 @@ impl AnimalWorkRules {
     }
 }
 
+//同一套重量用于派工、交接和背包显示，每件实物至少占一个重量单位。
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackWeights {
+    pub capacity_per_slot: std::num::NonZeroU8,
+    pub wood: std::num::NonZeroU8,
+    pub stone: std::num::NonZeroU8,
+    pub food: std::num::NonZeroU8,
+    pub fiber: std::num::NonZeroU8,
+    pub furniture: std::num::NonZeroU8,
+    pub other: std::num::NonZeroU8,
+}
+
 //搬运权重只在加载时归一化。派工时直接读取数值，不再查询脚本或 JSON。
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HaulingRules {
+    pub weights: PackWeights,
     pub pickup_radius: i32,
     pub auto_haul_radius: i32,
     pub next_pickup_steps: usize,

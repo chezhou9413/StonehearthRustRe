@@ -82,6 +82,7 @@ pub struct ResourceCatalog {
     pub fuel_filters: std::collections::BTreeMap<ResourceId, crate::fuel::FuelFilters>,
     pub biomes: Vec<crate::biomes::Biome>,
     pub map_options: Vec<crate::map_options::MapOption>,
+    pub orbit: Option<crate::orbital::Rules>,
     pub embark_editor: Option<EmbarkEditor>,
     pub mod_schedule: crate::native::automation::Schedule,
     pub mechanical: crate::mechanical::Catalog,
@@ -165,6 +166,7 @@ impl ResourceCatalog {
             fuel_filters: Default::default(),
             biomes: Vec::new(),
             map_options: Vec::new(),
+            orbit: None,
             embark_editor: None,
             mod_schedule: Default::default(),
             mechanical: Default::default(),
@@ -190,6 +192,22 @@ impl ResourceCatalog {
     #[inline]
     pub fn get(&self, id: ResourceId) -> &ResourceDef {
         &self.items[id.0 as usize]
+    }
+
+    //一件实物按搬运形态称重，成品家具不按制作原料的类别计重。
+    pub fn carry_weight(&self, id: ResourceId) -> usize {
+        let item = self.get(id);
+        let w = self.hauling.weights;
+        let weight = match item.category {
+            ResourceCategory::Food => w.food,
+            _ if item.meta.unlock_crop.is_some() || item.meta.raw_category == "seed" => w.fiber,
+            _ if item.meta.furniture.is_some() && item.meta.geomancy.is_none() => w.furniture,
+            ResourceCategory::Wood => w.wood,
+            ResourceCategory::Stone => w.stone,
+            ResourceCategory::Fiber => w.fiber,
+            ResourceCategory::Other => w.other,
+        };
+        usize::from(weight.get())
     }
 
     pub fn find(&self, key_or_uri: &str) -> Option<ResourceId> {

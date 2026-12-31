@@ -119,12 +119,15 @@ pub(crate) enum FixtureRegions {
 #[derive(Debug, Clone)]
 pub struct FurnitureSpec {
     pub placed_qb: String,
+    pub placed_layers: Vec<String>,
     pub mount_offset: Vec3,
     pub mounted_qb: Option<String>,
     pub model_origin: Vec3,
     //没有骨架的偏心模型直接使用实体定义的挂点。
     pub static_pivot: bool,
     pub model_yaw: f32,
+    pub placement_arrow_degrees: i32,
+    pub wall_sign: bool,
     pub placeable_on_ground: bool,
     pub placeable_on_walls: bool,
     pub placeable_on_windows: bool,
@@ -162,6 +165,7 @@ pub struct FurnitureSpec {
     pub workshop: Option<WorkshopSpec>,
     //空桶等设备由装填选项指定操作职业，不一定带工作台组件。
     pub fill_job: Option<String>,
+    pub refill_inputs: Vec<String>,
     pub portal_cut: Option<(IVec2, IVec2)>,
     //由实体 render_info 的 color_map 与 material_maps 合成的颜色替换和透明/发光样式。
     pub material_remap: Option<crate::color_map::MaterialRemap>,
@@ -260,7 +264,7 @@ pub struct ItemMeta {
     pub variable_quality: bool,
     pub talisman_job: Option<String>,
     pub food: Option<FoodSpec>,
-    //饮料只供选中信息框展示，绝不参与 meta.food 的进食/库存/评分核心逻辑。
+    //饮品按独立需求取用，不计入口粮。
     pub drink: Option<DrinkSpec>,
     pub decay: Option<Box<super::decay::DecaySpec>>,
     pub storage: Option<StorageSpec>,
@@ -502,8 +506,10 @@ fn parse_item_alias(
         return None;
     }
 
-    let placed_qb = extract_qb_path(vfs, registry, &root_doc, &root_path)
-        .or_else(|| ghost.as_ref().and_then(|(doc, path)| extract_qb_path(vfs, registry, doc, path)));
+    let root_qb = extract_qb_path(vfs, registry, &root_doc, &root_path);
+    let placed_source = if root_qb.is_some() { Some((&root_doc, &root_path)) }
+        else { ghost.as_ref().map(|(doc, path)| (doc, path)) };
+    let placed_qb = root_qb.or_else(|| placed_source.and_then(|(doc, path)| extract_qb_path(vfs, registry, doc, path)));
     let render_scale = |doc: &Value| doc.pointer("/components/render_info/scale").and_then(Value::as_f64);
     let scale = render_scale(&root_doc).or_else(|| ghost_doc.and_then(render_scale)).unwrap_or(0.1) as f32;
     //物品模型默认每十个体素占一格，种子不能继承栽种后土堆的比例。
@@ -608,6 +614,11 @@ fn parse_item_alias(
     };
     let mut furniture = parse_furniture_spec(&root_doc, ghost_doc, placed_qb, alias, open_loot);
     if let Some(spec) = &mut furniture {
+        //同一外观的锅体、燃料和内容物共用枢轴，随机候选只解析一层。
+        if let Some((doc, base)) = placed_source {
+            spec.placed_layers = variant_models(doc, "default").iter().skip(1)
+                .filter_map(|model| model_path(vfs, registry, base, model)).collect();
+        }
         spec.material_remap = parse_material_remap(vfs, registry, &root_doc, ghost_doc, &root_path);
     }
     //床位由归属和睡眠系统管理，不向搬运任务开放普通仓位。
@@ -616,6 +627,18 @@ fn parse_item_alias(
             .inspect_err(|e| log::error!("{alias} 仓储分类读取失败，{e}")).ok()? };
     if let Some(spec) = &mut furniture {
         spec.is_window = spec.portal_cut.is_some() && spec.door.is_none() && tag_strings.iter().any(|t| t == "window");
+        spec.wall_sign = spec.placeable_on_walls && tag_strings.iter().any(|t| t == "sign");
+        if spec.wall_sign { spec.static_pivot = true; }
+        //居中摆放的地面模型以正 Z 为正面。挂点、床椅和门窗已转到实体坐标，工位优先标操作侧。
+        let centered = spec.placeable_on_ground && !spec.static_pivot && !spec.is_portal && !spec.is_chair && !spec.is_bed;
+        let arrow = spec.workshop.as_ref().map(|w| w.placement_arrow_degrees).or_else(|| {
+            root_doc.pointer("/components/mob/placement_arrow_degrees")
+                .or_else(|| ghost_doc?.pointer("/components/mob/placement_arrow_degrees"))
+                .and_then(Value::as_i64).map(|v| v as i32)
+        });
+        spec.placement_arrow_degrees = arrow.unwrap_or_else(|| {
+            if spec.wall_sign { 0 } else { spec.model_yaw.to_degrees().round() as i32 + if centered { 180 } else { 0 } }
+        }).rem_euclid(360);
         //机关和空炮座也带有防御标签，耐久由机关定义管理。
         let data = &root_doc["entity_data"];
         if spec.door.is_none() && (spec.is_window || tag_strings.iter().any(|t| t == "fence" || t == "defense"))
@@ -1058,8 +1081,11 @@ fn parse_furniture_spec(
     let (collision_min, collision_max) = grid_box((min, max));
     let footprint = (max - min).ceil().as_ivec3();
     let workshop = WorkshopSpec::read(root_doc, (collision_min, collision_max));
-    let fill_job = root_doc.pointer("/entity_data/stonehearth_ace:transform_data/transform_options")
-        .and_then(Value::as_object).and_then(|options| options.values().find_map(|option| {
+    let options = root_doc.pointer("/entity_data/stonehearth_ace:transform_data/transform_options").and_then(Value::as_object);
+    let refill_inputs = options.into_iter().flat_map(|o| o.values())
+        .filter(|o| o["auto_request"] == true)
+        .filter_map(|o| o["transform_ingredient_uri"].as_str().map(str::to_owned)).collect();
+    let fill_job = options.and_then(|options| options.values().find_map(|option| {
             option["transform_ingredient_uri"].as_str()?;
             option["worker_required_job"].as_object()?.iter()
                 .find(|(_, enabled)| enabled.as_bool() == Some(true)).map(|(job, _)| job.clone())
@@ -1075,12 +1101,15 @@ fn parse_furniture_spec(
 
     Some(FurnitureSpec {
         placed_qb: qb,
+        placed_layers: Vec::new(),
         mount_offset: extract_vec3(root_doc.pointer("/components/stonehearth:mount/mount_offset")).unwrap_or(Vec3::ZERO),
         mounted_qb: None,
         model_origin,
         static_pivot: model_origin != Vec3::ZERO && !is_portal
             && root_doc.pointer("/components/render_info/animation_table").is_none(),
         model_yaw: model_yaw.to_radians() as f32,
+        placement_arrow_degrees: 0,
+        wall_sign: false,
         placeable_on_ground,
         placeable_on_walls,
         placeable_on_windows: placeable_on_walls && ef["placeable_on_windows"] == true,
@@ -1119,6 +1148,7 @@ fn parse_furniture_spec(
         region_origin,
         workshop,
         fill_job,
+        refill_inputs,
         portal_cut,
         material_remap: None,
     })

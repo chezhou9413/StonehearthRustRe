@@ -8,6 +8,7 @@ use std::collections::HashSet;
 impl GameWorld {
     //删区、读档或联机替换货位列表后，重新绑定每一层的仓位下标。
     pub(crate) fn rebuild_stockpile_lookup(&mut self) {
+        self.spatial.layout.stockpiles += 1;
         self.spatial.cargo.take();
         self.stockpile_lookup.clear();
         self.stockpile_lookup.extend(self.stockpile_slots.iter().enumerate().map(|(i, s)| (s.cell, i)));
@@ -53,6 +54,7 @@ impl GameWorld {
 
     //先建立全部货位，再接收原地散货，避免搬运者把同件物品从一端搬到另一端。
     fn place_stockpile(&mut self, owner: u8, a: IVec2, b: IVec2, y: i32) -> u32 {
+        self.spatial.layout.stockpiles += 1;
         let zone_id = self.alloc_entity_id();
         let filter = StockpileFilter::default();
         let number = self.stockpile_zones.len() + 1;
@@ -76,7 +78,7 @@ impl GameWorld {
     //只改变实物与货位之间的关联，制作、取餐等已经持有的预约仍指向原实体。
     pub(crate) fn stock_ground_item(&mut self, index: usize) -> bool {
         let d = &self.dropped_items[index];
-        if d.stored_slot.is_some() || d.food.expired(self.tick_count) { return false; }
+        if d.haul_paused || d.stored_slot.is_some() || d.food.expired(self.tick_count) { return false; }
         let Some(&si) = self.stockpile_lookup.get(&d.cell) else { return false };
         let slot = &self.stockpile_slots[si];
         if slot.occupied_by.is_some() { return false; }

@@ -160,7 +160,7 @@ fn duration(effect: CombatEffect) -> f32 {
 }
 
 //将单位立方体沿首尾两点拉伸为一段亮线。
-fn streak(out: &mut Vec<InstanceRaw>, a: Vec3, b: Vec3, width: f32, color: [f32; 3], age: f32) {
+pub(crate) fn streak(out: &mut Vec<InstanceRaw>, a: Vec3, b: Vec3, width: f32, color: [f32; 3], age: f32) {
     let v = b - a;
     let length = v.length();
     if length < 0.001 { return; }

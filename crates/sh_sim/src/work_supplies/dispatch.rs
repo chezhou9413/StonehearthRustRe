@@ -318,7 +318,7 @@ impl GameWorld {
                 format_args!("{}", rec.min_level),
                 format_args!("{level}")]));
         }
-        if count > 0 && level >= rec.min_level && !self.town(owner).craft_specialties.is_empty()
+        if count > 0 && level >= rec.min_level && !self.town(owner).craft_exclusions.is_empty()
             && !self.citizens.iter().any(|c| c.owner == owner && c.job == rec.job
                 && c.job_level >= rec.min_level && rec.accepts_worker(self, c)) {
             reasons.push(lang::tr("ui.workshop.no_specialist").to_owned());

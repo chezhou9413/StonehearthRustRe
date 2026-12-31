@@ -108,7 +108,7 @@ fn another_field(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
     }
     let (start, owner) = (c.cell_pos(), c.owner);
     let jobs = dispatch::FieldJobs::collect(world, Some((owner, carrying)));
-    let Some((idx, kind, goals)) = dispatch::pick_field(world, c, &jobs, true) else {
+    let Some((idx, kind, goals)) = dispatch::pick_field(world, c, &jobs) else {
         return false;
     };
     let amount = increment(world, i);
@@ -179,7 +179,19 @@ pub(crate) fn put_down(world: &mut GameWorld, i: usize) {
     place_owned_item(world, item, cell, None, Some(owner));
 }
 
-//有同类农活时带上半篮继续采摘。常规卸货与搬运共用站位预约、放下动作和交接前复核。
+//满篮后还有能接手的成熟作物时，农夫就近放下收获，留给搬运工入库。
+fn more_to_reap(world: &GameWorld, i: usize) -> bool {
+    let c = &world.citizens[i];
+    if world.town(c.owner).inventory_full() || !JobCapabilities::for_citizen(world, c).farm { return false; }
+    let start = c.cell_pos();
+    dispatch::FieldJobs::unclaimed_harvest(world, c.owner).any(|p| {
+        matches!(p.state, FarmPlotState::Mature { .. })
+            && !world.cooldowns.is_cooling(FailureCooldowns::pack_cell(3, p.cell), world.tick_count)
+            && !dispatch::reachable_stands(world, start, p.cell).is_empty()
+    })
+}
+
+//半篮优先续收同类作物，收尾时再由有搬运权限的居民直接送仓。
 pub(crate) fn step_drop(world: &mut GameWorld, i: usize, budget: &mut usize) -> Option<ResourceId> {
     let Some(kind) = world.citizens[i].carrying else {
         let c = &mut world.citizens[i];
@@ -188,10 +200,11 @@ pub(crate) fn step_drop(world: &mut GameWorld, i: usize, budget: &mut usize) -> 
         c.set_anim(AnimState::Idle, false);
         return None;
     };
-    if !cannot_add(world, i, increment(world, i)) && (*budget == 0 || another_field(world, i, budget)) {
+    let full = cannot_add(world, i, increment(world, i));
+    if !full && (*budget == 0 || another_field(world, i, budget)) {
         return None;
     }
-    if can_deliver(world, i) { return Some(kind); }
+    if can_deliver(world, i) && (!full || !more_to_reap(world, i)) { return Some(kind); }
     let target = placement::drop_target(world, i);
     world.citizens[i].task = CitizenTask::DropHarvest { target };
     crate::hauling::advance_loose(world, i, target, budget);

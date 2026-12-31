@@ -27,17 +27,11 @@ pub struct CareClips {
 }
 
 impl CareClips {
-    //包扎按响应帧进入下一轮，未指定响应帧的骨架用完整时长。
+    //包扎沿用本族操作动作，勘察和重伤待机各自播放完整剪辑。
     fn load(vfs: &ModVfs, registry: &ModRegistry, rig: &str, dir: &str) -> Result<Self> {
         let effect = |name: &str| registry.load_merged_json(vfs,
             &format!("stonehearth/data/rigs/entities/{rig}/effects/{name}.json"));
-        let fiddle = effect("fiddle")?;
-        let mut treatment = JobClip::from_effect(vfs, registry, dir, &fiddle)?;
-        if let Some(frame) = fiddle.pointer("/tracks/animation/response_frame") {
-            treatment.end = frame.as_u64().map(|n| n as f32 / crate::rig::FRAMES_PER_SECOND)
-                .filter(|s| *s > 0.0 && *s <= treatment.end)
-                .ok_or_else(|| AssetError::Definition(lang::trf("assets.vanilla.package_response_frame_beyond_action", &[format_args!("{rig}")])))?;
-        }
+        let treatment = JobClip::fiddle(vfs, registry, rig, dir)?;
         let survey = JobClip::from_effect(vfs, registry, dir, &effect("idle_look_around")?)?;
         Ok(Self { treatment, survey, despair: JobClip::from_effect(vfs, registry, dir, &effect("idle_despair")?)? })
     }

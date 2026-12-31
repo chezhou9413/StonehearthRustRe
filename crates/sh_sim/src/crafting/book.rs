@@ -17,6 +17,8 @@ pub struct RecipeBook {
     jobs: [Vec<JobRecipes>; 3],
     producers: [HashMap<ResourceId, Vec<Arc<ResolvedRecipe>>>; 3],
     consumers: [Vec<Vec<JobId>>; 3],
+    pub(crate) pours: [HashMap<ResourceId, (ResourceId, u16)>; 3],
+    pub(crate) field_seeds: [HashMap<ResourceId, (ResourceId, u32)>; 3],
 }
 
 impl RecipeBook {
@@ -25,6 +27,9 @@ impl RecipeBook {
         let catalog = resources.vanilla.as_ref().map(|data| &data.recipes);
         let defs: Vec<_> = catalog.into_iter().flat_map(|v| &v.recipes)
             .map(|d| from_vanilla_def(resources, d).map(Arc::new)).collect();
+        //从单瓶分杯配方取得实际杯数和饮用效果，居民直接取用，工坊不再生产散杯。
+        let mut pours = std::array::from_fn(|_| HashMap::new());
+        let mut field_seeds = std::array::from_fn(|_| HashMap::new());
         let jobs: [Vec<_>; 3] = std::array::from_fn(|kingdom| JobId::all(resources).map(|job| {
             let alias = job.alias(resources);
             let mut list = JobRecipes::default();
@@ -32,6 +37,25 @@ impl RecipeBook {
                 for id in ids {
                     let Some(rec) = &defs[id.0 as usize] else { continue };
                     if rec.job == job && !list.index.contains_key(&rec.id) {
+                        //只有同种散籽制成单包的配方能在农田直接留种，不替代混合原料或付费配方。
+                        if let [ingredient] = rec.ingredients.as_slice()
+                            && let Some(seed) = ingredient.exact_item()
+                            && ingredient.amount > 0 && rec.gold_cost == 0
+                            && resources.get(seed).meta.raw_category == "seed"
+                            && let &[(pack, 1)] = rec.produces.as_slice()
+                            && resources.get(pack).meta.unlock_crop.is_some() {
+                            field_seeds[kingdom].insert(seed, (pack, ingredient.amount));
+                        }
+                        if let [ingredient] = rec.ingredients.as_slice()
+                            && ingredient.amount == 1 && let Some(bottle) = ingredient.exact_item()
+                            && let &[(cup, count)] = rec.produces.as_slice()
+                            && count > 1 && let Ok(count) = u16::try_from(count)
+                            && resources.get(bottle).meta.food.is_none()
+                            && (resources.get(bottle).meta.drink.is_some() || rec.category_key == "ace_pour_drinks")
+                            && resources.needs.iter().any(|n| n.drink_satiety && n.supplies.iter().any(|s| s.0 == cup)) {
+                            pours[kingdom].insert(bottle, (cup, count));
+                            continue;
+                        }
                         list.index.insert(rec.id.clone(), list.rows.len());
                         list.rows.push(rec.clone());
                     }
@@ -68,7 +92,7 @@ impl RecipeBook {
             }
             users
         });
-        Self { jobs, producers, consumers }
+        Self { jobs, producers, consumers, pours, field_seeds }
     }
 
     //按阵营和职业一起查找，不能用别的工坊编号提交同名订单。

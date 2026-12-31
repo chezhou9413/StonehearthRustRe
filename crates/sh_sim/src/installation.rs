@@ -12,7 +12,7 @@ mod slots;
 pub use slots::SiegeSlots;
 pub use line::line_cells;
 
-pub use orders::{PlacementError, PlacementReceipt, PlacementResult};
+pub use orders::{DeliveryPreview, PlacementError, PlacementReceipt, PlacementResult};
 
 use glam::IVec3;
 use serde::{Deserialize, Serialize};

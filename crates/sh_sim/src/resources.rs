@@ -285,6 +285,9 @@ pub struct DroppedItem {
     //拾取优先级标记归下令玩家，货物本身的归属不变。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loot_requested_by: Option<u8>,
+    //单件取消后保留实物和归属，直到玩家再次明确拾取。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub haul_paused: bool,
     //待清除时用实物自身的实体编号锁定库存，接单后由工人持有预约。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_requested_by: Option<u8>,
@@ -298,12 +301,6 @@ impl ironvoxel::maps::Entity for DroppedItem {
 }
 
 impl DroppedItem {
-    //只有部件定义允许单独拾取的物资显示拾取按钮。
-    pub fn can_loot_directly(&self) -> bool {
-        self.camp_loot.is_some_and(|loot| loot.lootable)
-            && self.loot_requested_by.is_none() && self.reserved_by.is_none()
-    }
-
     //离开地面货位时保留原件的全部属性。
     pub(crate) fn as_carried(&self) -> crate::storage::CarriedItem {
         crate::storage::CarriedItem {
@@ -314,7 +311,7 @@ impl DroppedItem {
 
     //营地物资仅在玩家主动标记后参与搬运。
     pub(crate) fn ready_for_haul(&self, now: f32) -> bool {
-        self.stored_slot.is_none() && self.reserved_by.is_none() && self.haul_retry_at <= now
+        !self.haul_paused && self.stored_slot.is_none() && self.reserved_by.is_none() && self.haul_retry_at <= now
             && (self.camp_loot.is_none() || self.loot_requested_by.is_some())
     }
 }

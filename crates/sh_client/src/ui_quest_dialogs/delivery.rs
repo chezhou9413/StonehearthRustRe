@@ -141,8 +141,10 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     };
     let submit_key = Id::new(("quest_submit", owner, quest.id));
     let pending = submit_pending(ctx, submit_key, world);
-    let size = vec2(603.0, 602.0);
-    fitted_area(ctx, "sh_active_quest_dialog", size, WindowPosition::Centered, |ui, win| {
+    let position = if state.show_workshop_panel {
+        WindowPosition::RightOfDrag(crate::ui_workshop::workshop_width(world.ace_enabled()))
+    } else { WindowPosition::CenteredDrag };
+    fitted_area(ctx, "sh_active_quest_dialog", DELIVERY_SIZE, position, |ui, win| {
         paint_gui_window(ui.painter(), ctx, tex, assets, win, 1.0);
         let heading = Rect::from_min_size(win.min + vec2(14.0, 8.0), vec2(575.0, 46.0));
         let close = Rect::from_min_size(win.right_top() + vec2(-42.0, 13.0), Vec2::splat(26.0));
@@ -204,8 +206,11 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
             match links::follow(ctx, world, owner, kind, progress, trial, state, tool, actions) {
                 Ok(()) => {
                     ctx.data_mut(|d| d.remove::<(f64, &'static str)>(message));
-                    state.active_quest_id = None;
-                    return;
+                    //连续点选缺项时只切换工坊配方，定位资源和打开其他面板仍收起清单。
+                    if !state.show_workshop_panel {
+                        state.active_quest_id = None;
+                        return;
+                    }
                 }
                 Err(reason) => ctx.data_mut(|d| d.insert_temp(message, (now + 4.0, reason))),
             }

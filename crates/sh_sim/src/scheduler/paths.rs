@@ -10,6 +10,7 @@ use crate::pathfinder::{FastMap, find_path, work_path};
 enum Search<'a> {
     Site(IVec3, &'a [IVec3]),
     Any(IVec3, &'a [IVec3]),
+    March(IVec3, IVec3),
     Single(IVec3, IVec3),
 }
 
@@ -27,8 +28,8 @@ impl PendingAssignment {
             | Self::ClearItem { start, goals, .. }
             | Self::MineWork { start, goals, .. } | Self::TrapPatrol { start, goals, .. }
             | Self::RunToSafety { start, goals, .. } => Some(Search::Any(*start, goals)),
-            Self::Patrol { start, goal, .. } | Self::Wander { start, goal, .. } =>
-                Some(Search::Single(*start, *goal)),
+            Self::Patrol { start, goal, .. } => Some(Search::March(*start, *goal)),
+            Self::Wander { start, goal, .. } => Some(Search::Single(*start, *goal)),
         }
     }
 }
@@ -42,6 +43,7 @@ pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<O
         match query {
             Search::Site(start, goals) => world.site_path(start, goals),
             Search::Any(start, goals) => work_path(world, start, goals),
+            Search::March(start, goal) => crate::pathfinder::march_path(world, start, &[goal]),
             Search::Single(start, goal) => find_path(&world.terrain, start, goal),
         }
     };

@@ -29,6 +29,7 @@ impl MapMarks {
             CreateFarmRect { a, b, floor_y, .. } => (a, b, Some(floor_y), FARM),
             CreateStockpileRect { a, b, floor_y } => (a, b, Some(floor_y), STOCK),
             ForageRect { a, b, floor_y } => (a, b, Some(floor_y), [224, 224, 0]),
+            LayGrass { a, b, floor_y } => (a, b, Some(floor_y), [113, 209, 64]),
             CreatePastureRect { a, b } => (a, b, None, PASTURE),
             CreateTrappingRect { a, b } => (a, b, None, TRAP),
             MarkHarvestRect { a, b, floor_y } => (a, b, Some(floor_y), [0, 255, 0]),

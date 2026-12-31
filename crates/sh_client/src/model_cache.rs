@@ -178,6 +178,7 @@ pub fn harvest_bucket(kind: HarvestKind, depleted: bool) -> usize {
 
 //全部体素模型与骨骼动画缓存
 pub struct ModelCache {
+    pub(crate) orbital: Option<(GpuMesh, GpuMesh)>,
     pub(crate) mounts: Vec<Option<mount::MountRig>>,
     //三大派系各自对应的基础营地旗帜与 3 种升级建城旗帜（[kingdom][0=营地旗,1=活力,2=力量,3=巧思]）。
     camp_banners: [[GpuMesh; 4]; 3],
@@ -516,6 +517,12 @@ impl ModelCache {
 
         let rigs = [human_rig, female_rig, rabbit_rig, goblin_rig, golem_rig, beetle_rig];
         let mut anims = [male_anims, female_anims, rabbit_anims, goblin_anims, golem_anims, beetle_anims];
+        let thrust_rigs = [CitizenRigKind::HumanMale, CitizenRigKind::HumanFemale, CitizenRigKind::Rabbit];
+        for (kind, clip) in thrust_rigs.into_iter().zip(&assets.vanilla.constants.melee.thrust) {
+            let Some(clip) = clip else { continue };
+            let animation = assets.load_animation("combat_1h_thrust", &clip.path).map_err(|e| e.to_string())?;
+            anims[kind as usize].insert(AnimState::Thrust, (animation, false));
+        }
         //职业结算已经核对了这些剪辑的时长，人物沿用效果轨道实际指定的动画文件。
         if let Some(clips) = &assets.resources.activities.angling {
             for (kind, paths) in [(CitizenRigKind::HumanMale, &clips.male), (CitizenRigKind::HumanFemale, &clips.female),
@@ -614,6 +621,10 @@ impl ModelCache {
             flights.insert(weapon.flight.kind, visual);
         }
         Ok(Self {
+            orbital: assets.resources.orbit.as_ref().map(|r| -> Result<_, String> {
+                Ok((load_centered_qb_mesh(device, assets, &r.ship, &r.ship)?,
+                    load_centered_qb_mesh(device, assets, &r.ball, &r.ball)?))
+            }).transpose()?,
             mounts: assets.resources.biomes.iter().map(|b| b.mount.as_ref()
                 .map(|m| mount::MountRig::load(device, assets, m)).transpose()).collect::<Result<_, _>>()?,
             camp_banners,
@@ -1059,7 +1070,7 @@ impl ModelCache {
         }
         let lamp = entry.resource_id.is_some_and(|id| assets.resources.get(id).meta.lamp.is_some());
         let storage = entry.resource_id.and_then(|id| assets.resources.get(id).meta.storage.as_ref());
-        if entry.is_portal || lamp || storage.is_some() || spec.is_some_and(|s| s.static_pivot) {
+        if entry.is_portal || lamp || storage.is_some() || spec.is_some_and(|s| s.static_pivot || !s.placed_layers.is_empty()) {
             let data = if let Some(display) = storage.and_then(|s| s.display.as_ref()) {
                 //货架和货位保留原模型比例，装饰包边可以超出碰撞格。
                 fixture::static_mesh(assets, entry, spec.is_some_and(|s| s.static_pivot)).map(|(mesh, clear, local)| {

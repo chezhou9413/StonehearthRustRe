@@ -39,7 +39,7 @@ pub struct TownState {
     pub work_enabled: crate::WorkOrderFlags,
     //个人分工按职业和配方原始分类记录，语言切换不影响派工。
     #[serde(default)]
-    pub craft_specialties: std::collections::BTreeMap<u32, (crate::JobId, String)>,
+    pub craft_exclusions: std::collections::BTreeMap<u32, (crate::JobId, std::collections::BTreeSet<String>)>,
     #[serde(default)]
     pub ingredient_preferences: std::collections::BTreeMap<String, std::collections::BTreeMap<usize, crate::ResourceId>>,
     //已获接诊、正在前往病床或卧床等待送药的居民，按登记次序保存。
@@ -108,7 +108,7 @@ impl TownState {
             auto_rescue: true,
             preferences: Default::default(),
             work_enabled: crate::WorkOrderFlags::default(),
-            craft_specialties: Default::default(),
+            craft_exclusions: Default::default(),
             ingredient_preferences: Default::default(),
             medic_requests: Vec::new(),
             town_progression: TownProgression::default(),
@@ -221,13 +221,21 @@ impl GameWorld {
         })
     }
 
-    //地图命令只取点中的那一包，库存命令按所选品质领一包。已被预约的种子不可使用。
+    //先核对整批用量，再领取点中的种子和同类余量。房主在同一条指令中完成扣除和解锁。
     pub(crate) fn use_crop_seed(&mut self, owner: PlayerId, key: &str, source: crate::installation::StockSelection) {
         let Some(kind) = self.resources.find(key) else { return };
-        let Some(key) = self.resources.get(kind).meta.unlock_crop.clone() else { return };
+        let (key, amount) = if let Some(key) = self.resources.get(kind).meta.unlock_crop.as_ref() {
+            (key.clone(), 1)
+        } else if let Some((key, amount)) = self.field_seed(owner, kind) {
+            (key.to_owned(), amount)
+        } else { return };
         if !self.crops.contains_crop(&key) { return; }
-        let success = !self.crop_known(owner, &key) && self.consume_selected_item(owner, kind, source);
+        let success = !self.crop_known(owner, &key) && (amount == 1 || self.owned_count(owner, kind) >= amount)
+            && self.consume_selected_item(owner, kind, source);
         if success {
+            for _ in 1..amount {
+                self.take_owned_item(owner, kind).expect("刚核对过的散籽应能在同一条指令中领取");
+            }
             self.unlock_crop_for(owner, &key);
         }
         self.events.push(crate::SimEvent::CropSeedUsed { owner, item: kind, success });

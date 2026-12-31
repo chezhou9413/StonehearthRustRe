@@ -453,6 +453,7 @@ impl RemoteClientSession {
         self.update_rtt(world, &d.rtt_ms);
         world.projectiles = d.projectiles;
         world.fireballs = d.fireballs;
+        world.orbit = d.orbit;
         world.travelers = d.travelers;
         world.signal_pings = d.signal_pings;
 
@@ -599,6 +600,7 @@ pub fn apply_world_snapshot(
     world.hostiles = snap.hostiles;
     world.projectiles = snap.projectiles;
     world.fireballs = snap.fireballs;
+    world.orbit = snap.orbit;
     world.enemy_camps = snap.enemy_camps;
     world.campaigns = snap.campaigns;
     world.wild_critters = snap.wild_critters;

@@ -284,8 +284,12 @@ pub fn draw_citizen_character_sheet(
                         .size(14.0)
                         .color(Color32::WHITE),
                     );
-                    //远程职业显示当前主手的实际距离和职业加成。
-                    if c.job == JobId::Archer {
+                    //锻造单独显示等级加成，远程职业显示主手实际距离。
+                    if c.job == JobId::Blacksmith {
+                        let per_level = world.resources.careers.blacksmith_speed_per_level * 100.0;
+                        ui.label(lang::trf("ui.character_sheet.forging_speed", &[format_args!("{:.0}", per_level * f32::from(c.job_level)),
+                            format_args!("{per_level:.0}")]));
+                    } else if c.job == JobId::Archer {
                         stats_row.on_hover_text(lang::trf("ui.character_sheet.range_blocks_ignore_target_armor", &[format_args!("{:.1}", world.attack_range(c)),
                                 format_args!("{:.0}", world.armor_pierce(c) * 100.0)]));
                     } else if c.job == JobId::Cleric {
@@ -393,6 +397,7 @@ pub fn draw_citizen_character_sheet(
                         ui.label(lang::trf("ui.character_sheet.handheld_rest_blocks", &[format_args!("{}", world.resources.get(id).display_name),
                             format_args!("{}", c.carrying_voxels)]));
                     }
+                    ui.label(lang::trf("ui.character_sheet.pack_weight", &[format_args!("{}", c.carry_weight(world)), format_args!("{}", c.carry_capacity(world))]));
                     for (label, items) in [(lang::tr("ui.character_sheet.workshops_delivered"), &c.craft_pack), (lang::tr("ui.character_sheet.personal_backpack"), &c.backpack)] {
                         if items.is_empty() { continue; }
                         ui.label(RichText::new(lang::trf("ui.character_sheet.item", &[format_args!("{label}"), format_args!("{}", items.len())])).size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));

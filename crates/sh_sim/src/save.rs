@@ -30,6 +30,7 @@ const FORMAT: Archive = Archive { magic: SAVE_MAGIC, version: SAVE_FORMAT_VERSIO
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveSlotMeta {
     pub slot_id: String,
+    #[serde(default)] pub world_seed: Option<u32>,
     pub version: u32,
     pub town_name: String,
     pub kingdom_idx: u8,
@@ -61,6 +62,8 @@ pub struct SavedWorldBlob {
     meta: SaveSlotMeta,
     catalog: sh_assets::defs::CatalogKeys,
     mod_state: crate::ModState,
+    #[serde(default, skip_serializing_if = "crate::orbital::State::is_empty")]
+    orbit: crate::orbital::State,
     //扩展产生的后续事件只交给下一模拟步，不重放声音或网络通知。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_mod_events: Vec<crate::SimEvent>,
@@ -205,6 +208,7 @@ pub fn prepare_save_payload(
     let meta = SaveSlotMeta {
         slot_id: slot_id.to_string(),
         version: SAVE_FORMAT_VERSION,
+        world_seed: Some(world.world_seed),
         town_name: world.town_name.clone(),
         kingdom_idx: world.kingdom as u8,
         kingdom_name: world.kingdom_profile(0).map(|p| p.name.clone()),
@@ -230,6 +234,7 @@ pub fn prepare_save_payload(
         meta,
         catalog: sh_assets::defs::CatalogKeys::capture(&world.resources, &world.crops),
         mod_state: world.mod_state.clone(),
+        orbit: world.orbit.clone(),
         pending_mod_events: world.pending_mod_events.clone(),
         sim_time: world.sim_time,
         tick_count: world.tick_count,
@@ -407,6 +412,7 @@ pub fn load_world_with_catalog(
     //重建门洞时需要知道龙王营地的闸门是否已被击毁。
     world.campaigns = blob.campaigns;
     world.mod_state = blob.mod_state;
+    if world.resources.orbit.is_some() { world.orbit = blob.orbit; }
     world.apply_domain_snapshot(blob.domain)?;
 
     world.pending_mod_events = blob.pending_mod_events;

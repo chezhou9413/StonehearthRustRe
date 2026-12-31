@@ -1,9 +1,9 @@
 mod faces;
 mod zones;
 
-use std::collections::HashMap;
-
 use glam::{IVec2, IVec3, Vec3};
+use ironvoxel::CHUNK_SIZE;
+use crate::pathfinder::FastMap;
 
 use crate::voxel_world::{NAV_BUILT_SOLID, NAV_TERRAIN_SOLID, VoxelMaterial, VoxelWorld};
 
@@ -30,7 +30,10 @@ pub struct MiningZone {
     #[serde(skip)]
     pub exposed_indices: Vec<usize>,
     #[serde(skip)]
-    index: HashMap<IVec3, usize>,
+    index: FastMap<IVec3, usize>,
+    //每行按 X 轴压成位图，剖面和轮廓共用，预约不改变形状。
+    #[serde(skip)]
+    pub pending_chunks: FastMap<IVec3, Box<[u16; CHUNK_SIZE * CHUNK_SIZE]>>,
     #[serde(skip)]
     remaining: usize,
     #[serde(skip)]
@@ -67,7 +70,8 @@ impl MiningZone {
         Self {
             owner: self.owner, id: self.id, min: self.min, max: self.max, is_tunnel: self.is_tunnel, paused: self.paused,
             cells: self.cells.clone(), exposed_indices: Vec::new(),
-            index: HashMap::new(), remaining: 0, frontier_slots: Vec::new(), active: Default::default(), faces: Default::default(),
+            index: Default::default(), pending_chunks: Default::default(), remaining: 0,
+            frontier_slots: Vec::new(), active: Default::default(), faces: Default::default(),
         }
     }
 
@@ -98,6 +102,7 @@ impl MiningZone {
     //创建、读档和裁剪矿区时重建索引，日常挖掘只更新六邻域。
     pub fn refresh_frontier(&mut self, terrain: &VoxelWorld) {
         self.index.clear();
+        self.pending_chunks.clear();
         self.remaining = 0;
         self.exposed_indices.clear();
         self.frontier_slots.clear();
@@ -117,6 +122,7 @@ impl MiningZone {
                 continue;
             }
             self.remaining += 1;
+            set_pending_bit(&mut self.pending_chunks, mc.cell, true);
             if mc.reserved_by.is_some() { self.active.insert(IVec2::new(mc.cell.x, mc.cell.z), i); }
             if SIDES.iter().any(|&d| {
                 let p = mc.cell + d;
@@ -175,6 +181,7 @@ impl MiningZone {
             let dig = mat.is_solid() && mat != VoxelMaterial::Bedrock;
             if self.cells[i].done == dig {
                 self.cells[i].done = !dig;
+                set_pending_bit(&mut self.pending_chunks, cell, dig);
                 self.faces.set_pending(i, cell, dig);
                 if dig { self.remaining += 1; }
                 else {
@@ -189,6 +196,15 @@ impl MiningZone {
             if let Some(i) = self.pending_at(p) { self.expose(i, !mat.is_solid() || exposed(p)); }
         }
     }
+}
+
+//回填和开挖只改所在分块的一行，挖空的分块在合并轮廓时跳过。
+fn set_pending_bit(chunks: &mut FastMap<IVec3, Box<[u16; CHUNK_SIZE * CHUNK_SIZE]>>, cell: IVec3, pending: bool) {
+    let side = CHUNK_SIZE as i32;
+    let p = cell % side;
+    let rows = chunks.entry(cell / side).or_insert_with(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]));
+    let row = &mut rows[(p.y * side + p.z) as usize];
+    if pending { *row |= 1 << p.x; } else { *row &= !(1 << p.x); }
 }
 
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];

@@ -44,23 +44,41 @@ impl GameWorld {
     //家具、分区、梯子和站在楼板上的居民不能随局部拆墙一起失去支撑。
     pub(crate) fn check_removal(&self, removed: &HashSet<IVec3>) -> Result<(), &'static str> {
         if removed.is_empty() { return Ok(()); }
-        let min = removed.iter().copied().reduce(IVec3::min).unwrap();
-        let max = removed.iter().copied().reduce(IVec3::max).unwrap();
-        let (min, max) = (glam::IVec2::new(min.x, min.z), glam::IVec2::new(max.x, max.z));
-        if let Some(error) = self.zone_placement_error(Area { min, max }, true, None, |p| removed.contains(&(p - IVec3::Y))) {
+        self.check_supports(Self::removal_area(removed), |p| removed.contains(&p))
+    }
+
+    //爆炸遇到受保护的支点时只排除相应格子，一轮扫描处理全部候选格。
+    pub(crate) fn protect_blast_supports(&self, cells: &mut HashSet<IVec3>) {
+        if cells.is_empty() { return; }
+        let _ = self.check_supports(Self::removal_area(cells), |p| {
+            cells.remove(&p);
+            false
+        });
+    }
+
+    //分区检查只遍历拆除包围盒内的地面。
+    fn removal_area(cells: &HashSet<IVec3>) -> Area {
+        let min = cells.iter().copied().reduce(IVec3::min).unwrap();
+        let max = cells.iter().copied().reduce(IVec3::max).unwrap();
+        Area { min: glam::IVec2::new(min.x, min.z), max: glam::IVec2::new(max.x, max.z) }
+    }
+
+    //改建在首个冲突处停止，爆破则遍历全部支点。
+    fn check_supports(&self, area: Area, mut blocked: impl FnMut(IVec3) -> bool) -> Result<(), &'static str> {
+        if let Some(error) = self.zone_placement_error(area, true, None, |p| blocked(p - IVec3::Y)) {
             return Err(error);
         }
-        if self.citizens.iter().any(|c| removed.contains(&(c.cell_pos() - IVec3::Y)))
-            || self.standalone_ladders.iter().any(|l| removed.contains(&(l.base - IVec3::Y))) {
+        if self.citizens.iter().any(|c| blocked(c.cell_pos() - IVec3::Y))
+            || self.standalone_ladders.iter().any(|l| blocked(l.base - IVec3::Y)) {
             return Err(lang::tr("sim.blueprint_site.remodel_occupied"));
         }
         for f in &self.furniture {
             let angle = (f.yaw.to_degrees().round() as i32).rem_euclid(360);
             let loses_support = if let Some(spec) = f.shape(&self.resources) {
-                let affected = |normal| spec.fixture_support(angle, normal).any(|d| removed.contains(&(f.cell + d)));
+                let mut affected = |normal| spec.fixture_support(angle, normal).any(|d| blocked(f.cell + d));
                 spec.placeable_on_ground && affected(IVec3::Y)
                     || spec.placeable_on_walls && spec.portal_cut.is_none() && affected(wall_normal(angle))
-            } else { removed.contains(&(f.cell - IVec3::Y)) };
+            } else { blocked(f.cell - IVec3::Y) };
             if loses_support { return Err(lang::tr("sim.blueprint_site.remodel_fixture")); }
         }
         Ok(())

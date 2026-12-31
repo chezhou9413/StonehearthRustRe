@@ -12,6 +12,7 @@ use crate::ui_hud::skin;
 pub(super) struct ChoiceRow<'a> {
     pub id: egui::Id,
     pub scrolled: bool,
+    pub classic: bool,
     pub name: &'a str,
     pub desc: &'a str,
     pub lock_reason: Option<&'a str>,
@@ -32,7 +33,7 @@ pub(super) fn draw_choice_row(
     let width = ui.available_width().max(1.0);
     let left_pad = 6.0_f32.min(width * 0.05);
     let right_pad = 8.0_f32.min(width * 0.06);
-    let icon_size = (width * 0.27).min(68.0);
+    let icon_size = (width * 0.27).min(if row.classic { 38.0 } else { 68.0 });
     let icon_space = left_pad + icon_size + right_pad;
     let text_w = (width - icon_space - right_pad).max(1.0);
     let badge_inline = row.selected && text_w >= 102.0;
@@ -71,11 +72,11 @@ pub(super) fn draw_choice_row(
             ui.painter()
                 .layout(reason.to_owned(), FontId::proportional(14.5), lock_color, text_w)
         });
-    let desc_galley = (!row.desc.is_empty()).then(|| {
+    let desc_galley = (!row.classic && !row.desc.is_empty()).then(|| {
         ui.painter()
             .layout(row.desc.to_owned(), FontId::proportional(14.5), desc_color, text_w)
     });
-    let seasons_galley = (!row.detail.is_empty()).then(|| {
+    let seasons_galley = (!row.classic && !row.detail.is_empty()).then(|| {
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = text_w;
         let font = control_font(13.5);
@@ -115,7 +116,7 @@ pub(super) fn draw_choice_row(
     }
 
     let pad_y = 7.0;
-    let total_h = (content_h + pad_y * 2.0).max(80.0);
+    let total_h = (content_h + pad_y * 2.0).max(if row.classic { 46.0 } else { 80.0 });
     let sense = if row.enabled { Sense::click() } else { Sense::hover() };
     let (_, rect) = ui.allocate_space(vec2(width, total_h));
     let response = ui.interact(rect, ui.id().with(row.id), sense);
@@ -241,7 +242,7 @@ pub(crate) fn zone_choice(
         ui,
         texture,
         ChoiceRow {
-            id: egui::Id::new(("animal", value)),
+            id: egui::Id::new(("animal", value)), classic: false,
             scrolled,
             name,
             desc: if enabled { desc } else { "" },

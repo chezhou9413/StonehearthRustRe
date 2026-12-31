@@ -33,6 +33,11 @@ impl RunningState {
 
     //按工具、面板、选择、系统菜单的层次退回。
     pub(super) fn dismiss_top_layer(&mut self) {
+        if self.control.is_some() {
+            self.stop_control();
+            self.audio.play_ui(SfxKind::UiCancel);
+            return;
+        }
         if self.cancel_mod_picker() { return; }
         if self.draft_drag.is_some() {
             self.clear_marquee();
@@ -423,6 +428,12 @@ impl RunningState {
                     .any(|&r| r.3 == Command::Interact && self.settings.matches_key(r, combo)) => {
                 self.enter_saddle();
                 return true;
+            }
+            Some(crate::ui::SelectedTarget::CampProp(id)) if matches(Command::MoveSelected) => {
+                let Some(prop) = self.world.props.iter().find(|p| p.id == id && p.owner == owner) else { return false };
+                self.ui_state.activate_tool(&mut self.tool, ToolMode::MoveCampProp(id));
+                self.ui_state.placement_rot_steps = i32::from(prop.turns());
+                self.selected = None;
             }
             Some(crate::ui::SelectedTarget::Furniture(id)) if matches(Command::MoveSelected) || matches(Command::PackSelected) => {
                 let Some(f) = self.world.furniture.iter().find(|f| f.id == id) else { return false };

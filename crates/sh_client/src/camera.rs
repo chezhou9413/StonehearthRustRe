@@ -105,6 +105,11 @@ impl OrbitCamera {
         self.yaw_velocity = 0.0;
     }
 
+    //跟随手操居民时保留玩家的旋转和缩放惯性。
+    pub(crate) fn follow_citizen(&mut self, feet: Vec3) {
+        self.desired_target = feet + Vec3::Y;
+    }
+
     //退出骑乘后俯看离鞍空域，平移离开时恢复地面跟随。
     pub fn watch_flight(&mut self, pos: Vec3, yaw: f32) {
         let focus = pos + Vec3::Y * 11.0;

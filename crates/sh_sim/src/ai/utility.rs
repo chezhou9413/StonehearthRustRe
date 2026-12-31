@@ -22,7 +22,7 @@ pub fn active_task_band(task: &CitizenTask) -> f32 {
         CitizenTask::Idle | CitizenTask::MoveTo | CitizenTask::PetChat { .. } | CitizenTask::Pray { .. } | CitizenTask::Celebrate { .. }
         | CitizenTask::Dance { .. } | CitizenTask::VictoryParty { .. } | CitizenTask::Farewell { .. }
         | CitizenTask::AdmireFire { .. } => TaskUtilityBand::IDLE_SOCIAL,
-        CitizenTask::Fight { .. } | CitizenTask::Panic { .. } | CitizenTask::Teleport { .. }
+        CitizenTask::Fight { .. } | CitizenTask::Manual { .. } | CitizenTask::Panic { .. } | CitizenTask::Teleport { .. }
         | CitizenTask::DepartTown { .. } | CitizenTask::Promoting { .. } => TaskUtilityBand::COMBAT_OR_STARVING,
         CitizenTask::Rescue { .. } => TaskUtilityBand::RESCUE_ALLY,
         CitizenTask::Sleep { .. } | CitizenTask::SeekBed { .. } => TaskUtilityBand::EXHAUSTED_SLEEP,
@@ -62,7 +62,7 @@ pub fn should_preempt_task(c: &Citizen, need_score: f32) -> bool {
     let current = active_task_band(&c.task);
     !matches!(
         c.task,
-        CitizenTask::MoveTo | CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. }
+        CitizenTask::MoveTo | CitizenTask::Manual { .. } | CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. }
             | CitizenTask::SeekFood { .. }
             | CitizenTask::ConsumeNeed(_)
             | CitizenTask::Eat { .. }

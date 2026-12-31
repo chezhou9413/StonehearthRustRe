@@ -5,7 +5,6 @@ use egui::{Label, RichText, Ui, vec2};
 //导入前逐项确认，错误信息保留在对应文件旁边。
 pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, state: &mut UiState,
     actions: &mut UiActions, mut picker: Box<TemplateImport>) {
-    actions.clicked_ui = true;
     let size = vec2(672.0, 520.0);
     let mut close = false;
     let mut cancel_clicked = false;

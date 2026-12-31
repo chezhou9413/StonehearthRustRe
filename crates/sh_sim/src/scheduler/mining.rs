@@ -199,7 +199,8 @@ fn available(world: &GameWorld, zone: &MiningZone, cell: IVec3) -> bool {
 
 //工位下方若正被另一人开挖，不再派人站上去。
 fn stand_free(zone: &MiningZone, stand: IVec3) -> bool {
-    !zone.pending_at(stand - IVec3::Y).is_some_and(|idx| zone.cells[idx].reserved_by.is_some())
+    zone.active.get(&glam::IVec2::new(stand.x, stand.z))
+        .is_none_or(|&idx| zone.cells[idx].cell.y + 1 != stand.y)
 }
 
 //同一轮派工中，连通片内没有可达工位的矿区只查一次。
@@ -230,25 +231,28 @@ impl MineSearch {
                 break;
             }
             let mut needs_ladder = zone.active.is_empty();
-            for &idx in zone.destinations() {
-                let cell = zone.cells[idx].cell;
-                //四根邻柱到工人的最短直线距离只作剪枝，最终以可达站位排序。
-                let delta = cell - start;
-                let (x, z) = (delta.x.abs(), delta.z.abs());
-                let dy = delta.y - delta.y.clamp(*heights.start(), *heights.end());
-                let lower = (x.max(z) - 1).pow(2) + x.min(z).pow(2) + dy * dy;
-                if (lower, Reverse(cell.y), zi, idx) >= rank { continue; }
-                if !available(world, zone, cell) {
-                    needs_ladder = false;
-                    continue;
-                }
-                let mut goals = world.mining_stand_goals(cell);
-                goals.retain(|&p| stand_free(zone, p) && world.topology.region_of(p) == region);
-                let Some(distance) = goals.iter().map(|&p| (p - start).length_squared()).min() else { continue };
-                let key = (distance, Reverse(cell.y), zi, idx);
-                if key < rank {
-                    rank = key;
-                    best = Some((zi, idx, goals));
+            for (bound, chunk) in zone.nearby_faces(start, &heights) {
+                if bound > rank.0 { break; }
+                for &idx in chunk {
+                    let cell = zone.cells[idx].cell;
+                    //四根邻柱到工人的最短直线距离只作剪枝，最终以可达站位排序。
+                    let delta = cell - start;
+                    let (x, z) = (delta.x.abs(), delta.z.abs());
+                    let dy = delta.y - delta.y.clamp(*heights.start(), *heights.end());
+                    let lower = (x.max(z) - 1).pow(2) + x.min(z).pow(2) + dy * dy;
+                    if (lower, Reverse(cell.y), zi, idx) >= rank { continue; }
+                    if !available(world, zone, cell) {
+                        needs_ladder = false;
+                        continue;
+                    }
+                    let mut goals = world.mining_stand_goals(cell);
+                    goals.retain(|&p| stand_free(zone, p) && world.topology.region_of(p) == region);
+                    let Some(distance) = goals.iter().map(|&p| (p - start).length_squared()).min() else { continue };
+                    let key = (distance, Reverse(cell.y), zi, idx);
+                    if key < rank {
+                        rank = key;
+                        best = Some((zi, idx, goals));
+                    }
                 }
             }
             if best.is_none() {

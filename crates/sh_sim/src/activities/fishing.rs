@@ -15,6 +15,14 @@ pub struct Trap {
     pub lure: u8,
 }
 
+//预览只传递水面格和结算数据，深层连通格仍计入总水量。
+pub struct TrapPreview {
+    pub surface: Vec<(IVec3, bool)>,
+    pub volume: u32,
+    pub conflicts: u32,
+    pub enough: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Point { cell: IVec3 }
@@ -68,17 +76,46 @@ impl GameWorld {
 
     //脚本只传入岸上选点，服务端选择相邻水面并验证归属、职业和名额。
     pub fn fish_trap_site(&self, owner: u8, actor: u32, key: &str, text: &str) -> Option<IVec3> {
+        if text.len() > 160 { return None; }
+        let [Point { cell }] = serde_json::from_str::<[Point; 1]>(text).ok()?;
+        self.fish_trap_water(owner, actor, key, cell).map(|_| cell)
+    }
+
+    //预览和落点确认共用岸格、职业、领地和名额检查。
+    pub fn fish_trap_water(&self, owner: u8, actor: u32, key: &str, p: IVec3) -> Option<IVec3> {
         let rule = self.resources.activities.fishing.get(key)?;
-        if rule.bank_radius != 0 || text.len() > 160 || !self.citizens.by_id(actor).is_some_and(|c| c.owner == owner && c.working_for.is_none()
-            && !self.on_expedition(c) && !c.is_incapacitated() && c.job_level >= 1 && c.job.alias(&self.resources) == rule.job) {
-            return None;
-        }
-        let [Point { cell: p }] = serde_json::from_str::<[Point; 1]>(text).ok()?;
-        if !self.terrain.in_bounds(p.x, p.y, p.z) || !self.terrain.is_walkable(p.x, p.y, p.z)
+        let c = self.citizens.by_id(actor)?;
+        if rule.bank_radius != 0 || c.owner != owner || c.working_for.is_some() || self.on_expedition(c)
+            || c.is_incapacitated() || c.job_level < 1 || c.job.alias(&self.resources) != rule.job
+            || !self.terrain.in_bounds(p.x, p.y, p.z) || !self.terrain.is_walkable(p.x, p.y, p.z)
             || !self.terrain.get(p.x, p.y, p.z).is_air() || self.territory_at(p.as_vec3() + glam::Vec3::splat(0.5)) != owner
             || self.furniture.iter().any(|f| f.cell == p) { return None; }
         let (used, max) = self.fish_trap_slots(owner);
-        (used < max && self.trap_water(p).is_some()).then_some(p)
+        if used >= max { return None; }
+        self.trap_water(p)
+    }
+
+    //按照正式结算的连通范围和分摊规则预估新笼的水量。
+    pub fn fish_trap_preview(&self, owner: u8, actor: u32, key: &str, cell: IVec3) -> Option<TrapPreview> {
+        let root = self.fish_trap_water(owner, actor, key, cell)?;
+        let rule = &self.resources.activities.fishing[key];
+        let area = region(self, root, rule.radius);
+        let mut shared = HashSet::new();
+        let mut conflicts = 0;
+        for f in &self.furniture {
+            let Some((water, other)) = self.fishery_water(f) else { continue };
+            let extent = rule.radius + other.radius;
+            if (water.x - root.x).abs() > extent || (water.z - root.z).abs() > extent { continue; }
+            let nearby = region(self, water, other.radius);
+            if area.is_disjoint(&nearby) { continue; }
+            conflicts += 1;
+            shared.extend(area.intersection(&nearby).copied());
+        }
+        let volume = area.len() as u32 / (1 + conflicts);
+        let enough = area.len() as u32 > rule.volumes[0].saturating_mul(1 + conflicts);
+        let surface = area.iter().filter(|&&p| !area.contains(&(p + IVec3::Y)))
+            .map(|&p| (p, shared.contains(&p))).collect();
+        Some(TrapPreview { surface, volume, conflicts, enough })
     }
 
     //避开已有笼体。同一水域可以沿岸布置多个鱼笼。
@@ -137,7 +174,19 @@ impl GameWorld {
         None
     }
 
-    //先固定所有鱼笼的有效水域，再统一分摊交叠范围，避免遍历顺序影响产量。
+    //按设施类型查找当前仍与岸边相连的水面。
+    fn fishery_water(&self, f: &PlacedFurniture) -> Option<(IVec3, &Fishing)> {
+        if !f.built || f.should_restock { return None; }
+        let rule = self.resources.activities.fishing.get(&f.uri)?;
+        let water = if rule.bank_radius != 0 {
+            self.bank_water(f.cell, rule.bank_radius)
+        } else {
+            f.fish_trap().and_then(|t| surface(self, t.water.with_y(f.cell.y)))
+        }?;
+        Some((water, rule))
+    }
+
+    //水域交叠时每座设施分摊自己范围内的有效水量。
     pub(super) fn update_fish_traps(&mut self) {
         let res = self.resources.clone();
         let mut dry = Vec::new();
@@ -145,12 +194,7 @@ impl GameWorld {
         for (idx, f) in self.furniture.iter().enumerate() {
             if !f.built || f.should_restock { continue; }
             let Some(def) = res.activities.fishing.get(&f.uri) else { continue };
-            let water = if def.bank_radius != 0 {
-                self.bank_water(f.cell, def.bank_radius)
-            } else {
-                f.fish_trap().and_then(|t| surface(self, t.water.with_y(f.cell.y)))
-            };
-            let Some(water) = water else {
+            let Some((water, _)) = self.fishery_water(f) else {
                 if f.fishery().is_some() { dry.push(idx); }
                 continue;
             };

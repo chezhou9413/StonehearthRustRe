@@ -132,6 +132,11 @@ fn workshop_art(job: JobId) -> (&'static str, &'static str) {
     }
 }
 
+//与交货清单共用工坊宽度，ACE 的分组订单需要额外空间。
+pub(crate) fn workshop_width(split: bool) -> f32 {
+    if split { 1334.0 } else { 1258.0 }
+}
+
 //按职业图集的坐标绘制完整工作台，小窗口等比收缩。
 pub fn draw_original_workshop_window(
     ctx: &Context,
@@ -179,12 +184,19 @@ pub fn draw_original_workshop_window(
         _ => 900.0,
     };
     let split = world.ace_enabled();
-    let size = egui::vec2(if split { 1334.0 } else { 1258.0 }, height);
+    let size = egui::vec2(workshop_width(split), height);
+    let delivery = state.active_quest_id.is_some_and(|id| world.campaigns.active_quests.iter().any(|q| {
+        q.id == id && q.owner == owner && matches!(q.objective,
+            sh_sim::QuestObjective::Deliver { .. } | sh_sim::QuestObjective::TownUpgradeTrial { .. })
+    }));
+    let position = if delivery {
+        WindowPosition::LeftOf(crate::ui_quest_dialogs::DELIVERY_SIZE.x)
+    } else { WindowPosition::Fixed(egui::Pos2::ZERO) };
     fitted_area(
         ctx,
         "stonehearth_team_workshop",
         size,
-        WindowPosition::Fixed(egui::Pos2::ZERO),
+        position,
         |ui, r| {
             if !visible { ui.disable(); }
             let r = r.translate(egui::vec2(0.0, (slide - 1.0) * 1000.0));

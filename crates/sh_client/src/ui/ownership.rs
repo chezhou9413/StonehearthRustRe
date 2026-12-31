@@ -29,7 +29,7 @@ impl SelectedTarget {
             Self::Furniture(id) => world.furniture.iter().find(|b| b.id == id)?.owner,
             Self::DroppedItem(id) => {
                 let item = world.dropped_items.by_id(id)?;
-                world.haul_owner(item)?
+                if item.haul_paused { world.drop_owner(item)? } else { world.haul_owner(item)? }
             }
             Self::Hostile(_) | Self::EnemyCampPiece(..) | Self::Traveler(_) | Self::Ore(_) => return None,
         };

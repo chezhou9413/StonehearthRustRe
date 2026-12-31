@@ -375,10 +375,18 @@ impl ResolvedRecipe {
         !self.unattended_times.is_empty() && self.workshop_uri.as_deref() == Some(uri)
     }
 
+    //只有设备明确允许自动再次装填的原料才会续作。
+    pub fn auto_refill(&self, resources: &crate::ResourceCatalog) -> bool {
+        let Some(bench) = self.workshop_uri.as_deref().and_then(|uri| resources.find(uri))
+            .and_then(|id| resources.get(id).meta.furniture.as_ref()) else { return false };
+        self.ingredients.iter().filter_map(ResolvedIngredient::exact_item)
+            .any(|id| bench.refill_inputs.contains(&resources.get(id).uri))
+    }
+
     //只限制本职业的接单范围，转职后仍能接其他职业的订单。
     pub fn accepts_worker(&self, world: &crate::GameWorld, c: &crate::Citizen) -> bool {
-        world.town(c.owner).craft_specialties.get(&c.id)
-            .is_none_or(|(job, category)| *job != self.job || *category == self.category_key)
+        world.town(c.owner).craft_exclusions.get(&c.id)
+            .is_none_or(|(job, excluded)| *job != self.job || !excluded.contains(&self.category_key))
     }
 
     //加载时已校验非空产物表，首件统一用于维持库存、蓝图与教学。
@@ -400,7 +408,10 @@ impl ResolvedRecipe {
         let time = bench.and_then(|f| f.workshop_spec(resources)).map_or(1.0, |(_, w)| w.crafting_time_modifier);
         let body = f32::from(worker.condition_body(resources));
         let bonus = worker.preference_work_bonus(resources);
-        let speed = (1.0 + body * resources.modifiers.body_work_rate + bonus).max(0.05);
+        let mut speed = (1.0 + body * resources.modifiers.body_work_rate + bonus).max(0.05);
+        if self.job == JobId::Blacksmith && worker.job == self.job {
+            speed *= 1.0 + f32::from(worker.job_level) * resources.careers.blacksmith_speed_per_level;
+        }
         let mut call = worker.mod_call(&self.id, f64::from(self.effort.unwrap_or(self.work_secs)));
         call.args = [bench.map_or(0, |f| f.id).into(), time.into(), body.into(), bonus.into()];
         resources.native.numeric(sh_assets::native::Point::CraftTime, call, &self.id, |input| {

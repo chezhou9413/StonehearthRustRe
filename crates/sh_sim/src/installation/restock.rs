@@ -6,6 +6,25 @@ use crate::{CitizenTask, GameWorld, ResourceId};
 use glam::{IVec3, Vec3};
 
 impl PlacedFurniture {
+    //连续自动加工的中间状态不能独立摆放，拆下时回收最终供餐定义指定的空容器。
+    pub(crate) fn packed_kind(&self, catalog: &crate::ResourceCatalog) -> Option<ResourceId> {
+        let rules = &catalog.activities;
+        //已经取过餐的锅被直接拆除时也回收空锅，搬迁走独立流程保留余量。
+        if self.open_servings(catalog) && let Some(empty) = &rules.service[&self.uri].empty {
+            return catalog.find(empty);
+        }
+        let mut uri = &self.uri;
+        for _ in 0..rules.refits.len() {
+            let Some([stage]) = rules.refits.get(uri).map(Vec::as_slice) else { break };
+            if !stage.auto { break; }
+            uri = &stage.to;
+            if let Some(empty) = rules.service.get(uri).and_then(|s| s.empty.as_deref()) {
+                return catalog.find(empty);
+            }
+        }
+        catalog.find(&self.uri)
+    }
+
     //打包时保留原件身份和保质期。完整餐盘按背包中的计量单位折算份数。
     pub(crate) fn as_carried(&self, kind: ResourceId, catalog: &crate::ResourceCatalog) -> CarriedItem {
         let mut item = CarriedItem {
@@ -13,7 +32,7 @@ impl PlacedFurniture {
             maker: self.maker,
             ..CarriedItem::new(kind, self.quality, 1)
         };
-        if let Some(mut food) = self.servings() {
+        if catalog.get(kind).uri == self.uri && let Some(mut food) = self.servings() {
             if !self.open_servings(catalog) {
                 food.portions = catalog.get(kind).meta.food.as_ref().map_or(0, |d| d.servings);
             }
@@ -140,7 +159,7 @@ impl GameWorld {
             f.id == id && f.owner == owner && f.built && f.should_restock && f.reserved_by == Some(cid)
                 && f.occupant_citizen.is_none() && f.treasure.is_none()
                 && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
-                && self.resources.find(&f.uri) == Some(kind)
+                && f.packed_kind(&self.resources) == Some(kind)
         })?;
         self.furniture[idx].reserved_by = None;
         let f = self.remove_furniture_raw(idx);

@@ -6,12 +6,27 @@ use ironvoxel::CHUNK_SIZE;
 use ironvoxel::mesh::{ChunkSamples, SAMPLE_SIDE};
 use sh_sim::{MiningZone, VoxelMaterial, VoxelWorld};
 
-type Rows = HashMap<IVec3, Box<[u16; CHUNK_SIZE * CHUNK_SIZE]>>;
+pub(super) type Rows = HashMap<IVec3, Box<[u16; CHUNK_SIZE * CHUNK_SIZE]>>;
+
+//按块并入选区，切层以上的行不参与表面计算。复用上次分配的行缓冲。
+pub(super) fn mining_rows<'a>(out: &mut Rows, zones: impl Iterator<Item = &'a MiningZone>, clip: Option<i32>) {
+    for rows in out.values_mut() { rows.fill(0); }
+    for zone in zones {
+        for (&chunk, src) in &zone.pending_chunks {
+            let height = clip.map_or(CHUNK_SIZE, |y| (y + 1 - chunk.y * CHUNK_SIZE as i32).clamp(0, CHUNK_SIZE as i32) as usize);
+            if height == 0 { continue; }
+            let dst = out.entry(chunk).or_insert_with(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]));
+            for (a, b) in dst.iter_mut().zip(&src[..height * CHUNK_SIZE]) { *a |= b; }
+        }
+    }
+    out.retain(|_, rows| rows.iter().any(|&bits| bits != 0));
+}
 
 //真实矿区、切层与地下视图共用的可见体素集合。
 #[derive(Default)]
 pub struct MiningCut {
-    designated_cells: Vec<IVec3>,
+    scratch: Rows,
+    pub(super) designation_revision: u64,
     masks: Rows,
     mode: TerrainMode,
     passage: Rows,
@@ -24,16 +39,11 @@ impl MiningCut {
     //登记发生视觉变化的分块及其接缝，保留模拟中的原始地形。
     pub fn update(&mut self, terrain: &mut VoxelWorld, zones: &[MiningZone], mode: TerrainMode) {
         self.update_view(terrain, mode);
-        //同一批里回填和挖除的数量可能相等，地形剖面要与选框使用相同的实际格子。
-        let cells = zones.iter().flat_map(|z| &z.cells).filter(|c| !c.done).map(|c| c.cell);
-        if self.designated_cells.iter().copied().eq(cells.clone()) { return; }
-        self.designated_cells.clear();
-        self.designated_cells.extend(cells);
-        let old = std::mem::take(&mut self.masks);
-        for &cell in &self.designated_cells {
-            insert(&mut self.masks, cell);
-        }
-        dirty_neighbors(terrain, &old, &self.masks);
+        mining_rows(&mut self.scratch, zones.iter(), None);
+        if self.scratch == self.masks { return; }
+        self.designation_revision += 1;
+        std::mem::swap(&mut self.scratch, &mut self.masks);
+        dirty_neighbors(terrain, &self.scratch, &self.masks);
     }
 
     //用实测洞穴扩出一格洞壁和洞底，平面模式只扩出能站立的低层截面。
@@ -213,7 +223,7 @@ fn insert(mask: &mut Rows, cell: IVec3) {
 }
 
 //检查指定格在稀疏分块图中的位标记。
-fn includes(mask: &Rows, cell: IVec3) -> bool {
+pub(super) fn includes(mask: &Rows, cell: IVec3) -> bool {
     if mask.is_empty() || cell.min_element() < 0 {
         return false;
     }

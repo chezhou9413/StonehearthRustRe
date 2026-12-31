@@ -19,6 +19,7 @@ mod effects;
 mod music;
 mod ogg;
 mod oneshots;
+mod orbital;
 mod scene;
 mod score;
 mod workshop;
@@ -63,6 +64,7 @@ fn choose_index(count: usize) -> usize {
 //界面反馈与一次性事件音效。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SfxKind {
+    Orbit(&'static str),
     Mount(u8, u8),
     Combat(crate::combat_sound::CombatSound),
     UiClick,
@@ -337,6 +339,7 @@ struct OpeningDevice {
 
 //设备就绪后才向混音线程提交场景和界面声音。
 pub struct AudioEngine {
+    orbit_tick: u64,
     opening: Option<OpeningDevice>,
     tx: Option<mpsc::Sender<MixerCmd>>,
     thread: Option<JoinHandle<()>>,
@@ -387,6 +390,7 @@ impl AudioEngine {
     pub fn reload_work_sounds(&mut self, assets: &AssetDatabase) {
         let mut media = HashMap::new();
         load_build_sounds(assets, &mut media, &mut self.clips);
+        orbital::load(assets, &mut media, &mut self.clips);
         self.scene.reload_work_tracks(assets, &mut media, &mut self.clips);
         if let Some(tx) = &self.tx { let _ = tx.send(MixerCmd::ReloadWorkSounds); }
     }
@@ -626,7 +630,9 @@ impl AudioEngine {
         let stingers = score::Stingers::load(assets, &mut media, &sound_constants);
         let scene = scene::Scene::new(assets, &mut media, &mut clips);
 
+        orbital::load(assets, &mut media, &mut clips);
         let mut engine = Self {
+            orbit_tick: 0,
             opening,
             tx: None,
             thread: None,
@@ -982,7 +988,12 @@ impl AudioEngine {
             return;
         }
         let Some(tx) = &self.tx else { return; };
-        let origin = pos.map(|pos| Origin::Event { pos, volume });
+        let origin = pos.map(|pos| match kind {
+            SfxKind::Orbit("gun") => Origin::Effect { pos, volume, radius: 460.0, falloff: 1.8 },
+            SfxKind::Orbit("blast" | "light" | "rail" | "napalm" | "air" | "rumble") =>
+                Origin::Effect { pos, volume, radius: 32.0, falloff: 1.55 },
+            _ => Origin::Event { pos, volume },
+        });
         let gain = origin.map_or([volume; 2], |origin| self.scene.gain(origin));
         if gain[0].max(gain[1]) < 0.01 { return; }
         let cell = pos.map(|p| ((p.x / 4.0).floor() as i32, (p.z / 4.0).floor() as i32));

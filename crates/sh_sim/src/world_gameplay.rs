@@ -537,14 +537,14 @@ impl GameWorld {
                 } else if let Some(area) = attack {
                     area.path(self, start, destination, false)
                 } else if self.topology.are_connected(start, goal) {
-                    crate::pathfinder::work_path(self, start, &[goal])
+                    crate::pathfinder::march_path(self, start, &[goal])
                 } else if marching {
                     //旗帜格被家具或后建的墙占用时，只允许走到到达半径内的可达邻格。
                     let radius_sq = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.march_requires_rules_engagement").constants.battle.arrival_sq;
                     let mut goals = crate::scheduler::adjacent_preferred_cells(&self.terrain, goal);
                     goals.retain(|&cell| self.topology.are_connected(start, cell)
                         && (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance_squared(destination) <= radius_sq);
-                    crate::pathfinder::work_path(self, start, &goals)
+                    crate::pathfinder::march_path(self, start, &goals)
                 } else { None };
                 let c = &mut self.citizens[i];
                 if let Some(path) = path {
@@ -587,6 +587,7 @@ impl GameWorld {
         //按城镇独立推进普通和困难模式的自然袭击。
         self.step_ambient_threats(dt);
         self.step_mount_fire();
+        self.step_orbit();
 
         //架子被拆除时原站位会失效。正在跨阶的单位先走完当前一步。
         for m in &mut self.hostiles {
@@ -699,7 +700,7 @@ impl GameWorld {
             //编队指令和临时反击都不能打断领信物、换装、启程或紧急解困。
             if self.on_expedition(&self.citizens[i])
                 || matches!(self.citizens[i].task, CitizenTask::CollectTool(_) | CitizenTask::Promoting { .. }
-                    | CitizenTask::DepartTown { .. } | CitizenTask::Teleport { .. }) { continue; }
+                    | CitizenTask::DepartTown { .. } | CitizenTask::Teleport { .. } | CitizenTask::Manual { .. }) { continue; }
             //护送和施法由护理任务推进，索敌和编队不能在途中抢走救援者。
             if matches!(self.citizens[i].task, CitizenTask::Rescue { .. } | CitizenTask::ClericCare { .. }
                 | CitizenTask::HealPatient { magic: true, .. }) { continue; }
@@ -966,7 +967,9 @@ impl GameWorld {
                 let leaving = (self.terrain.is_ladder(feet.x, feet.y, feet.z) && !self.terrain.is_ladder(end.x, end.y, end.z)
                     || self.terrain.get(feet.x, feet.y, feet.z).is_water() && self.terrain.get(end.x, end.y, end.z).is_air())
                     && self.topology.are_connected(feet, end);
-                if goal.distance_squared(cpos) > arrival_sq || leaving
+                //军营值勤要进到指定的室内格，不能在门外按普通队旗的到达半径停下。
+                let stationed = on_guard && self.town(owner).orders.duty.get(&c.id) == Some(&party_order);
+                if (if stationed { feet != end } else { goal.distance_squared(cpos) > arrival_sq }) || leaving
                     || (cpos.y - feet.y as f32).abs() > 0.001 || !self.terrain.is_walkable(feet.x, feet.y, feet.z) {
                     self.begin_fighter_task(i, None);
                     self.move_fighter(i, goal, dt, None);

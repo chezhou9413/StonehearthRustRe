@@ -39,6 +39,7 @@ pub fn draw_farm_window(
     world: &GameWorld,
     owner: u8,
     id: u32,
+    classic: bool,
     actions: &mut UiActions,
 ) {
     let Some(zone) = world.farm_zones.iter().find(|zone| zone.id == id) else {
@@ -72,7 +73,8 @@ pub fn draw_farm_window(
     let toggle = own && zone.can_toggle_harvest(world);
     let fertilize = own && !world.crops.fertilizers.is_empty() && (zone.underground
         || world.crops.layouts.get(zone.layout as usize).is_none_or(|s| s.allow_fertilizing));
-    let size = vec2(358.0, 396.0 + if toggle { 44.0 } else { 0.0 } + if fertilize { 44.0 } else { 0.0 });
+    let compact = if classic { 40.0 } else { 0.0 };
+    let size = vec2(358.0, 396.0 - compact + if toggle { 44.0 } else { 0.0 } + if fertilize { 44.0 } else { 0.0 });
     let avail = ctx.available_rect();
     let (_, _, dock) = crate::ui_menu::dock_geometry(ctx);
     let left = (avail.right() - size.x - 8.0)
@@ -122,9 +124,9 @@ pub fn draw_farm_window(
                         .on_hover_text(&heading);
                 }
 
-                let slot =
-                    Rect::from_center_size(pos2(body.center().x, body.top() + 92.0), Vec2::splat(110.0));
-                crew::draw(ui, body, slot, world, zone, &stats, actions);
+                let slot = Rect::from_center_size(pos2(body.center().x, body.top() + 92.0 - compact * 0.5),
+                    Vec2::splat(110.0 - compact));
+                if !classic { crew::draw(ui, body, slot, world, zone, &stats, actions); }
                 skin::well(ui, tex, assets, slot);
                 let icon = tex.crop_icon(ctx, assets, zone.crop);
                 skin::icon(ui, &icon, slot.shrink(5.0), Color32::WHITE);
@@ -138,6 +140,8 @@ pub fn draw_farm_window(
                     actions.clicked_ui = true;
                 }
 
+                //经典模式缩短图标区，保留收获、施肥和异常定位入口。
+                let body = Rect::from_min_max(body.min - vec2(0.0, compact), body.max);
                 let summary_rect =
                     Rect::from_min_size(pos2(body.left(), body.top() + 152.0), vec2(body.width(), 26.0));
                 let (summary_text, summary_color) = info::farm_summary_line(world, zone, &stats, staff);
@@ -249,6 +253,7 @@ pub fn draw_crop_palette(
     world: &GameWorld,
     owner: u8,
     selected: Option<SelectedTarget>,
+    classic: &mut bool,
     actions: &mut UiActions,
 ) {
     let Some(id) = state.show_crop_palette_for else {
@@ -315,23 +320,28 @@ pub fn draw_crop_palette(
                 skin::well(ui, tex, assets, list);
                 let inner = list.shrink(9.0);
                 skin::region(ui, inner, |ui| {
+                    ui.horizontal(|ui| {
+                        let compact = ui.selectable_value(classic, true, lang::tr("ui.farm.classic"));
+                        let detailed = ui.selectable_value(classic, false, lang::tr("ui.farm.detailed"));
+                        if compact.changed() || detailed.changed() { actions.save_settings = true; }
+                    });
                     let group = layouts::crop_group(ui, world, scroll_pending || unlocked.is_some());
                     egui::ScrollArea::vertical()
-                        .id_salt(("crop_list", id, group))
+                        .id_salt(("crop_list", id, group, *classic))
                         .auto_shrink([false, false])
-                        .max_height(inner.height())
+                        .max_height(ui.available_height())
                         .show(ui, |ui| {
                             list_rendered = true;
                             ui.spacing_mut().item_spacing.y = 4.0;
                             let scrolled = crate::ui_build_designer::scrolled_since_press(ui, ui.cursor().top());
-                            seeds::draw(ui, tex, assets, world, &seed_stock, scroll_top, scrolled, actions);
+                            seeds::draw(ui, tex, assets, world, &seed_stock, scroll_top, scrolled, *classic, actions);
                             let fallow_name = t("stonehearth.ui.game.zones_mode.farm.fallow_name");
                             let fallow_desc = t("stonehearth.ui.game.zones_mode.farm.fallow_description");
                             if choice::draw_choice_row(
                                 ui,
                                 || Some(tex.crop_icon(ctx, assets, None)),
                                 choice::ChoiceRow {
-                                    id: Id::new("fallow"),
+                                    id: Id::new("fallow"), classic: *classic,
                                     scrolled,
                                     name: &fallow_name,
                                     desc: &fallow_desc,
@@ -375,7 +385,7 @@ pub fn draw_crop_palette(
                                         Some(tex.crop_icon(ctx, assets, Some(crop.id)))
                                     },
                                     choice::ChoiceRow {
-                                        id: Id::new(("plant", crop.id)),
+                                        id: Id::new(("plant", crop.id)), classic: *classic,
                                         scrolled,
                                         name: &crop.display_name,
                                         desc: &crop.description,

@@ -32,7 +32,7 @@ impl Preview {
             CreateMiningRect { .. } | SubtractMiningVolume { .. } | CreateStockpileRect { .. }
             | CreateFarmRect { .. } | CreatePastureRect { .. } | CreateTrappingRect { .. }
             | MarkHarvestRect { .. } | LootItemsRect { .. } | ClearItemsRect { .. }
-            | CancelAllTasksRect { .. } | ForageRect { .. } | SetPartyOrder { .. } => Self::Mark(cmd.clone()),
+            | CancelAllTasksRect { .. } | ForageRect { .. } | LayGrass { .. } | SetPartyOrder { .. } => Self::Mark(cmd.clone()),
             _ => return None,
         })
     }

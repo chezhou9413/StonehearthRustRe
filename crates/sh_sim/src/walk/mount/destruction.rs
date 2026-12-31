@@ -24,16 +24,16 @@ impl GameWorld {
                 }
             }
         }
-        !self.break_drake_blocks(owner, cells.into_iter()).is_empty()
+        !self.break_blocks(Some(owner), cells.into_iter()).is_empty()
     }
 
-    //天然地形走开挖差分，已完工建筑按所有者分组拆格。施工中的体素仍由工单持有。
-    pub(super) fn break_drake_blocks(&mut self, owner: u8, cells: impl Iterator<Item = IVec3>) -> HashSet<IVec3> {
+    //龙焰只能破坏自己的建筑，轨道炮没有阵营豁免。天然地形沿用开挖差分。
+    pub(crate) fn break_blocks(&mut self, owner: Option<u8>, cells: impl Iterator<Item = IVec3>) -> HashSet<IVec3> {
         let mut ground = Vec::new();
         let mut sites = BTreeMap::<u32, HashSet<IVec3>>::new();
         for p in cells {
             let mat = self.terrain.get(p.x, p.y, p.z);
-            if mat == VoxelMaterial::Bedrock || self.construction_at(p) { continue; }
+            if mat == VoxelMaterial::Bedrock || (mat.is_solid() || owner.is_some()) && self.construction_at(p) { continue; }
             if mat.is_solid() {
                 if self.props.iter().any(|prop| {
                     let (a, b) = prop.kind.bounds(prop.pos.floor().as_ivec3());
@@ -41,25 +41,37 @@ impl GameWorld {
                     above.cmpge(a).all() && above.cmplt(b).all()
                 }) { continue; }
                 ground.push(p);
-            } else if let Some(site) = self.buildings_at(p).find(|s| s.voxels.iter().any(|v| v.placed && v.world_cell == p))
-                && site.owner == owner && site.phase == ConstructionPhase::Completed && !self.ceremony_in_building(site.id) {
-                sites.entry(site.id).or_default().insert(p);
+            } else {
+                for site in self.buildings_at(p) {
+                    if owner.is_none_or(|o| site.owner == o && site.phase == ConstructionPhase::Completed)
+                        && matches!(site.work_phase(), ConstructionPhase::Completed | ConstructionPhase::Building
+                            | ConstructionPhase::PlacingFixtures | ConstructionPhase::TeardownScaffolding) {
+                        sites.entry(site.id).or_default().insert(p);
+                    }
+                }
             }
         }
         let mut broken = HashSet::new();
-        let safe = self.check_removal(&ground.iter().copied().collect()).is_ok();
+        let mut allowed = ground.iter().copied().collect();
+        self.protect_blast_supports(&mut allowed);
         for p in ground {
-            if !safe && self.check_removal(&HashSet::from([p])).is_err() { continue; }
-            if self.set_terrain_voxel(p, VoxelMaterial::Air) { broken.insert(p); }
+            if allowed.contains(&p) && self.set_terrain_voxel(p, VoxelMaterial::Air) { broken.insert(p); }
         }
-        for (id, mut part) in sites {
-            if self.check_removal(&part).is_err() {
-                part.retain(|&p| self.check_removal(&HashSet::from([p])).is_ok());
-            }
-            if part.is_empty() { continue; }
+        for (id, candidates) in sites {
+            if self.ceremony_in_building(id) { continue; }
             let i = self.building_index(id).unwrap();
+            //同一栋房只扫一遍实际砌块，不按每个命中格重复查整张蓝图。
+            let mut part = self.buildings[i].voxels.iter()
+                .filter(|v| v.placed && candidates.contains(&v.world_cell)).map(|v| v.world_cell).collect();
+            self.protect_blast_supports(&mut part);
+            if part.is_empty() { continue; }
             broken.extend(&part);
-            self.burn_structure(i, part);
+            if self.buildings[i].phase == ConstructionPhase::Completed {
+                if owner.is_none() { self.buildings[i].original_ground.retain(|(p, _)| !part.contains(p)); }
+                self.burn_structure(i, part);
+            } else {
+                self.blast_site(i, part);
+            }
         }
         broken
     }

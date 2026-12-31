@@ -59,7 +59,6 @@ pub(crate) struct HaulOffers {
     pickups: Vec<Pickup>,
     grid: PickupGrid,
     distance_sq: f32,
-    max_extra: usize,
     //每座城普通仓、输入箱尚可分配的货位上限。
     slots: Vec<[usize; 2]>,
     boxes: FastMap<u8, BoxStock>,
@@ -79,7 +78,7 @@ pub(crate) struct HaulPlan {
     pub rating: f32,
 }
 
-//按全城搬运规则比较一趟可带回的件数，背包较小的居民不会额外加分。
+//按最多可带回的轻货数量归一化顺路取件评分。
 fn extra_fraction(selected: usize, max_extra: usize) -> f32 {
     (selected as f64 / (max_extra as f64 + 1.0)) as f32
 }
@@ -189,7 +188,7 @@ impl HaulOffers {
                 || f.treasure.is_some() || f.is_patch_stone(&world.resources)
                 || world.dismantling_fixture(f) || world.traveler_has_bed(f.id)
                 || world.summoner_locked(f.id) { continue; }
-            let Some(kind) = world.resources.find(&f.uri) else { continue; };
+            let Some(kind) = f.packed_kind(&world.resources) else { continue; };
             pickups.push(Pickup { stands: Default::default(),
                 source: HaulSource::Deployed { id: f.id, kind }, index, owner: f.owner, kind, cell: f.cell,
                 accepts_input: accepts_input(f.owner, kind), input_only: false, rating: rules.undeploy_rating,
@@ -225,7 +224,7 @@ impl HaulOffers {
         }
         sh_assets::profile::count("sim.hauling.number_candidate_files_removed", pickups.len());
         Self { zones, containers, pickups, grid, slots, boxes, source_cabinets, distance_sq: length * length,
-            regions, max_extra: constants.map_or(3, |c| c.restock_max_extra), ..Self::default() }
+            regions, ..Self::default() }
     }
 
     //工坊、治疗、牧场等任务可在两次搬运派单之间占用箱内物资。
@@ -265,7 +264,8 @@ impl HaulOffers {
         let free = *self.slots.get(owner as usize)?;
         let region = world.topology.region_of(feet);
         if free == [0, 0] || region == 0 { return None; }
-        let limit = worker.extra_pickups(world)?;
+        let room = worker.carry_capacity(world).checked_sub(worker.carry_weight(world))?;
+        let limit = room.checked_sub(1)?;
         self.refresh_boxes(world, owner);
         let mut ranking = std::mem::take(&mut self.ranking);
         ranking.start(self, world, feet, owner);
@@ -277,7 +277,7 @@ impl HaulOffers {
             if free[input as usize] == 0 { continue; }
             let [minimum, maximum] = if input { rules.input_priority } else { rules.storage_priority };
             let priority = |s: f32| minimum + (maximum - minimum) * s;
-            let max_fill = extra_fraction(limit, self.max_extra);
+            let max_fill = extra_fraction(limit, limit);
             let mut n = 0;
             while let Some((idx, base)) = ranking.candidate(self, world, feet, n, |base| {
                 priority(base + rules.storage_distance_weight + rules.extra_items_weight * max_fill) > high
@@ -285,18 +285,20 @@ impl HaulOffers {
                 n += 1;
                 let p = &self.pickups[idx];
                 if input && !p.accepts_input || !input && p.input_only { continue; }
+                let Some(remaining) = room.checked_sub(world.resources.carry_weight(p.kind)) else { continue };
                 //矿坑分层后先排除不可达的货源，免去逐件遍历整座堆场。
                 if p.goals(world, region).next().is_none() { continue; }
                 let Some((slot, distance)) = self.destination(world, region, idx, input) else { continue; };
                 let p = &self.pickups[idx];
                 let score = base + rules.storage_distance_weight * self.proximity(distance);
                 if priority(score + rules.extra_items_weight * max_fill) <= high { continue; }
-                let slots = if limit == 0 { &[][..] } else {
-                    capacity.entry(slot).or_insert_with(|| self.extra_slots(world, slot, feet, limit)).as_slice()
+                let slots = if remaining == 0 { &[][..] } else {
+                    let slots = capacity.entry(slot).or_insert_with(|| self.extra_slots(world, slot, feet, limit));
+                    &slots[..slots.len().min(remaining)]
                 };
-                if priority(score + rules.extra_items_weight * extra_fraction(slots.len(), self.max_extra)) <= high { continue; }
-                let extras = if slots.is_empty() { Vec::new() } else { self.nearby(world, region, p, slot, slots) };
-                let rating = priority(score + rules.extra_items_weight * extra_fraction(extras.len(), self.max_extra));
+                if priority(score + rules.extra_items_weight * extra_fraction(slots.len(), limit)) <= high { continue; }
+                let extras = if slots.is_empty() { Vec::new() } else { self.nearby(world, region, p, slot, slots, remaining) };
+                let rating = priority(score + rules.extra_items_weight * extra_fraction(extras.len(), limit));
                 if rating > high {
                     high = rating;
                     best = Some(HaulPlan { main: idx, slot_idx: slot, goals: p.goals(world, region).collect(), extras, rating });

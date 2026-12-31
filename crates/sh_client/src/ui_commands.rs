@@ -46,6 +46,7 @@ pub enum ToolMode {
     MoveCampProp(u32),
     Harvest,
     Forage,
+    LayGrass,
     Hunt,
     MineTunnel,
     MineCustom,
@@ -112,6 +113,7 @@ impl ToolMode {
             Self::MoveCampProp(_) => (lang::tr("ui.commands.left_click_confirm_camp_location"), lang::tr("ui.commands.right_click_cancel")),
             Self::Harvest => (lang::tr("ui.commands.drag_over_resources_harvest"), exit),
             Self::Forage => (lang::tr("ui.commands.start_grass_drag_over_flat"), exit),
+            Self::LayGrass => (lang::tr("ui.commands.grass_on_soil"), exit),
             Self::Hunt => (lang::tr("ui.menu.hunt"), lang::tr("ui.menu.hunt_hint")),
             Self::MineTunnel => (lang::tr("ui.commands.drag_mark_mining_area"), lang::tr("ui.commands.hold_ctrl_subtract_right_click")),
             Self::MineCustom => (

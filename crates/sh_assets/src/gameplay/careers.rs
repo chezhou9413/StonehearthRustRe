@@ -1,6 +1,7 @@
 use crate::i18n as lang;
 use crate::error::{AssetError, Result};
 use crate::manifest::ModRegistry;
+use crate::vanilla::jobs::JobClip;
 use crate::vfs::ModVfs;
 use serde::Deserialize;
 
@@ -14,6 +15,11 @@ pub struct CareerRules {
     pub hearthling_move_speed: f32,
     pub golem_move_speed: f32,
     pub golem_work_speed: f32,
+    pub blacksmith_speed_per_level: f32,
+    pub barracks_guards: u8,
+    pub return_distance: std::num::NonZeroU16,
+    #[serde(skip_deserializing)]
+    pub golem_fiddle_seconds: f32,
     pub herbalist_heal_multiplier: f32,
     pub cleric_heal_range: f32,
     pub abundant_shearing: u16,
@@ -26,7 +32,8 @@ pub struct CareerRules {
 impl CareerRules {
     //读取并校验职业成长配置。
     pub(crate) fn load(vfs: &ModVfs, registry: &ModRegistry) -> Result<Self> {
-        let cfg: Self = registry.definition(vfs, "sh_core:careers")?;
+        let mut cfg: Self = registry.definition(vfs, "sh_core:careers")?;
+        cfg.golem_fiddle_seconds = JobClip::fiddle(vfs, registry, "golems/golem_ogre", "monster/ogre/animations")?.end;
         if cfg.promotion_retry_minutes == 0 {
             return Err(AssetError::Definition(
                 lang::tr("assets.gameplay.sh_core_careers_program_retry").into(),
@@ -39,6 +46,7 @@ impl CareerRules {
         }
         for (key, value) in [
             ("survivalist_loss_multiplier", cfg.survivalist_loss_multiplier),
+            ("blacksmith_speed_per_level", cfg.blacksmith_speed_per_level),
             ("enhanced_capture_bonus", cfg.enhanced_capture_bonus),
         ] {
             if !(0.0..=1.0).contains(&value) {

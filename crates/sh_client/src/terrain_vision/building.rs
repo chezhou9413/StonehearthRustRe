@@ -29,6 +29,7 @@ impl BuildingVision {
 #[derive(Default)]
 pub struct BuildingCut {
     pub whole_buildings: bool,
+    pub visibility_revision: u64,
     sites: HashMap<u32, SiteCut>,
 }
 
@@ -42,7 +43,9 @@ struct SiteCut {
 impl BuildingCut {
     //移除已经拆掉的工地遮罩。
     pub fn retain(&mut self, world: &sh_sim::GameWorld) {
+        let before = self.sites.len();
         self.sites.retain(|&id, _| world.building_index(id).is_some());
+        if before != self.sites.len() { self.visibility_revision += 1; }
     }
 
     //相机越过建筑墙面或地形视图改变时才重算遮罩。
@@ -61,6 +64,7 @@ impl BuildingCut {
             cut.editing = true;
             cut.key = None;
             cut.hidden = site.voxels.iter().map(|v| v.world_cell).collect();
+            self.visibility_revision += 1;
             return true;
         }
         cut.editing = false;
@@ -82,16 +86,18 @@ impl BuildingCut {
             || ground.clip_height().is_some_and(|h| site.origin.y + site.size.y - 1 <= h)) {
             let changed = !cut.hidden.is_empty();
             cut.hidden.clear();
+            if changed { self.visibility_revision += 1; }
             return changed;
         }
+        let mut changed = site.mesh_dirty && !cut.hidden.is_empty();
         if site.mesh_dirty { cut.hidden.clear(); }
-        let mut changed = false;
         for v in &site.voxels {
             let cell = v.world_cell;
             let keep = (self.whole_buildings || ground.entity_visible(cell))
                 && mode.visible(camera, cell, v.kind, v.wall);
             changed |= if keep { cut.hidden.remove(&cell) } else { cut.hidden.insert(cell) };
         }
+        if changed { self.visibility_revision += 1; }
         changed
     }
 

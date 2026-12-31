@@ -384,6 +384,7 @@ impl GameWorld {
                 self.clear_player_trades(target);
                 self.remote_crews.remove(&target);
                 self.players.retain(|p| p.player_id != target);
+                self.orbit.remove_player(target);
             }
             HostPlayerAction::TransferCitizens => {
                 //先登记随人手转入的地术师，接收工坊时才能识别原有的组件订单。
@@ -467,6 +468,7 @@ impl GameWorld {
                 self.clear_player_trades(target);
                 self.remote_crews.remove(&target);
                 self.players.retain(|p| p.player_id != target);
+                self.orbit.remove_player(target);
                 self.reconsider_workshops(0);
             }
         }
@@ -530,6 +532,14 @@ impl GameWorld {
             return;
         }
         match cmd {
+            PlayerCommand::ControlCitizen { citizen_id, input } => {
+                self.control_citizen(sender, citizen_id, input);
+                //方向随居民姿态同步，续期不触发库存重算或地图比对。
+                if matches!(input, crate::multiplayer::CitizenControl::Move(_)) { return; }
+            }
+            PlayerCommand::ThrowOrbital { kind, origin, dir } => {
+                self.throw_orbital(sender, kind, Vec3::from_array(origin), Vec3::from_array(dir));
+            }
             PlayerCommand::ModAction { id, text, value } => {
                 if text.len() <= 4096 && self.resources.native.hooks(sh_assets::native::Point::Action)
                     .iter().any(|h| h.def.id == id && (sender == 0 || h.def.remote)) {
@@ -543,6 +553,9 @@ impl GameWorld {
             }
             PlayerCommand::ForageRect { a, b, floor_y } => {
                 self.forage_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
+            }
+            PlayerCommand::LayGrass { a, b, floor_y } => {
+                self.lay_grass(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
             }
             PlayerCommand::CreateStockpileRect { a, b, floor_y } => {
                 let zone_id = self.create_owned_stockpile(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
@@ -584,12 +597,13 @@ impl GameWorld {
                 self.mark_loose_items(sender, Some((IVec2::from_array(a), IVec2::from_array(b))));
             }
             PlayerCommand::LootItem { id } => {
-                if let Some(i) = self.dropped_items.index_of(id) && self.dropped_items[i].can_loot_directly()
+                if let Some(i) = self.dropped_items.index_of(id) && self.can_loot_directly(sender, &self.dropped_items[i])
                     && self.terrain_explored_for(sender, self.dropped_items[i].pos) {
                     self.mark_loot(sender, i);
                     self.request_hauling(sender);
                 }
             }
+            PlayerCommand::CancelItemHaul { id } => self.cancel_item_haul(sender, id),
             PlayerCommand::ClearItemsRect { a, b, floor_y, targets } => {
                 self.clear_items_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y, targets);
             }
@@ -672,15 +686,23 @@ impl GameWorld {
                     self.set_citizen_work_orders(citizen_id, WorkOrderFlags { haul, mine, build, job });
                 }
             }
-            PlayerCommand::SetCraftSpecialty { citizen_id, job_idx, category } => {
+            PlayerCommand::SetCraftSpecialty { citizen_id, job_idx, category, enabled } => {
                 let Some(job) = JobId::from_index(&self.resources, job_idx) else { return };
                 if !self.citizens.by_id(citizen_id).is_some_and(|c| c.owner == sender && c.job == job && c.golem.is_none()) { return; }
+                let mut excluded = self.town(sender).craft_exclusions.get(&citizen_id)
+                    .filter(|(stored, _)| *stored == job).map(|(_, set)| set.clone()).unwrap_or_default();
                 if let Some(key) = category {
                     if !self.workshop_recipes(sender, job).any(|r| r.category_key == key) { return; }
-                    self.town_mut(sender).craft_specialties.insert(citizen_id, (job, key));
+                    if enabled { excluded.remove(&key); } else { excluded.insert(key); }
+                } else if enabled {
+                    excluded.clear();
                 } else {
-                    self.town_mut(sender).craft_specialties.remove(&citizen_id);
+                    excluded = self.workshop_recipes(sender, job).map(|r| r.category_key.clone()).collect();
                 }
+                let prefs = &mut self.town_mut(sender).craft_exclusions;
+                if excluded.is_empty() { prefs.remove(&citizen_id); }
+                else { prefs.insert(citizen_id, (job, excluded)); }
+                self.workshops[job.index()].reconsider(sender);
                 self.request_workshop(sender, job);
                 self.rev_world_state = self.rev_world_state.wrapping_add(1);
             }
@@ -802,6 +824,7 @@ impl GameWorld {
             PlayerCommand::SetPartyOrder { party_idx, citizen_id, target_id, order_kind, target_pos } => {
                 self.issue_order(sender, party_idx, citizen_id, order_kind, target_pos, target_id);
             }
+            PlayerCommand::SetBarracks { building_id, enabled } => self.set_barracks(sender, building_id, enabled),
             PlayerCommand::AttackCamp { party_idx, citizen_id, camp_id, part } => {
                 self.issue_siege(sender, party_idx, citizen_id, camp_id, part);
             }

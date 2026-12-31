@@ -19,7 +19,7 @@ impl Area {
     }
 
     //分区占据地面上第一格，上层走廊或挑檐可以从它上方经过。
-    fn blocked(self, y: i32, test: impl Fn(IVec3) -> bool) -> bool {
+    fn blocked(self, y: i32, mut test: impl FnMut(IVec3) -> bool) -> bool {
         (self.min.y..=self.max.y).any(|z| (self.min.x..=self.max.x).any(|x| test(IVec3::new(x, y, z))))
     }
 }
@@ -98,9 +98,9 @@ impl GameWorld {
 
     //模板的结构与独立物品共用分区位置，按分区定义分别检查摆放权限。
     pub(crate) fn zone_placement_error(&self, area: Area, structure: bool, builder: Option<u8>,
-        test: impl Fn(IVec3) -> bool) -> Option<&'static str> {
+        mut test: impl FnMut(IVec3) -> bool) -> Option<&'static str> {
         let rules = self.resources.construction_rules().placement;
-        let overlaps = |p: IVec3| {
+        let mut overlaps = |p: IVec3| {
             let xz = IVec2::new(p.x, p.z);
             xz.cmpge(area.min).all() && xz.cmple(area.max).all() && test(p)
         };
@@ -114,13 +114,13 @@ impl GameWorld {
             for zone in &self.pasture_zones {
                 if builder == Some(zone.owner) { continue; }
                 if let Some(a) = area.intersect(zone.min_xz.into(), zone.max_xz.into())
-                    && a.blocked(zone.center.y, &test) { return Some(lang::tr("sim.blueprint_site.pastures_land")); }
+                    && a.blocked(zone.center.y, &mut test) { return Some(lang::tr("sim.blueprint_site.pastures_land")); }
             }
         }
         if structure || !rules.trapping_allows_items {
             for zone in &self.trapping_zones {
                 if let Some(a) = area.intersect(zone.min_xz, zone.max_xz)
-                    && a.blocked(zone.floor_y, &test) { return Some(lang::tr("sim.blueprint_site.s_hunting_grounds_land")); }
+                    && a.blocked(zone.floor_y, &mut test) { return Some(lang::tr("sim.blueprint_site.s_hunting_grounds_land")); }
             }
         }
         None

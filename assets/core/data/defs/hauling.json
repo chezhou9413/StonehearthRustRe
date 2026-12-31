@@ -1,5 +1,14 @@
 {
   "pickup_radius": 16,
+  "weights": {
+    "capacity_per_slot": 2,
+    "fiber": 1,
+    "food": 1,
+    "wood": 3,
+    "stone": 4,
+    "furniture": 4,
+    "other": 2
+  },
   "auto_haul_radius": 64,
   "next_pickup_steps": 32,
   "undeploy_rating": 1.0,

@@ -505,6 +505,7 @@ impl GameWorld {
             && stands.iter().any(|&p| self.topology.are_connected(c.cell_pos(), p))) { return; }
         let item = &mut self.dropped_items[index];
         item.loot_requested_by = Some(owner);
+        item.haul_paused = false;
         item.haul_retry_at = 0.0;
         self.spatial.layout.items += 1;
     }

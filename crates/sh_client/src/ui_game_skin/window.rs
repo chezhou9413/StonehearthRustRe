@@ -12,12 +12,17 @@ pub enum WindowPosition {
     TitleDrag(Pos2),
     CenteredDrag,
     Centered,
+    //配对窗口各自预留另一侧画布的宽度，仍可独立操作。
+    LeftOf(f32),
+    RightOfDrag(f32),
 }
+
+const PAIR_GAP: f32 = 12.0;
 
 impl WindowPosition {
     //可拖动窗口仅在玩家主动移动后记住位置。
     fn draggable(&self) -> bool {
-        matches!(self, Self::TitleDrag(_) | Self::CenteredDrag)
+        matches!(self, Self::TitleDrag(_) | Self::CenteredDrag | Self::RightOfDrag(_))
     }
 
     //屏幕尺寸改变时在当前可见范围中定位。
@@ -25,6 +30,8 @@ impl WindowPosition {
         let start = match self {
             Self::Fixed(pos) | Self::TitleDrag(pos) => *pos,
             Self::Centered | Self::CenteredDrag => bounds.center() - size * 0.5,
+            Self::LeftOf(_) => bounds.min,
+            Self::RightOfDrag(width) => pos2(bounds.left() + width + PAIR_GAP, bounds.center().y - size.y * 0.5),
         };
         let position = if self.draggable() {
             ctx.data(|d| d.get_temp::<Pos2>(id.with("position"))).unwrap_or(start)
@@ -136,7 +143,11 @@ pub(crate) fn fitted_area<R>(
     if !screen.is_positive() {
         return None;
     }
-    let scale = (screen.width() / size.x).min(screen.height() / size.y).min(1.0);
+    let width = match position {
+        WindowPosition::LeftOf(other) | WindowPosition::RightOfDrag(other) => size.x + PAIR_GAP + other,
+        _ => size.x,
+    };
+    let scale = (screen.width() / width).min(screen.height() / size.y).min(1.0);
     let transform = egui::emath::TSTransform::from_scaling(scale);
     let bounds = transform.inverse() * screen;
     let id = Id::new(name);

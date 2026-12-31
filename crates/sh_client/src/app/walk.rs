@@ -1,6 +1,7 @@
 mod gamepad;
 mod chase;
 mod hud;
+mod orbital;
 mod interaction;
 mod movement;
 mod plants;
@@ -23,6 +24,7 @@ use interaction::{Action, Target};
 use movement::{Space, Walker};
 pub(super) use gamepad::Gamepad;
 pub(super) use hud::draw_names;
+pub(super) use orbital::beacons;
 
 //漫步独占地图输入。退出时还原原来的镜头、剖视和切层。
 pub(super) struct Walk {
@@ -37,6 +39,7 @@ pub(super) struct Walk {
     reaction: Option<Reaction>,
     reply: String,
     using_pad: bool,
+    orbit: orbital::Console,
 }
 
 impl Walk {
@@ -89,6 +92,7 @@ impl RunningState {
     fn start_walk(&mut self, board: bool) {
         if self.walk.is_some() || !self.world_input_enabled() || self.popup_open()
             || self.tool == ToolMode::PlaceCampBanner || !self.window.has_focus() { return; }
+        self.stop_control();
         let person = match self.selected {
             Some(SelectedTarget::Citizen(id)) => self.world.citizens.by_id(id).map(|c| c.pos),
             _ => None,
@@ -150,6 +154,7 @@ impl RunningState {
             vision: std::mem::take(&mut self.ui_state.vision),
             walker, plants, jump: false, action: None, target: None, reaction: None, reply: String::new(), using_pad: false,
             riding,
+            orbit: Default::default(),
         });
         self.audio.play_ui(SfxKind::UiMenuOpen);
     }
@@ -189,6 +194,7 @@ impl RunningState {
 
     //漫步的操作不向地图工具、城镇指令和隐藏的界面继续传递。
     pub(super) fn walk_event(&mut self, event: &WindowEvent) -> bool {
+        if self.orbital_event(event) { return true; }
         let Some(walk) = &mut self.walk else { return false };
         match event {
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {

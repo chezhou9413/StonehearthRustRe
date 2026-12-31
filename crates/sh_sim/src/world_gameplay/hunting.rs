@@ -277,6 +277,16 @@ impl GameWorld {
         }
     }
 
+    //同一发炮弹先采样全部目标，命中后复用狩猎的生命、移除与掉落处理。
+    pub(crate) fn orbital_wildlife(&mut self, owner: u8, hits: Vec<(u32, Vec3, f32)>) {
+        if hits.is_empty() { return; }
+        self.spatial.battle_wildlife.rebuild(&self.wild_critters, |w| w.id);
+        for (id, feet, damage) in hits {
+            self.hit_wildlife(HuntHit { id, owner, shooter: 0, power: Some((damage, None)),
+                feet, at: self.sim_time, left: 0.0 });
+        }
+    }
+
     //直接命中和后续灼烧都在动物实际倒下的位置按所属城镇结算一次。
     pub(super) fn finish_hunt(&mut self, animal: WildCritter, owner: u8, at: f32) {
         for town in &mut self.towns { town.orders.marked_prey.remove(&animal.id); }

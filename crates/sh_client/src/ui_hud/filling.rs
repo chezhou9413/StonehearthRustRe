@@ -14,7 +14,7 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     }
     let order = world.workshops[job.index()].orders.iter().find(|o| o.station() == Some(f.id));
     let title = &world.resources.get(world.resources.find(&f.uri).unwrap()).display_name;
-    let height = if order.is_some() { 270.0 } else { 440.0 };
+    let height = if order.is_some() { 306.0 } else { 440.0 };
     let mut open = true;
     let style = &assets.ui.panels["stonehearth:ui:filling"].style;
     skin::game_window(ctx, tex, assets, "fill_station", title, style.size.map_or(vec2(416.0, height), Into::into),
@@ -54,7 +54,8 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                             }
                         });
                         ui.add_enabled_ui(own && f.reserved_by.is_none(), |ui| {
-                            if skin::skin_button_variant(ui, tex, assets, lang::tr("ui.hud.fill_station"),
+                            let label = if recipe.auto_refill(&world.resources) { "ui.hud.fill_repeat" } else { "ui.hud.fill_station" };
+                            if skin::skin_button_variant(ui, tex, assets, lang::tr(label),
                                 vec2(76.0, 36.0), skin::SkinButtonStyle::Green).clicked() {
                                 actions.player_commands.push(PlayerCommand::FillStation { id: f.id, recipe_id: recipe.id.clone() });
                             }
@@ -92,7 +93,7 @@ fn stock_counts(ui: &Ui, world: &GameWorld, owner: u8) -> Arc<Vec<u32>> {
     })
 }
 
-//自动加工与交付都由工坊结算。只能从这里取消直接发给本设备的单批订单。
+//自动加工与交付由工坊结算，取消本台的连续装填后可改选产品。
 fn batch(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, order: &CraftOrder,
          recipe: &ResolvedRecipe, own: bool, actions: &mut UiActions) {
     ui.strong(format!("{} × {}", recipe.name, recipe.produced_units(recipe.primary_item())));
@@ -112,8 +113,11 @@ fn batch(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &Game
         text
     });
     ui.label(status);
-    if own && order.requested_bench.is_some() && !order.awaiting_final_pickup()
-        && skin::skin_button_variant(ui, tex, assets, lang::tr("ui.hud.fill_cancel"),
+    let repeat = order.requested_bench.is_some() && recipe.auto_refill(&world.resources);
+    if repeat { ui.label(lang::tr("ui.hud.fill_repeat_hint")); }
+    let label = if repeat { "ui.hud.fill_stop" } else { "ui.hud.fill_cancel" };
+    if own && order.requested_bench.is_some() && (repeat || !order.awaiting_final_pickup())
+        && skin::skin_button_variant(ui, tex, assets, lang::tr(label),
             vec2(142.0, 34.0), skin::SkinButtonStyle::Warn).clicked() {
         actions.player_commands.push(PlayerCommand::CraftQueueOp { job_idx: recipe.job.index(), op: 3, order_id: order.id });
     }

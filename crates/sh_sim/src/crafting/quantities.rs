@@ -55,8 +55,7 @@ impl GameWorld {
     //一叠食物只有第一件可能已经取过餐，部分用过的建材另按格数清点。
     pub(crate) fn intact_stack_units(&self, item: &CarriedItem) -> u32 {
         if item.build_voxels != 0 || item.food.expired(self.tick_count) { return 0; }
-        let opened = self.resources.get(item.resource_id()).meta.food.as_ref()
-            .is_some_and(|s| item.food.portions < item.food.full_portions(s));
+        let opened = !item.food.intact(&self.resources.get(item.resource_id()).meta);
         u32::from(item.stacks_left).saturating_sub(u32::from(opened))
     }
 

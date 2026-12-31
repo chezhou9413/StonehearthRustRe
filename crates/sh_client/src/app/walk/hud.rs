@@ -184,6 +184,10 @@ impl Walk {
                 });
         }
         let bottom = screen.center_bottom();
+        if !self.riding.mounted() && world.resources.orbit.is_some() {
+            self.orbit.draw(ctx, world);
+            if self.orbit.busy() { return; }
+        }
         if let Some(prompt) = self.prompt(world, settings) {
             let font = control_font(19.0 * scale);
             let size = p.layout_no_wrap(prompt.clone(), font.clone(), GOLD).size() + vec2(32.0, 16.0);

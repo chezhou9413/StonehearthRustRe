@@ -65,6 +65,7 @@ fn craft_links(world: &GameWorld, owner: u8) -> Vec<Option<&ResolvedRecipe>> {
 fn categories<'a>(
     world: &'a GameWorld, assets: &'a AssetDatabase, owner: u8, stock: &[[u32; 4]],
     query: &str, god: bool, filter: CatalogFilter, teach: bool, fences_only: bool,
+    favorites: Option<&std::collections::BTreeSet<String>>,
 ) -> Vec<(&'a str, String, Vec<Slot<'a>>)> {
     let bench = world.tutorial_bench();
     let craft = world.ace_enabled() && filter == CatalogFilter::Craftable;
@@ -76,6 +77,7 @@ fn categories<'a>(
     let mut siege = None;
     for entry in &assets.catalog.entries {
         let Some(id) = entry.resource_id else { continue; };
+        if favorites.is_some_and(|set| !set.contains(&entry.uri)) { continue; }
         if fences_only && !world.resources.get(id).meta.furniture.as_ref().is_some_and(|s| s.fence.is_some()) { continue; }
         if world.resources.get(id).meta.open_loot { continue; }
         if !god && world.resources.get(id).meta.furniture.as_ref().is_some_and(|f| f.hide_placement_ui) { continue; }
@@ -300,8 +302,19 @@ pub fn draw_furniture_catalog_window(
             if !teach {
                 fences::draw(ui, tex, world, &stock, state, tool, actions, settings);
             }
+            let can_star = catalog_filter == CatalogFilter::Craftable && !teach;
+            let favorites_id = ui.id().with("placement_favorites");
+            let mut only_favorites = can_star && ui.data(|d| d.get_temp::<bool>(favorites_id).unwrap_or(false));
+            if can_star {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.checkbox(&mut only_favorites, lang::tr("ui.build.only_favorites")).changed() {
+                        ui.data_mut(|d| d.insert_temp(favorites_id, only_favorites));
+                    }
+                    ui.weak(lang::tr("ui.build.favorite_hint"));
+                });
+            }
             let groups = categories(world, assets, owner, &stock, &query, god, catalog_filter, teach,
-                state.editing_fence || state.placing_fence);
+                state.editing_fence || state.placing_fence, only_favorites.then_some(&settings.placement_favorites));
             let has_bench = groups.iter().flat_map(|(_, _, list)| list)
                 .any(|s| s.entry.uri == world.tutorial_bench() && s.count > 0);
             if teach && !has_bench {
@@ -341,7 +354,7 @@ pub fn draw_furniture_catalog_window(
                 sections.push((key, title, list, top, rows, well_h));
             }
             let viewport_h = ui.available_rect_before_wrap().height().max(0.0);
-            let filter = egui::Id::new((session, &query, god));
+            let filter = egui::Id::new((session, &query, god, only_favorites));
             let active = |slot: &Slot<'_>| slot.selected(state, *tool);
             let positions = sections.iter().flat_map(|(_, _, list, top, rows, well_h)| {
                 let (top, rows, well_h) = (*top, *rows, *well_h);
@@ -375,6 +388,8 @@ pub fn draw_furniture_catalog_window(
                         if !ordered || !query.is_empty() || catalog_filter == CatalogFilter::Craftable {
                             let empty_text = if !query.is_empty() {
                                 lang::tr("ui.build.matching_items")
+                            } else if only_favorites {
+                                lang::tr("ui.build.no_favorites")
                             } else if matches!(catalog_filter, CatalogFilter::Workbench(_)) {
                                 lang::tr("ui.build.available_places_set_up_taken")
                             } else if catalog_filter == CatalogFilter::Craftable {
@@ -429,7 +444,8 @@ pub fn draw_furniture_catalog_window(
                         for i in start * cols..(end * cols).min(list.len()) {
                             let offset = vec2(inset + (i % cols) as f32 * step_x, PAD_Y + (i / cols) as f32 * row_step);
                             let rect = Rect::from_min_size(area.min + offset, Vec2::splat(cell));
-                            list[i].draw(ui, tex, assets, world, rect, state, tool, actions, teach, scrolled);
+                            list[i].draw(ui, tex, assets, world, rect, state, tool, actions, teach, scrolled,
+                                can_star.then_some(&mut settings.placement_favorites));
                         }
                     }
                 });
@@ -474,7 +490,8 @@ impl Slot<'_> {
 
     //品质宝石与角标均绘制在格子矩形内，避免越界或压住凹槽边框。
     fn draw(&self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-        rect: Rect, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions, teach: bool, scrolled: bool) {
+        rect: Rect, state: &mut UiState, tool: &mut ToolMode, actions: &mut UiActions, teach: bool, scrolled: bool,
+        favorites: Option<&mut std::collections::BTreeSet<String>>) {
         let entry = self.entry;
         let source = self.source();
         let selected = self.selected(state, *tool);
@@ -482,7 +499,7 @@ impl Slot<'_> {
         //交互标识绑定物品、品质、模式与具体配方，避免库存或配方变化时松手误触。
         let recipe_key = self.recipe.map(|r| (r.job.index(), r.id.as_str()));
         let id = ui.id().with((&entry.uri, self.quality, state.dev_god_mode, recipe_key));
-        let sense = if full { Sense::hover() } else { Sense::click() };
+        let sense = if full && favorites.is_none() { Sense::hover() } else { Sense::click() };
         let resp = ui.interact(rect, id, sense);
         let tint = if (self.recipe.is_some() && !world.ace_enabled()) || full { Color32::from_white_alpha(130) } else { Color32::WHITE };
         let label_rect = rect.shrink(4.0);
@@ -505,6 +522,18 @@ impl Slot<'_> {
         }
         if teach && entry.uri == world.tutorial_bench() && self.count > 0 {
             crate::ui_tutorial::highlight(ui, rect, lang::tr("ui.build.select_carpenter_workspace"), lang::tr("ui.build.click_space_arrangement_set_after"), 80.0);
+        }
+        if let Some(set) = favorites {
+            if !scrolled && resp.secondary_clicked() {
+                if !set.remove(&entry.uri) { set.insert(entry.uri.clone()); }
+                actions.save_settings = true;
+                actions.small_click = true;
+            }
+            if set.contains(&entry.uri) {
+                let center = rect.right_top() + vec2(-10.0, 10.0);
+                ui.painter().circle_filled(center, 9.0, Color32::from_black_alpha(190));
+                ui.painter().text(center, Align2::CENTER_CENTER, "★", egui::FontId::proportional(14.0), Color32::GOLD);
+            }
         }
         hover_sound(&resp, actions);
         let cursor = if full { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::PointingHand };

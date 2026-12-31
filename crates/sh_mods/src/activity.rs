@@ -45,7 +45,7 @@ fn resident(c: &Citizen) -> State {
     } else {
         match c.task {
             Idle => "idle",
-            MoveTo | DepartTown { .. } | AwaitExit { .. } | Teleport { .. } => "move",
+            MoveTo | Manual { .. } | DepartTown { .. } | AwaitExit { .. } | Teleport { .. } => "move",
             Fight { .. } => { other = c.fighting_monster().unwrap_or(0); "fight" }
             Panic { threat, .. } => { other = threat; "flee" }
             Rescue { target_citizen_id, .. } => { other = target_citizen_id; "rescue" }

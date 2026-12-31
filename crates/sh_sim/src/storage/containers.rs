@@ -108,6 +108,11 @@ impl FoodState {
         hours as f32 * rate <= trigger as f32
     }
 
+    //饮品开封后才记录余杯，未开封的非食物保持零份。
+    pub(crate) fn intact(self, meta: &sh_assets::vanilla::ItemMeta) -> bool {
+        meta.food.as_ref().map_or(self.portions == 0, |spec| self.portions == self.full_portions(spec))
+    }
+
     //一篮可以未装满就离开农田，是否开封按装篮时能分出的餐数判断。
     pub fn full_portions(self, spec: &sh_assets::vanilla::items::FoodSpec) -> u16 {
         if self.harvest_stacks == 0 { spec.servings } else { self.harvest_stacks.div_ceil(spec.stacks_per_serving) }
@@ -175,9 +180,7 @@ impl CarriedItem {
     //同堆中只有第一件可能已开封，后面的整件沿用该堆的保质期。
     pub(crate) fn unopened_unit(self, catalog: &ResourceCatalog) -> Self {
         let mut unit = Self { stacks_left: 1, ..self };
-        if let Some(food) = catalog.get(unit.resource_id()).meta.food.as_ref() {
-            unit.food.portions = unit.food.full_portions(food);
-        }
+        unit.food.portions = catalog.get(unit.resource_id()).meta.food.as_ref().map_or(0, |f| unit.food.full_portions(f));
         unit
     }
 

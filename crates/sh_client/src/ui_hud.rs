@@ -74,6 +74,9 @@ pub fn draw_original_unit_frame(
     let mut active_citizen = None;
     let mut local_citizen = None;
     let mut arrow_command = None;
+    let mut trap_command = false;
+    let mut cancel_haul = false;
+    let mut pick_up = false;
     let player = target.command_owner(world);
     let remote = player.is_some_and(|p| p.player_id != owner);
     use crate::ui_mods::panels;
@@ -117,17 +120,20 @@ pub fn draw_original_unit_frame(
             if c.owner == owner && golem.is_none() {
                 local_citizen = Some(c);
                 arrow_command = c.arrow_command(&assets.vanilla.constants.archery.arrows);
+                trap_command = crate::ui_mods::map::fishing::available(world, c);
             }
             let buttons = if golem.is_some() { usize::from(c.owner == owner) }
                 else { usize::from(c.job.is_crafter(&world.resources)) + usize::from(care::rescue_command(c, owner).is_some())
                     + usize::from(c.owner == owner && !world.is_child(c) && !c.is_incapacitated())
                         * (1 + usize::from(world.ace_enabled() && settings.show_job_toggle_button))
-                    + usize::from(arrow_command.is_some()) + 2 };
+                    + usize::from(arrow_command.is_some()) + usize::from(trap_command)
+                    + usize::from(world.can_control_citizen(owner, c)) + 2 };
             if golem.is_none() { care_tip = Some(care::describe(world, c)); }
             service = engineer::Service::worker(world, c);
             let farming = field::visible(c);
             if farming || golem.is_none() && activity::visible(world, c) { active_citizen = Some(c); }
             let activity = if farming { field::label(world, c) }
+            else if let Some(label) = world.duty_status(c) { label.to_owned() }
             else if c.is_incapacitated() || c.task.resting_from_injury()
                 || (matches!(c.task, sh_sim::CitizenTask::Sleep { in_bed: true, .. })
                     && world.town(c.owner).medic_requests.contains(&c.id)) {
@@ -477,15 +483,21 @@ pub fn draw_original_unit_frame(
         SelectedTarget::DroppedItem(id) => {
             let Some(d) = world.dropped_items.by_id(id) else { return; };
             let def = world.resources.get(d.kind);
+            cancel_haul = world.can_cancel_item_haul(owner, d);
+            pick_up = world.can_loot_directly(owner, d);
+            let usable = d.build_voxels == 0 && d.reserved_by.is_none() && world.drop_owner(d) == Some(owner);
             quality = d.quality;
             maker = world.maker_name(d.maker);
             let placeable = d.build_voxels == 0 && def.meta.furniture.is_some();
             let seed = world.can_use_seed(owner, d.kind);
+            let loose = world.loose_seed_stock(owner, d.kind);
             let tonic = world.resources.tonics().find(d.kind);
             let detail = if d.build_voxels > 0 {
                 lang::trf("ui.hud.building_materials_surplus_s_still", &[format_args!("{}", d.build_voxels)])
             } else if seed {
                 sh_assets::i18n::t("stonehearth.data.commands.use_seeds.description")
+            } else if let Some((have, need)) = loose {
+                lang::trf("ui.farm.loose_seed_cost", &[format_args!("{}", def.display_name), format_args!("{have}"), format_args!("{need}")])
             } else if world.resources.encounters.scrolls.contains_key(&d.kind) {
                 lang::tr("ui.hud.read_scrolls_learn_picture_s").into()
             } else if let Some(t) = tonic {
@@ -509,6 +521,7 @@ pub fn draw_original_unit_frame(
                 if d.clear_requested_by.is_some() { lang::tr("ui.hud.waiting_clearance") }
                 else if d.reserved_by.is_some() { lang::tr("ui.hud.he_s_moved_worker_s") } else if d.loot_requested_by.is_some() { lang::tr("ui.hud.marked_pick_up") }
                 else if remote { lang::tr("ui.hud.materials_other_towns") }
+                else if d.haul_paused { lang::tr("ui.hud.haul_paused") }
                 else if d.camp_loot.is_some_and(|loot| loot.camp == 0) { lang::tr("ui.hud.unclaimed_loot") }
                 else if d.camp_loot.is_some() { lang::tr("ui.hud.camp_loot") }
                 else if seed { lang::tr("ui.hud.feeds_used_unlock_crops") }
@@ -518,8 +531,9 @@ pub fn draw_original_unit_frame(
                 else { lang::tr("ui.hud.waiting_move_storage_area_use") }.to_owned(),
                 world.decay_stage(d.kind, d.food).and_then(|s| s.model.as_deref())
                     .and_then(|p| tex.subject_icon(ctx, assets, p)).or_else(|| Some(tex.resource_icon(ctx, assets, d.kind))),
-                usize::from(d.can_loot_directly() || (placeable || seed || tonic.is_some())
-                    && d.reserved_by.is_none() && world.drop_owner(d) == Some(owner)),
+                usize::from(pick_up || cancel_haul)
+                    + usize::from(usable && (placeable || seed || tonic.is_some() || world.resources.encounters.scrolls.contains_key(&d.kind)))
+                    + usize::from(usable && loose.is_some()),
             )
         }
         SelectedTarget::Building(id) => {
@@ -564,6 +578,8 @@ pub fn draw_original_unit_frame(
             };
             let activity_line = if resume {
                 lang::tr("ui.hud.blueprint_being_modified_so_modified").to_owned()
+            } else if b.owner == owner && b.phase == sh_sim::ConstructionPhase::Completed && world.town(owner).orders.barracks == Some(id) {
+                lang::trf("ui.hud.barracks_status", &[format_args!("{}", world.barracks_guards(b.owner))])
             } else if b.owner == owner && b.phase.evacuating() && !b.unreachable_cells.is_empty() {
                 lang::trf("ui.hud.evacuation_blocked_point_magnifier_position", &[format_args!("{}", b.unreachable_cells.len())])
             } else if b.debris_settling() {
@@ -607,6 +623,7 @@ pub fn draw_original_unit_frame(
                 if resume { 1 } else { usize::from(b.owner == owner && !b.unreachable_cells.is_empty())
                     + usize::from(b.owner == owner && b.phase != sh_sim::ConstructionPhase::Demolishing) * (usize::from(is_designing)
                     + usize::from(b.editable() && state.site_edit.is_none())
+                    + usize::from(b.phase == sh_sim::ConstructionPhase::Completed)
                     + usize::from(!is_designing && b.phase != sh_sim::ConstructionPhase::Completed)
                     + usize::from(state.dev_god_mode && b.phase != sh_sim::ConstructionPhase::Completed) + 1) },
             )
@@ -918,7 +935,7 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::FarmZone(id) => {
-            draw_farm_window(ctx, tex, assets, state, tool, world, owner, id, actions);
+            draw_farm_window(ctx, tex, assets, state, tool, world, owner, id, settings.classic_farm, actions);
             return;
         }
         SelectedTarget::StockpileZone(id) => {
@@ -1304,8 +1321,10 @@ pub fn draw_original_unit_frame(
             const PACK: &str = "stonehearth/data/commands/undeploy_item/undeploy_item.png";
             const HARVEST: &str = "stonehearth/ui/game/start_menu/images/harvest.png";
             const REMOVE: &str = "stonehearth/data/commands/destroy_item/destroy_item.png";
+            const LOOT: &str = "stonehearth/data/commands/loot_item/loot_item.png";
             //待办按钮保留动作图案，只在右上角标注可取消。
             let cancel_icon = match target {
+                SelectedTarget::DroppedItem(_) if cancel_haul => Some(LOOT),
                 SelectedTarget::HarvestNode(id) => world.harvest_node(id).filter(|n| n.harvest_owner == Some(owner))
                     .map(|n| if n.transplant_target().is_some() { MOVE } else if n.uproot { PACK }
                         else if n.clear_permanently { REMOVE } else { HARVEST }),
@@ -1345,7 +1364,7 @@ pub fn draw_original_unit_frame(
                 }
                 use crate::settings::hotkeys::{Command, MAP};
                 let key = match path {
-                    MOVE if !cancel && matches!(target, SelectedTarget::Furniture(_) | SelectedTarget::HarvestNode(_)) =>
+                    MOVE if !cancel && matches!(target, SelectedTarget::Furniture(_) | SelectedTarget::HarvestNode(_) | SelectedTarget::CampProp(_)) =>
                         settings.command_label(MAP, Command::MoveSelected),
                     PACK if !cancel => settings.command_label(MAP, Command::PackSelected),
                     _ => "",
@@ -1416,15 +1435,27 @@ pub fn draw_original_unit_frame(
                     }
                 }
                 SelectedTarget::DroppedItem(id) => {
+                    if cancel_haul && command(ui, tex, LOOT, lang::tr("ui.hud.cancel_item_haul")) {
+                        actions.player_commands.push(sh_sim::PlayerCommand::CancelItemHaul { id });
+                        actions.clicked_ui = true;
+                    } else if pick_up && command(ui, tex, LOOT, lang::tr("ui.menu.loot_items")) {
+                        actions.player_commands.push(sh_sim::PlayerCommand::LootItem { id });
+                        actions.clicked_ui = true;
+                    }
                     let Some(d) = world.dropped_items.by_id(id).filter(|d| d.build_voxels == 0 && d.reserved_by.is_none()) else { return; };
-                    if d.can_loot_directly() {
-                        if command(ui, tex, "stonehearth/data/commands/loot_item/loot_item.png", lang::tr("ui.menu.loot_items")) {
-                            actions.player_commands.push(sh_sim::PlayerCommand::LootItem { id });
-                            actions.clicked_ui = true;
-                        }
-                    } else if world.drop_owner(d) == Some(owner) {
+                    if world.drop_owner(d) == Some(owner) {
                         let source = StockSelection::Exact(ItemSource::Ground(id));
                         let def = world.resources.get(d.kind);
+                        if let Some((have, need)) = world.loose_seed_stock(owner, d.kind) {
+                            let tip = lang::trf("ui.farm.loose_seed_cost", &[format_args!("{}", def.display_name), format_args!("{have}"), format_args!("{need}")]);
+                            if command(ui, tex, "stonehearth/data/commands/use_seeds/use_seeds.png", &tip) {
+                                if have >= need {
+                                    actions.player_commands.push(sh_sim::PlayerCommand::UseCropSeed { item_key: def.key.clone(), source });
+                                    actions.clear_selection = true;
+                                } else { state.placement_notice = Some((ui.input(|i| i.time) + 5.0, tip)); }
+                                actions.clicked_ui = true;
+                            }
+                        }
                         if world.can_use_seed(owner, d.kind) {
                             let tip = sh_assets::i18n::t("stonehearth.data.commands.use_seeds.description");
                             if command(ui, tex, "stonehearth/data/commands/use_seeds/use_seeds.png", &tip) {
@@ -1451,8 +1482,10 @@ pub fn draw_original_unit_frame(
                                 }
                                 actions.clicked_ui = true;
                             }
-                        } else if def.meta.furniture.is_some() && ui.button(lang::tr("ui.hud.place")).clicked() {
+                        } else if def.meta.furniture.is_some()
+                            && command(ui, tex, "stonehearth/ui/game/start_menu/images/place_item.png", lang::tr("ui.hud.place")) {
                             actions.place_stored_item = Some((d.kind, source));
+                            actions.clicked_ui = true;
                         }
                     }
                 }
@@ -1574,6 +1607,20 @@ pub fn draw_original_unit_frame(
                         state.character_sheet_citizen_id = Some(id);
                         actions.opened_menu = true;
                     }
+                    if world.can_control_citizen(owner, c) {
+                        use crate::settings::hotkeys::{CAMERA, Command, Hold};
+                        let key = |h| settings.shown_key(CAMERA, Command::Held(h));
+                        let moving = matches!(c.task, sh_sim::CitizenTask::Manual { .. });
+                        let tip = if moving { lang::t("ui.hud.release_citizen") } else {
+                            let keys = [Hold::Forward, Hold::Left, Hold::Back, Hold::Right].map(key).join(" / ");
+                            let climb = [Hold::LookUp, Hold::LookDown].map(key).join(" / ");
+                            lang::trf("ui.hud.control_citizen", &[format_args!("{keys}"), format_args!("{climb}")])
+                        };
+                        if command(ui, tex, if moving { "stonehearth/ui/game/start_menu/images/cancel.png" } else { MOVE }, &tip) {
+                            actions.control_citizen = Some(id);
+                            actions.small_click = true;
+                        }
+                    }
                     if world.ace_enabled() && settings.show_job_toggle_button && c.owner == owner && !world.is_child(c)
                         && c.golem.is_none() && !c.is_incapacitated() {
                         let flags = c.work_orders;
@@ -1589,6 +1636,16 @@ pub fn draw_original_unit_frame(
                     }
                     if c.owner == owner && !world.is_child(c) && !c.is_incapacitated() && command(ui, tex, "stonehearth/ui/game/images/job.png", lang::tr("ui.hud.change_profession")) {
                         state.open_promotion(c, actions);
+                    }
+                    if trap_command {
+                        use crate::ui_mods::map::fishing;
+                        let (used, limit) = world.fish_trap_slots(owner);
+                        let tip = lang::trf("ui.hud.trap_command", &[format_args!("{used}"), format_args!("{limit}")]);
+                        if command(ui, tex, "stonehearth_ace/data/commands/place_fish_trap/place_fish_trap.png", &tip) {
+                            actions.mod_picker = crate::ui_mods::map::Picker::new(fishing::ACTION.into(), "point", id.into());
+                            actions.small_click = true;
+                            actions.clicked_ui = true;
+                        }
                     }
                     if let Some((accessory, current, next)) = arrow_command {
                         let tip = arrows::tip(current.mode, next, &assets.vanilla.constants.archery.arrows);
@@ -1681,6 +1738,14 @@ pub fn draw_original_unit_frame(
                     }
                     if b.phase == sh_sim::ConstructionPhase::Demolishing { return; }
                     let is_done = b.phase == sh_sim::ConstructionPhase::Completed;
+                    if is_done && !state.revising_site(id) {
+                        let active = world.town(owner).orders.barracks == Some(id);
+                        let tip = lang::tr(if active { "ui.hud.remove_barracks" } else { "ui.hud.set_barracks" });
+                        if command(ui, tex, "stonehearth/ui/game/unit_frame/images/defend_location.png", tip) {
+                            actions.player_commands.push(sh_sim::PlayerCommand::SetBarracks { building_id: id, enabled: !active });
+                            actions.clicked_ui = true;
+                        }
+                    }
                     if b.editable() && (state.site_edit.is_none() || state.revising_site(id)) {
                         let resume = state.revising_site(id);
                         if command(ui, tex, "stonehearth/ui/game/modes/build_mode/building_designer_3/tool_palette/images/pointer.png",
@@ -1746,7 +1811,7 @@ pub fn draw_original_unit_frame(
                         let tip = if prop.kind == sh_sim::PropKind::CampStandard && prop.pos == world.player_camp(owner) {
                             lang::tr("ui.hud.relocation_battalion_flags_town_centres")
                         } else { lang::tr("ui.hud.relocation_camp_facility_location_selection") };
-                        if command(ui, tex, "stonehearth/data/commands/move_item/move_item.png", tip) {
+                        if command(ui, tex, MOVE, tip) {
                             state.activate_tool(tool, ToolMode::MoveCampProp(id));
                             state.placement_rot_steps = i32::from(prop.turns());
                             actions.clear_selection = true;
@@ -2043,18 +2108,19 @@ pub fn draw_original_unit_frame(
         let bar = egui::Area::new(egui::Id::new("unit_frame_combat_controls"))
             .order(Order::Background)
             .fixed_pos(egui::Pos2::ZERO)
-            .default_size(Vec2::new(236.0, 44.0))
+            .default_size(Vec2::new(274.0, 44.0))
             .constrain_to(bar_transform.inverse() * screen)
             .movable(false)
             .sense(Sense::click());
         ctx.set_transform_layer(bar.layer(), bar_transform);
         bar.show(ctx, |ui| {
-                let (bar_r, _) = ui.allocate_exact_size(Vec2::new(236.0, 44.0), Sense::hover());
-                let btns: [(&str, &str, u8); 4] = [
+                let (bar_r, _) = ui.allocate_exact_size(Vec2::new(274.0, 44.0), Sense::hover());
+                let btns: [(&str, &str, u8); 5] = [
                     ("stonehearth/ui/game/unit_frame/images/cancel_order.png", lang::tr("ui.hud.only_cancel_team_s_instructions"), 0),
                     ("stonehearth/ui/game/unit_frame/images/defend_location.png", lang::tr("ui.hud.only_order_person_selected"), 1),
                     ("stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", lang::tr("ui.hud.right_click_enemy_building_shift"), 2),
                     ("stonehearth/ui/game/unit_frame/images/move_to_icon.png", lang::tr("ui.hud.ignoring_enemy_along_way_returning"), 3),
+                    ("stonehearth/ui/game/start_menu/images/town.png", lang::tr("ui.hud.recall_soldiers"), 6),
                 ];
                 for (bi, (icon_path, tip, kind)) in btns.iter().enumerate() {
                     let r = Rect::from_min_size(
@@ -2093,12 +2159,12 @@ pub fn draw_original_unit_frame(
                             _ => None,
                         };
                         match *kind {
-                            0 => {
+                            0 | 6 => {
                                 actions.player_commands.push(sh_sim::PlayerCommand::SetPartyOrder {
                                     party_idx: pidx,
                                     citizen_id: state.ordering_citizen,
                                     target_id: None,
-                                    order_kind: 0,
+                                    order_kind: *kind,
                                     target_pos: [0.0; 3],
                                 });
                                 *tool = ToolMode::Select;
@@ -2119,8 +2185,8 @@ pub fn draw_original_unit_frame(
                         }
                     }
                 }
-                //第 5 键：小队彩盾图标（选中居民时点选所属小队，已选小队时打开编组窗口）
-                let shield_r = Rect::from_min_size(bar_r.min + egui::vec2(4.0 * 45.0 + 4.0, 0.0), Vec2::new(40.0, 44.0));
+                //队盾始终排在战术按钮之后。
+                let shield_r = Rect::from_min_size(bar_r.min + egui::vec2(btns.len() as f32 * 45.0 + 4.0, 0.0), Vec2::new(40.0, 44.0));
                 let p_icon = format!("stonehearth/ui/game/start_menu/images/party_{}.png", pidx + 1);
                 if let Some(t) = tex.get_or_load_icon(ctx, assets, &p_icon) {
                     skin::icon(ui, &t, shield_r, Color32::WHITE);

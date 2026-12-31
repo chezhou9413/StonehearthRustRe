@@ -60,7 +60,8 @@
         {"id":"zone_stockpile","command":"stockpile","icon":"stonehearth/ui/game/start_menu/images/zone_stockpile.png"},
         {"id":"zone_farm","command":"farm","icon":"stonehearth/ui/game/start_menu/images/zone_farm.png"},
         {"id":"zone_trap","command":"trapping","icon":"stonehearth/ui/game/start_menu/images/zone_trap.png"},
-        {"id":"zone_pasture","command":"pasture","icon":"stonehearth/ui/game/start_menu/images/zone_pasture.png"}
+        {"id":"zone_pasture","command":"pasture","icon":"stonehearth/ui/game/start_menu/images/zone_pasture.png"},
+        {"id":"lay_grass","command":"lay_grass","icon":"stonehearth/entities/resources/herb/herbs.png"}
       ]
     },
     {

@@ -217,19 +217,35 @@ fn open_containers(world: &GameWorld, closed: &HashSet<u32>) -> Vec<OpenContaine
         .collect()
 }
 
-//背包剩余空间足够放入一件主货时，返回余下可装的顺路件数上限
-fn trip_limit(capacity: usize, packed: usize, max_extra: usize) -> Option<usize> {
-    let extra_room = capacity.checked_sub(packed)?.checked_sub(1)?;
-    Some(extra_room.min(max_extra))
-}
-
 impl Citizen {
-    //一趟至少装下主件。初次派工和途中改派都按接手者的实际背包核算顺路件数。
-    pub(crate) fn extra_pickups(&self, world: &GameWorld) -> Option<usize> {
+    //沿用居民和魔像各自的背包规格，将容量换算成负重。
+    pub fn carry_capacity(&self, world: &GameWorld) -> usize {
         let constants = world.resources.vanilla.as_ref().map(|v| &v.constants);
         let capacity = self.golem_spec(world).map_or_else(
             || constants.map_or(4, |c| c.backpack_capacity), |spec| spec.backpack_capacity);
-        trip_limit(capacity, self.backpack.len(), constants.map_or(3, |c| c.restock_max_extra))
+        capacity * usize::from(world.resources.hauling.weights.capacity_per_slot.get())
+    }
+
+    //手持主件和包内顺路件共用负重，工坊代管的成品单独结算。
+    pub fn carry_weight(&self, world: &GameWorld) -> usize {
+        self.backpack.iter().map(|it| it.resource_id()).chain(self.carrying)
+            .map(|id| world.resources.carry_weight(id)).sum()
+    }
+
+    //改派时重新核对源物品，已经消失的散货不能跟着旧预约转交。
+    pub(crate) fn haul_fits(&self, world: &GameWorld, mut room: usize) -> bool {
+        self.haul_sources().all(|source| {
+            let kind = match source {
+                HaulSource::Ground(id) => {
+                    let Some(item) = world.dropped_items.by_id(id) else { return false };
+                    item.kind
+                }
+                HaulSource::Deployed { kind, .. } | HaulSource::Box { kind, .. } => kind,
+            };
+            let Some(left) = room.checked_sub(world.resources.carry_weight(kind)) else { return false };
+            room = left;
+            true
+        })
     }
 
     //已拿到手的物品不再占用货源。顺路物资在转成当前目标前保持独立预约。

@@ -574,7 +574,7 @@ impl AnimState {
 
     //居民近战动作由各自的骨架剪辑确定收势时刻。
     pub fn is_melee_action(self) -> bool {
-        matches!(self, Self::MeleeSwing | Self::MeleeBackhand | Self::MeleeSpin | Self::PowerSpike | Self::MeleeTwoHanded)
+        matches!(self, Self::MeleeSwing | Self::MeleeBackhand | Self::MeleeSpin | Self::PowerSpike | Self::MeleeTwoHanded | Self::Thrust)
     }
 
     //闪避、招架和格挡的持续时间分别由角色骨架决定。
@@ -777,6 +777,8 @@ pub enum CitizenTask {
     AwaitExit { furniture_id: u32, approach: IVec3 },
     //逃跑路线由移动系统推进，蜷缩时按动作时钟计时。
     Panic { threat: u32, cower: bool },
+    //方向仅指向相邻格，断开连接时由模拟时钟收回控制。
+    Manual { direction: [i8; 3], expires: u64 },
 }
 
 impl CitizenTask {
@@ -804,7 +806,7 @@ impl CitizenTask {
     pub fn sync_with_pose(&self) -> bool {
         matches!(self, Self::ConsumeNeed(_) | Self::SeekFood { .. } | Self::Eat { .. } | Self::SeekBed { .. } | Self::Sleep { .. }
             | Self::AwaitExit { .. } | Self::Rescue { .. } | Self::HealPatient { .. } | Self::ClericCare { .. }
-            | Self::PatrolDuty { .. } | Self::Fight { .. } | Self::RepairSiege { .. }
+            | Self::PatrolDuty { .. } | Self::Manual { .. } | Self::Fight { .. } | Self::RepairSiege { .. }
             | Self::CollectTool(_) | Self::CollectGear(_) | Self::CraftHandling(_) | Self::CraftDelivery(_) | Self::CraftWork { .. }
             | Self::HaulPickup { .. } | Self::PickingUp { .. } | Self::HaulLoose { .. }
             | Self::HaulDeliver { .. } | Self::PuttingDown { .. }
@@ -1518,6 +1520,7 @@ impl Citizen {
                 }
             }
             CitizenTask::MoveTo => lang::tr("sim.entity.go_assigned_position").to_string(),
+            CitizenTask::Manual { .. } => lang::tr("sim.entity.manual_control").to_string(),
             CitizenTask::Panic { cower: false, .. } => lang::tr("sim.entity.escaped_threat").to_owned(),
             CitizenTask::Panic { cower: true, .. } => lang::tr("sim.entity.scrambling_horror").to_owned(),
             CitizenTask::Celebrate { round: 0, .. } if !self.path.is_empty() => lang::tr("sim.entity.go_completion_point").to_owned(),

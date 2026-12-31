@@ -33,6 +33,13 @@ impl PlacementError {
 
 pub type PlacementResult = Result<PlacementReceipt, PlacementError>;
 
+//缺货时仍检查工人能否直接到达安装点，避免把缺货和断路混为一谈。
+#[derive(Clone, Copy)]
+pub struct DeliveryPreview {
+    pub reachable: bool,
+    pub missing: bool,
+}
+
 //仅在下单时使用本次查到的下标，预约完成后由蓝图编号关联实物。
 enum PlacementStock {
     Ground(usize),
@@ -118,6 +125,42 @@ impl GameWorld {
             }
         }
         best.map(|((access, _), stock)| (stock, access == 0))
+    }
+
+    //预览不预约实物。沿用正式下单的货源和安装站位，分别检查工人取件、送达两段路。
+    pub fn preview_delivery(&self, owner: u8, kind: ResourceId, cell: IVec3, yaw: f32,
+        selected: Option<StockSelection>, moving: Option<u32>) -> Option<DeliveryPreview> {
+        let item = self.resources.get(kind);
+        let spec = item.meta.furniture.as_ref()?;
+        let target = crate::PlacedFurniture::new(0, item.uri.clone(), cell, yaw, false, spec.blocks_walk, None);
+        let stands = self.installation_stands(&target);
+        let mut missing = false;
+        let pickup = if let Some(id) = moving {
+            Some(self.installation_pickup(Delivery::Relocating(id)))
+        } else if matches!(selected, Some(StockSelection::Craft { .. })) {
+            None
+        } else if let Some((stock, connected)) = self.placement_stock(owner, kind, &target, selected) {
+            if !connected { return Some(DeliveryPreview { reachable: false, missing }); }
+            Some(match stock {
+                PlacementStock::Ground(i) => crate::scheduler::adjacent_or_self_cells(&self.terrain, self.dropped_items[i].cell),
+                PlacementStock::Container { furniture, .. } => self.installation_stands(&self.furniture[furniture]),
+                PlacementStock::Reserve { cell, .. } => crate::scheduler::adjacent_or_self_cells(&self.terrain, cell),
+            })
+        } else {
+            missing = true;
+            None
+        };
+        let pickup = pickup.as_deref().unwrap_or(&stands);
+        let nearest = self.citizens.iter().filter(|c| c.work_player() == owner && !c.is_incapacitated()
+            && !matches!(c.task, crate::CitizenTask::Manual { .. }) && crate::ai::JobCapabilities::for_citizen(self, c).place)
+            .map(|c| c.cell_pos()).filter(|&p| self.topology.any_connected(p, pickup) && self.topology.any_connected(p, &stands))
+            .min_by_key(|&p| (p - cell).length_squared());
+        let reachable = nearest.is_some_and(|start| {
+            let Some(path) = crate::pathfinder::work_path(self, start, pickup) else { return false };
+            let from = path.last().copied().unwrap_or(start);
+            stands.contains(&from) || crate::pathfinder::work_path(self, from, &stands).is_some()
+        });
+        Some(DeliveryPreview { reachable, missing })
     }
 
     //本地和网络请求都从物品定义读取碰撞信息，普通放置只创建搬运安装任务。

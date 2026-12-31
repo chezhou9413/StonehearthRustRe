@@ -45,7 +45,7 @@ impl GameWorld {
     //未装满的收获篮也算整件。取过餐的食物仍供用餐，不能再作为新货交付。
     pub fn intact_unit(&self, item: &DroppedItem) -> bool {
         item.build_voxels == 0 && !item.food.expired(self.tick_count)
-            && self.resources.get(item.kind).meta.food.as_ref().is_none_or(|spec| item.food.portions == item.food.full_portions(spec))
+            && item.food.intact(&self.resources.get(item.kind).meta)
     }
 
     //供派工和生产遍历本城所有可领物品。
@@ -215,7 +215,7 @@ impl GameWorld {
                 let size = food.map_or(1, |f| u32::from(it.food.full_portions(f)));
                 let hold = if held_food.is_empty() { None } else { held_food.get(&(id, slot)) };
                 let opened_reserved = hold.is_some_and(|h| h.opened);
-                let first = if opened_reserved { 0 } else { food.map_or(1, |_| u32::from(it.food.portions)) };
+                let first = if opened_reserved { 0 } else { food.map_or(u32::from(it.food.portions == 0), |_| u32::from(it.food.portions)) };
                 let total = u32::from(it.stacks_left - 1) * size + first - hold.map_or(0, |h| h.units) * size;
                 let (units, free) = available_portions(total, size, graded.get_mut(&(id, kind, it.quality)));
                 (free > 0).then(|| BoxLot {

@@ -133,7 +133,7 @@ impl GameWorld {
             hits.push((p, flame.origin + dir * distance, h.normal.as_vec3()));
         }
         if hits.is_empty() { return; }
-        let broken = self.break_drake_blocks(owner, hits.iter().map(|&(p, _, _)| p));
+        let broken = self.break_blocks(Some(owner), hits.iter().map(|&(p, _, _)| p));
         for (p, pos, normal) in hits {
             self.events.push(SimEvent::DrakeImpact { pos, normal, radius: 0.0, shattered: broken.contains(&p) });
         }

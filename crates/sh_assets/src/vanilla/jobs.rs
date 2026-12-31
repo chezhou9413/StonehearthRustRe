@@ -51,6 +51,20 @@ pub struct JobClip {
 }
 
 impl JobClip {
+    //居民和双足魔像各用自身的操作响应帧，未指定时播放完整动作。
+    pub(crate) fn fiddle(vfs: &ModVfs, registry: &ModRegistry, rig: &str, dir: &str) -> crate::error::Result<Self> {
+        let path = format!("stonehearth/data/rigs/entities/{rig}/effects/fiddle.json");
+        let effect = registry.load_merged_json(vfs, &path)?;
+        let mut clip = Self::from_effect(vfs, registry, dir, &effect)?;
+        if let Some(frame) = effect.pointer("/tracks/animation/response_frame") {
+            clip.end = frame.as_u64().map(|n| n as f32 / crate::rig::FRAMES_PER_SECOND)
+                .filter(|s| *s > 0.0 && *s <= clip.end)
+                .ok_or_else(|| crate::error::AssetError::Definition(lang::trf(
+                    "assets.vanilla.lack_effective_action_response_frame", &[format_args!("{path}")])))?;
+        }
+        Ok(clip)
+    }
+
     //以效果轨道指定的文件为准，避免客户端与服务端选择不同的剪辑。
     pub(crate) fn from_effect(vfs: &ModVfs, registry: &ModRegistry, dir: &str, effect: &Value) -> crate::error::Result<Self> {
         Self::from_animation_root(vfs, registry, &format!("stonehearth/data/rigs/entities/{dir}"), effect)

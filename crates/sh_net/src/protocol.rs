@@ -14,7 +14,7 @@ use sh_sim::{
 };
 
 //客户端与服务端在进入同一世界前核对协议。
-pub const NET_PROTOCOL_VERSION: u32 = 47;
+pub const NET_PROTOCOL_VERSION: u32 = 50;
 pub mod terrain;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;
@@ -390,6 +390,8 @@ pub struct WorldSnapshotPacket {
     pub projectiles: Vec<CombatProjectile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fireballs: Vec<sh_sim::walk::mount::Fireball>,
+    #[serde(default, skip_serializing_if = "sh_sim::orbital::State::is_empty")]
+    pub orbit: sh_sim::orbital::State,
     #[serde(default)]
     pub enemy_camps: Vec<EnemyCamp>,
     #[serde(default)]
@@ -496,6 +498,8 @@ pub struct TickDeltaPacket {
     pub projectiles: Vec<CombatProjectile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fireballs: Vec<sh_sim::walk::mount::Fireball>,
+    #[serde(default, skip_serializing_if = "sh_sim::orbital::State::is_empty")]
+    pub orbit: sh_sim::orbital::State,
     pub animals: AnimalUpdate,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub travelers: Vec<sh_sim::Traveler>,

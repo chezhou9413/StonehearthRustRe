@@ -126,6 +126,7 @@ impl GameWorld {
     //防区仍以旗帜为中心。队形落点后来被封住时，改往同一面可达的队旗。
     pub(crate) fn order_destination(&self, c: &Citizen, order: PartyOrder, target: Option<u32>) -> Option<Vec3> {
         let flag = order.target_pos()?;
+        if self.town(c.owner).orders.duty.get(&c.id) == Some(&order) { return Some(flag); }
         if target.is_none() && let Some(index) = c.party
             && let Some(&goal) = self.town(c.owner).parties[index as usize].destinations.get(&c.id) {
             if goal != flag && !self.topology.are_connected(c.cell_pos(), goal.floor().as_ivec3())

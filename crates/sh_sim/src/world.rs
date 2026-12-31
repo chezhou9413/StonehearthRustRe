@@ -121,6 +121,7 @@ pub struct GameWorld {
     pub walkers: crate::walk::Walkers,
     //离鞍后已经离口的火球继续飞行，发射间隔按骑手编号独立计算。
     pub fireballs: Vec<crate::walk::mount::Fireball>,
+    pub orbit: crate::orbital::State,
     pub(crate) drake_ready: HashMap<u8, u64>,
     pub chat_log: Vec<ChatMessage>,
     pub signal_pings: Vec<MapSignalPing>,
@@ -334,6 +335,7 @@ impl GameWorld {
             players: vec![host_player],
             walkers: Default::default(),
             fireballs: Vec::new(),
+            orbit: Default::default(),
             drake_ready: HashMap::new(),
             chat_log: Vec::new(),
             signal_pings: Vec::new(),
@@ -963,6 +965,29 @@ impl GameWorld {
         Some(zone_id)
     }
 
+    //预览和主机都按同一标准筛选本城未占用的表土，保留石面、洞穴和已有草皮。
+    pub fn can_lay_grass(&self, owner: u8, feet: IVec3) -> bool {
+        self.farm_cell(feet) == Some(false)
+            && !is_grass_material(self.terrain.get(feet.x, feet.y - 1, feet.z))
+            && !self.construction_at(feet) && !self.terrain.is_ladder(feet.x, feet.y, feet.z)
+            && self.territory_at(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) == owner
+    }
+
+    //单格和拖选共用地形修改入口，存档和联机同步同一份差分。
+    pub(crate) fn lay_grass(&mut self, owner: u8, a: IVec2, b: IVec2, floor_y: i32) {
+        if !self.terrain.in_bounds(a.x, floor_y, a.y) || !self.terrain.in_bounds(b.x, floor_y, b.y)
+            || (a - b).abs().max_element() >= 50 { return; }
+        let (lo, hi) = (a.min(b), a.max(b));
+        for z in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let feet = IVec3::new(x, floor_y, z);
+                if self.can_lay_grass(owner, feet) {
+                    self.set_terrain_voxel(feet - IVec3::Y, VoxelMaterial::Grass);
+                }
+            }
+        }
+    }
+
     //挥锄翻土时将表层草皮体素清理转为裸露泥土，并记录地形差分
     pub fn clear_surface_grass_to_dirt(&mut self, plot_cell: IVec3) {
         let ground = IVec3::new(plot_cell.x, plot_cell.y - 1, plot_cell.z);
@@ -1263,7 +1288,7 @@ impl GameWorld {
                 //搬迁中途取消时，原件已落在工人脚边，箱中物品仍和原件在一起。
                 if f.storage.is_some() && let Some(cell) = self.delivery_cell(source) { f.cell = cell; }
                 self.cancel_installation(f.id, source);
-            } else if let Some(id) = self.resources.find(&f.uri) {
+            } else if let Some(id) = f.packed_kind(&self.resources) {
                 let cell = self.fixture_drop_cell(f.cell);
                 let item = f.as_carried(id, &self.resources);
                 crate::scheduler::place_owned_item(self, item, cell, None, Some(f.owner));

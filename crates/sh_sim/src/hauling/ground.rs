@@ -1,6 +1,7 @@
 use sh_assets::i18n::ExpectText as _;
 use crate::pathfinder::FastMap;
 use crate::resources::{DroppedItem, StockpileSlot};
+use crate::entity::{CitizenTask, HaulSource};
 use crate::{GameWorld, ResourceId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,6 +57,44 @@ impl GroundCargo {
 }
 
 impl GameWorld {
+    //营地物资遵循原有拾取限制，本城暂停的散货也能直接恢复。
+    pub fn can_loot_directly(&self, owner: u8, item: &DroppedItem) -> bool {
+        item.stored_slot.is_none() && item.reserved_by.is_none() && item.loot_requested_by.is_none()
+            && item.clear_requested_by.is_none() && match item.camp_loot {
+                Some(loot) => loot.lootable,
+                None => item.haul_paused && self.drop_owner(item) == Some(owner),
+            }
+    }
+
+    //只允许撤销本城普通搬运和顺路取件，不打断制作、用餐或清除等预约。
+    pub fn can_cancel_item_haul(&self, owner: u8, item: &DroppedItem) -> bool {
+        if item.stored_slot.is_some() || item.clear_requested_by.is_some()
+            || item.loot_requested_by.is_some_and(|player| player != owner)
+            || self.haul_owner(item) != Some(owner) { return false; }
+        let Some(worker) = item.reserved_by else { return true };
+        let Some(c) = self.citizens.by_id(worker) else { return false };
+        let ground = HaulSource::Ground(item.id);
+        c.work_player() == owner && (matches!(c.task,
+            CitizenTask::HaulPickup { source, .. } | CitizenTask::PickingUp { source, .. } if source == ground)
+            || c.haul_stops.iter().any(|s| s.source == Some(ground)))
+    }
+
+    //暂停后立即复核工人的行程，释放这件货的取货点和目的地，保留同趟其他货物。
+    pub(crate) fn cancel_item_haul(&mut self, owner: u8, id: u32) {
+        let Some(i) = self.dropped_items.index_of(id) else { return };
+        let item = &self.dropped_items[i];
+        if !self.can_cancel_item_haul(owner, item) || !self.terrain_explored_for(owner, item.pos) { return; }
+        let worker = item.reserved_by;
+        let item = &mut self.dropped_items[i];
+        item.loot_requested_by = None;
+        item.haul_paused = true;
+        self.spatial.layout.items += 1;
+        if let Some(w) = worker.and_then(|id| self.citizens.index_of(id))
+            && let Some(&mut slot) = self.citizens[w].task.haul_slot_mut() {
+            super::recheck(self, w, slot);
+        }
+    }
+
     //读档、删区或联机替换物品后，第一次查询才建立目录。普通掉落和取件只改动相关下标。
     pub(super) fn ground_cargo(&self) -> &GroundCargo {
         self.spatial.cargo.get_or_init(|| {

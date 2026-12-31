@@ -299,7 +299,7 @@ impl GameWorld {
     }
 
     //蜷缩和已有的硬直不能被打断。泰坦本体和触手由剧情动作控制。
-    pub(super) fn stun_trap_target(&mut self, j: usize, offset: f32) {
+    pub(crate) fn stun_trap_target(&mut self, j: usize, offset: f32) {
         let m = &self.hostiles[j];
         if m.hp <= 0.0 || m.hit_stunned() || m.panic.is_some_and(|p| p.destination.is_none())
             || m.kind == crate::MonsterKind::TitanGary || m.kind.is_tentacle() || self.hostile_at_truce(m) {

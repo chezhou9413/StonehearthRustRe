@@ -37,7 +37,7 @@ pub(super) fn stock(ctx: &Context, world: &GameWorld, owner: u8) -> Vec<SeedStoc
 //种子按品质分行，只提交解锁指令，不替玩家更换田地作物。
 pub(super) fn draw(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-    seeds: &[SeedStock], reveal: bool, scrolled: bool, actions: &mut UiActions,
+    seeds: &[SeedStock], reveal: bool, scrolled: bool, classic: bool, actions: &mut UiActions,
 ) {
     if seeds.is_empty() { return; }
     ui.colored_label(Color32::from_rgb(254, 219, 23), lang::tr("ui.farm.available_feeds_click_consume_pack"));
@@ -45,19 +45,25 @@ pub(super) fn draw(
         let item = world.resources.get(seed.kind);
         let crop = world.crops.get(seed.crop);
         let name = lang::trf("ui.farm.unlock", &[format_args!("{}", crop.display_name)]);
-        let desc = lang::trf("ui.farm.quality_available_package", &[format_args!("{}", item.display_name),
-                            format_args!("{}", seed.quality.label()),
-                            format_args!("{}", seed.count)]);
+        let loose = item.meta.unlock_crop.is_none();
+        let desc = if loose {
+            lang::trf("ui.farm.loose_seed_cost", &[format_args!("{}", item.display_name), format_args!("{}", seed.count), format_args!("{}", seed.required)])
+        } else {
+            lang::trf("ui.farm.quality_available_package", &[format_args!("{}", item.display_name),
+                format_args!("{}", seed.quality.label()), format_args!("{}", seed.count)])
+        };
+        let enough = seed.count >= seed.required;
         let row = ChoiceRow {
-            id: Id::new(("seed", seed.kind, seed.quality)), scrolled,
-            name: &name, desc: &desc, lock_reason: None, detail: "", seasons_preferred: None,
-            enabled: true, selected: false, scroll_align: (reveal && index == 0).then_some(Align::Min),
+            id: Id::new(("seed", seed.kind, seed.quality)), scrolled, classic,
+            name: &name, desc: &desc, lock_reason: (!enough).then(|| lang::tr("ui.farm.need_more_seeds")), detail: "", seasons_preferred: None,
+            enabled: enough, selected: false, scroll_align: (reveal && index == 0).then_some(Align::Min),
         };
         let ctx = ui.ctx().clone();
         if draw_choice_row(ui, || Some(tex.resource_icon(&ctx, assets, seed.kind)), row, |ui| {
             ui.set_max_width(300.0);
             ui.strong(&name);
-            ui.label(lang::trf("ui.farm.use_package_quality_all_fields", &[format_args!("{}", seed.quality.label()), format_args!("{}", item.display_name)]));
+            if loose { ui.label(&desc); }
+            else { ui.label(lang::trf("ui.farm.use_package_quality_all_fields", &[format_args!("{}", seed.quality.label()), format_args!("{}", item.display_name)])); }
             ui.label(lang::trf("ui.farm.need_farmer_choose_unlock_sow", &[format_args!("{}", crop.level_requirement)]));
             ui.weak(lang::tr("ui.farm.retain_current_planting_arrangements"));
         }) {

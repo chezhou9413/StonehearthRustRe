@@ -1,21 +1,21 @@
-# Stonehearth Rust Playtest 0.1.27 for Windows x64
+# Stonehearth Rust Playtest 0.1.28 for Windows x64
 
-Use the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.27/StonehearthRustRe-0.1.27-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
+Use the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.28/StonehearthRustRe-0.1.28-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
 
-The [six-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.27/StonehearthRustRe-0.1.27-Mods-Plus-DragonRider-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully and Dragon Rider with the Windroost Isles map. To verify a download, compare the SHA-256 from PowerShell's `Get-FileHash` with the digest for that file on the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.27).
+The [six-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.28/StonehearthRustRe-0.1.28-Mods-Plus-DragonRider-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully and Dragon Rider with the Windroost Isles map. To verify a download, compare the SHA-256 from PowerShell's `Get-FileHash` with the digest for that file on the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28).
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-To upgrade, run the 0.1.27 installer and choose **Update**. Update hosts, clients and dedicated servers together.
+To upgrade, run the 0.1.28 installer and choose **Update**. Update hosts, clients and dedicated servers together.
 
-1. Close the game and dedicated server. Back up the playtest's `saves` folder. **Versions 0.1.26 and 0.1.27 use save format 15. If you are upgrading from 0.1.25 or earlier, start a new town. Keep the matching older build and mods to continue those towns.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
+1. Close the game and dedicated server. Back up the playtest's `saves` folder. **Versions 0.1.26 through 0.1.28 use save format 15. If you are upgrading from 0.1.25 or earlier, start a new town. Keep the matching older build and mods to continue those towns.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.27/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.28/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
 The Windows installer includes [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
@@ -25,7 +25,19 @@ Open the template list in the building designer and click **Import**. Select tem
 
 Find imported copies under **Custom**. They are saved in `saves/templates`. Deleting a copy leaves the original intact. For legacy designs, open and save them again in Stonehearth’s newer building designer. If a resource is missing, enable the corresponding mod for the Rust edition before importing.
 
-When imported furniture intersects the building, the game looks for a nearby spot on the same floor. Hover over **Skip items** to see which items still overlap and where they are in the template. Click to leave them out of the placement. Click **Restore** or select the template again to include them.
+When importing a blueprint, the game looks for nearby space on the same floor for furniture that overlaps the building and on the same wall for unsupported fixtures. Hover over **Skip items** to see any remaining conflicts and their coordinates in the template. Click to leave those items out of this placement. Click **Restore** or select the template again to include them.
+
+## Town controls
+
+- Select one of your hearthlings and click **Take control**. The default controls are WASD to move, Q and E to turn the camera, and Shift + W or Shift + S to climb ladders. Press Esc, select something else or switch windows to resume automatic work.
+- Select the starting firepit or banner and click Move or press Shift + M. Moving the main banner relocates the town center and rally point. When placing a lamp, the gold highlight shows the area it can illuminate. The pointer label shows whether a worker can reach it.
+- Choose **Lay grass** in the zones menu. Click or drag over bare soil at a single height. Green cells are eligible. You can cover up to 50 × 50 cells per selection at no material cost.
+- Designate a finished building as barracks to station up to three idle soldiers indoors in peacetime. Select a soldier or party and click the town icon on the combat bar to return to the banner. Use a defend order to keep soldiers at a distant post.
+- Use seed packets or eligible loose seeds in the field crop picker. With ACE, ten loose golden gourd seeds unlock the crop directly. You can also Shift-click loose seeds in town inventory or a container. Farmer level and field type requirements still apply.
+- With ACE or another mod that provides native fungi, up to three wild mushrooms grow each morning on explored land 18–64 blocks from camp that gatherers can reach. Growth stops when nine are available nearby.
+- Blacksmiths gain 8% smithing speed per level. Items in hand and in the hauling pack share a weight limit. See the hearthling's attributes and backpack tabs for the bonus and current load.
+- Click a missing craftable item in a delivery quest to open the workshop beside the checklist. Drag the checklist by its title bar or click another item to switch recipes.
+- Select a loose item and click the loot icon with a red cross in the lower-left panel to cancel hauling for that item. Click the loot icon again or select it with **Loot Items** to resume.
 
 ## Graphics and frame rate
 
@@ -34,6 +46,12 @@ Windows defaults to Vulkan. Choose **Stonehearth Rust Playtest (DirectX 12)** in
 Save your preferred graphics API under **Settings → Graphics** and restart the game. The frame limit defaults to 120 FPS. Changes take effect when applied. **Uncapped** keeps VSync enabled.
 
 Hover over the bar above the speed controls to see timings for each stage. Press F11 to open the current log and look for `[gpu]` to see the graphics API, adapter, driver information, and frame acquisition, submission and presentation times.
+
+## Game News
+
+Release notes for your version can appear when you reach the main menu. Open Game News from the main menu or the in-game Esc menu to read recent updates and live notices that are still active. Reading pauses a solo game. Multiplayer sessions continue running.
+
+By default, the game requests news from the feedback service using only the game version and notice IDs. Clear “Receive game news” in the news window to turn this off. Saved release notes and reading history stay in your local user folder, separate from your saves. You can read cached updates offline.
 
 ## Reporting a problem
 
@@ -50,7 +68,7 @@ The game trusts the feedback service’s dedicated certificate without changing 
 
 ## Optional mods
 
-Setup preserves installed mods. **If you already have the 0.1.26 six-mod bundle, you can keep it.** Replace earlier bundles with the download above.
+Setup preserves installed mods. **You can keep the six-mod bundle from 0.1.26 or 0.1.27.** Replace earlier bundles with the download above.
 
 1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully` and, for Dragon Rider, `windroost`.
 2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
@@ -60,6 +78,6 @@ Setup preserves installed mods. **If you already have the 0.1.26 six-mod bundle,
 
 ## Multiplayer
 
-Use the same 0.1.27 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 47 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.28 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 50 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

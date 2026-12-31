@@ -3,7 +3,7 @@ use super::{FurniturePreview, RunningState, ToolMode};
 use egui::{Color32, Context, FontId, LayerId, Pos2, Rect, vec2};
 
 //和占地、模型共用落点。鼠标在窗口上方时不画地图提示。
-pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option<(String, Color32)>) {
+pub(super) fn preview(state: &mut RunningState) -> (Option<FurniturePreview>, Option<(String, Color32)>) {
     let tool = state.tool;
     if let Some(picker) = &state.ui_state.mod_picker && picker.placing() {
         if !state.pointer_in_world() || state.right_dragging || state.middle_dragging { return (None, None); }
@@ -59,6 +59,7 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
         let Some(f) = state.furniture_target() else { return (None, None) };
         f
     };
+    let lamp = super::lamp_preview::update(state, &f, draft);
     let catalog = &state.world.resources;
     let hint = catalog.find(&f.uri).map(|id| {
         let entry = catalog.get(id);
@@ -74,6 +75,11 @@ pub(super) fn preview(state: &RunningState) -> (Option<FurniturePreview>, Option
             let size = end - min;
             title.push_str(&format!(" · {}×{}", size.x, size.z));
         }
+        let ready = if let Some((text, warn)) = lamp {
+            title.push('\n');
+            title.push_str(&text);
+            if warn { attention } else { ready }
+        } else { ready };
         if let Some(reason) = f.problem {
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
         } else if state.furniture_drag.is_some() {

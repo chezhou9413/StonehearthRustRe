@@ -129,7 +129,15 @@ pub(super) fn draw(
                         let secondary = response.secondary_clicked();
                         if !response.hovered() && !primary && !secondary { continue; }
                         let targets = locate::targets(assets, world, owner, stock);
-                        if primary && tonic.is_some() && ui.input(|i| i.modifiers.shift) {
+                        if primary && ui.input(|i| i.modifiers.shift) && stock.physical_available > 0
+                            && let Some((have, need)) = world.loose_seed_stock(owner, id) {
+                            if have >= need {
+                                actions.player_commands.push(PlayerCommand::UseCropSeed {
+                                    item_key: def.key.clone(), source: StockSelection::Quality(quality),
+                                });
+                            }
+                            actions.clicked_ui = true;
+                        } else if primary && tonic.is_some() && ui.input(|i| i.modifiers.shift) {
                             actions.player_commands.push(PlayerCommand::UseTownTonic {
                                 item_key: def.key.clone(), source: sh_sim::TonicSource::Stock(StockSelection::Quality(quality)),
                             });
@@ -158,13 +166,17 @@ pub(super) fn draw(
                         }
                         let hint = tonic.map(|t| crate::ui_hud::tonics::description(world.resources.tonics(), t));
                         tooltip::show(response, def, quality, placeable, seed, scroll, hint, can_place, stock, hours, &targets, current_idx, |ui| {
-                    if owner == world.viewer {
-                        use crate::ui_mods::slots::{self, Detail};
-                        slots::draw(ui, tex, assets, world, 0, &def.uri, Detail {
-                            slot: "slot:storage_hover", kind: "inventory", quality: quality as u8, ..Default::default()
-                        }, actions);
-                    }
-                });
+                            if owner == world.viewer {
+                                if let Some((have, need)) = world.loose_seed_stock(owner, id) {
+                                    ui.label(lang::trf("ui.farm.loose_seed_cost", &[format_args!("{}", def.display_name), format_args!("{have}"), format_args!("{need}")]));
+                                    ui.colored_label(GOLD, lang::tr(if have >= need { "ui.farm.shift_unlock" } else { "ui.farm.need_more_seeds" }));
+                                }
+                                use crate::ui_mods::slots::{self, Detail};
+                                slots::draw(ui, tex, assets, world, 0, &def.uri, Detail {
+                                    slot: "slot:storage_hover", kind: "inventory", quality: quality as u8, ..Default::default()
+                                }, actions);
+                            }
+                        });
                     }
                 });
             }

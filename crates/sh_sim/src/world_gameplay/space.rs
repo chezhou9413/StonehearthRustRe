@@ -67,6 +67,15 @@ impl Environment {
 }
 
 impl GameWorld {
+    //照明感知逐轴的最远检查距离，放置预览也只扫描这一范围。
+    pub const LAMP_REACH: i32 = 16;
+
+    //居民站立时的视线比睡眠时高一格，遮挡与距离均按眼睛到实际光源计算。
+    pub fn illuminated(&self, feet: IVec3, sleeping: bool, light: Vec3, radius: f32) -> bool {
+        let eyes = (feet + IVec3::Y * if sleeping { 1 } else { 2 }).as_vec3() + Vec3::splat(0.5);
+        light.distance_squared(eyes) <= radius * radius && self.terrain.has_line_of_sight(eyes, light)
+    }
+
     //自动灯在天黑或天气表指定的暗天点亮。
     pub fn is_dark_for_lamps(&self) -> bool {
         self.calendar.is_night || self.dark_weather() || self.resources.biomes[self.biome.slot as usize].cavern.is_some()
@@ -152,10 +161,9 @@ fn in_darkness(world: &GameWorld, feet: IVec3, sleeping: bool) -> bool {
             return false;
         }
     }
-    let eyes = (feet + IVec3::Y * if sleeping { 1 } else { 2 }).as_vec3() + Vec3::splat(0.5);
     //火塘和灯具需要点亮且在视线范围内才能照亮居民。
     let visible = |cell: IVec3, uri: &str, hearth: bool| {
-        if (cell - feet).abs().max_element() > 16 { return false; }
+        if (cell - feet).abs().max_element() > GameWorld::LAMP_REACH { return false; }
         let lamp = world.resources.find(uri).and_then(|id| world.resources.get(id).meta.lamp.as_ref());
         let (offset, radius) = match lamp {
             Some(spec) => (spec.light_origin, spec.light_radius),
@@ -163,7 +171,7 @@ fn in_darkness(world: &GameWorld, feet: IVec3, sleeping: bool) -> bool {
             None => return false,
         };
         let light = cell.as_vec3() + Vec3::splat(0.5) + offset;
-        light.distance_squared(eyes) <= radius * radius && terrain.has_line_of_sight(eyes, light)
+        world.illuminated(feet, sleeping, light, radius)
     };
     let dark = world.is_dark_for_lamps();
     !world.furniture.iter().any(|f| f.is_lamp_lit(dark, &world.terrain)

@@ -10,7 +10,7 @@ mod piles;
 mod refits;
 mod service;
 mod research;
-pub use fishing::Trap;
+pub use fishing::{Trap, TrapPreview};
 
 //进度由设施持有，居民中断后不丢失上一次完成的阶段。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,16 +73,18 @@ impl PlacedFurniture {
         }
     }
 
-    //训练木偶残损时可由工程师修理，严重破损后必须修好才能再训练。
+    //拆堆按采集权限派发，其他设施要求居民职业，魔像不能凭工人身份接单。
     fn available(&self, w: &GameWorld, c: &Citizen, job: &str) -> Option<Action> {
         let d = &w.resources.activities;
         if self.opening_pile() { return Some(Action::Unpack); }
+        if c.race == crate::CitizenRace::Construct { return None; }
         if let Some(n) = self.refit() {
             let opt = &d.refits[&self.uri][n];
             return (self.occupant_citizen.is_none() && !w.traveler_has_bed(self.id)
                 && (opt.jobs.iter().any(|k| k == job) || opt.jobs.is_empty() && c.job == crate::JobId::Worker))
                 .then_some(Action::Refit(n));
         }
+        //训练木偶残损时可由工程师修理，严重破损后必须修好才能再训练。
         if let Some(t) = d.training.get(&self.uri) {
             let hp = self.training_health(t.health);
             if job == t.repair_job && hp < t.health { return Some(Action::Repair); }

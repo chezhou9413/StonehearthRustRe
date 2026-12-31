@@ -3,6 +3,8 @@ use egui::{Align2, Color32, Context, FontId, Stroke};
 use glam::{IVec3, Mat4, Vec3};
 use sh_sim::PlayerCommand;
 
+pub(crate) mod fishing;
+
 //选点草稿只存在本机，确认后走普通模组操作，由权威端复核。
 pub(crate) struct Picker {
     action: String,
@@ -55,6 +57,11 @@ impl Picker {
         Some(Self { action, value, mode, cells: Vec::new(), placement: None })
     }
 
+    //无效岸格保留选点模式，玩家可以继续移动光标。
+    pub fn accepts(&self, world: &sh_sim::GameWorld, cell: IVec3) -> bool {
+        self.action != fishing::ACTION || world.fish_trap_water(world.viewer, self.value as u32, fishing::ANCHOR, cell).is_some()
+    }
+
     //命中地形的上一格与队伍移动指令采用相同坐标。
     pub fn add(&mut self, cell: IVec3) -> bool {
         if self.cells.len() == 64 || self.mode == Mode::Route && self.cells.last() == Some(&cell) {
@@ -77,8 +84,12 @@ impl Picker {
     }
 
     //沿地表投影选区和待提交的路段，镜头背后的点不参与连线。
-    pub fn draw(&self, ctx: &Context, vp: Mat4, hover: Option<IVec3>) {
+    pub fn draw(&self, ctx: &Context, vp: Mat4, hover: Option<IVec3>, world: &sh_sim::GameWorld) {
         if self.placing() { return; }
+        if self.action == fishing::ACTION {
+            fishing::draw(ctx, vp, world, self.value as u32, hover);
+            return;
+        }
         let screen = ctx.screen_rect();
         let painter = ctx.layer_painter(egui::LayerId::background());
         let hint = match self.mode {

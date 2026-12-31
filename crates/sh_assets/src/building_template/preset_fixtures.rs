@@ -3,11 +3,14 @@ use glam::IVec3;
 use serde_json::Value;
 use super::{BlueprintFixture, BuildVoxelKind as Kind, CompiledBlueprint, parse_ivec3};
 use crate::defs::ResourceCatalog;
+use crate::vanilla::{fixtures::wall_rotation, items::FurnitureSpec};
 
 //原版保存的边界已经转过方向，只有同尺寸且整格平移的配件才需要校正锚点。
 pub(super) fn anchor_offset(catalog: &ResourceCatalog, uri: &str, data: &Value, angle: i32) -> IVec3 {
-    if parse_ivec3(data.get("direction")) != IVec3::Y { return IVec3::ZERO; }
     let Some(spec) = catalog.find(uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { return IVec3::ZERO };
+    //门窗的开孔按原图锚点裁切，不能单独平移窗框或门扇。
+    let direction = parse_ivec3(data.get("direction"));
+    if direction != IVec3::Y && (wall_rotation(direction).is_none() || spec.portal_cut.is_some()) { return IVec3::ZERO; }
     let Some((lo, hi)) = crate::vanilla::items::region_boxes(data.get("bounds"))
         .reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))) else { return IVec3::ZERO };
     let (min, max) = spec.exact_bounds(angle);
@@ -18,22 +21,35 @@ pub(super) fn anchor_offset(catalog: &ResourceCatalog, uri: &str, data: &Value, 
 impl CompiledBlueprint {
     //已导入的原版图纸按当前启用的家具定义重新对齐，仅调整内存中的副本。
     pub fn align_imported_fixtures(&mut self, catalog: &ResourceCatalog) {
-        if self.fixtures.is_empty() { return; }
+        if self.fixtures.is_empty() || self.voxels.is_empty() { return; }
         let kinds: HashMap<_, _> = self.voxels.iter().map(|v| (v.local, v.kind)).collect();
         self.meta.fixture_conflicts = align(&mut self.fixtures, catalog, |p| kinds.get(&p).copied());
     }
 }
 
-//原版的自由方块、楼板和楼梯也可能挡住家具。只在同层找最近的完整落点，保留无处可放的原件。
+//落地家具沿楼面移位，挂件沿原墙面移位。保留找不到支撑的原件供玩家选择是否跳过。
 pub(super) fn align(fixtures: &mut [BlueprintFixture], catalog: &ResourceCatalog,
     kind: impl Fn(IVec3) -> Option<Kind>) -> Vec<usize> {
     let specs: Vec<_> = fixtures.iter().map(|f|
         catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref())).collect();
+    let windows: Vec<_> = fixtures.iter().filter_map(|f| f.window_frame(catalog)).collect();
+    let supported = |f: &BlueprintFixture, s: &FurnitureSpec, at: IVec3| {
+        let normal = f.support_normal();
+        s.fixture_support(f.rotation_deg, normal).all(|d| {
+            let p = at + d;
+            if !f.wall_mounted { return matches!(kind(p), Some(Kind::Floor | Kind::Block)); }
+            kind(p).is_some() || s.placeable_on_windows && windows.iter().any(|w| w.axis == normal.abs() && w.contains(p))
+        })
+    };
     let mut conflicts = Vec::new();
     for (i, f) in fixtures.iter().enumerate() {
         let Some(s) = specs[i] else { continue };
-        if f.wall_mounted || s.is_portal || !s.placeable_on_ground || !s.blocks_walk { continue; }
-        if s.fixture_cells(f.rotation_deg).any(|d| kind(f.local_pos + d).is_some()) { conflicts.push(i); }
+        if f.wall_mounted {
+            if s.portal_cut.is_none() && !supported(f, s, f.local_pos) { conflicts.push(i); }
+        } else if !s.is_portal && s.placeable_on_ground && s.blocks_walk
+            && s.fixture_cells(f.rotation_deg).any(|d| kind(f.local_pos + d).is_some()) {
+            conflicts.push(i);
+        }
     }
     if conflicts.is_empty() { return conflicts; }
 
@@ -53,11 +69,18 @@ pub(super) fn align(fixtures: &mut [BlueprintFixture], catalog: &ResourceCatalog
         let pos = f.local_pos;
         let cells: Vec<_> = s.fixture_cells(angle).collect();
         let (lo, hi) = s.fixture_bounds(angle);
-        let radius = (hi.x - lo.x).max(hi.z - lo.z);
-        let candidates = (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| IVec3::new(x, 0, z)));
+        let size = hi - lo;
+        let (u, v, width, height) = if f.wall_mounted {
+            let along = f.support_normal().cross(IVec3::Y).abs();
+            (along, IVec3::Y, size.dot(along), size.y)
+        } else {
+            let radius = size.x.max(size.z);
+            (IVec3::X, IVec3::Z, radius, radius)
+        };
+        let candidates = (-height..=height).flat_map(|y| (-width..=width).map(move |x| u * x + v * y));
         let nearest = candidates.filter(|&delta| {
             let at = pos + delta;
-            if !s.fixture_support(angle, IVec3::Y).all(|d| matches!(kind(at + d), Some(Kind::Floor | Kind::Block))) { return false; }
+            if !supported(f, s, at) { return false; }
             //占格只用于粗筛。贴边配件和同层地毯沿用设计器的实际碰撞盒规则。
             cells.iter().all(|&d| kind(at + d).is_none() && occupied.get(&(at + d)).into_iter().flatten().all(|&j| {
                 if i == j { return true; }
@@ -68,7 +91,7 @@ pub(super) fn align(fixtures: &mut [BlueprintFixture], catalog: &ResourceCatalog
                 !other.exact_regions(placed.rotation_deg).any(|(a, b)| s.exact_regions(angle)
                     .any(|(lo, hi)| (offset + a).cmplt(hi).all() && (offset + b).cmpgt(lo).all()))
             }))
-        }).min_by_key(|d| d.length_squared());
+        }).min_by_key(|d| (d.length_squared(), d.y.abs()));
         let Some(delta) = nearest else { return true };
         fixtures[i].local_pos += delta;
         for &d in &cells { occupied.get_mut(&(pos + d)).unwrap().retain(|&j| j != i); }

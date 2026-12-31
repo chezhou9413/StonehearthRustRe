@@ -366,7 +366,8 @@ impl VulkanRenderer {
         let shadow_extent = (camera.distance * 1.45).clamp(42.0, 195.0);
         let light_vp = build_snapped_light_vp(camera.target, sun_dir, shadow_extent, self.graphics.shadow_size());
         let projection = camera.proj_matrix();
-        let view_proj = projection * camera.view_matrix();
+        let (recoil, blast_flash) = crate::vfx::orbital::recoil(world, camera.eye_position());
+        let view_proj = projection * recoil * camera.view_matrix();
         let view_frustum = Frustum::from_view_proj(view_proj);
         let shadow_frustum = need_shadow.then(|| Frustum::from_view_proj(light_vp));
         let profiling = sh_assets::profile::enabled();
@@ -417,7 +418,7 @@ impl VulkanRenderer {
         } else { (-1.0, -1.0) };
         let main_frustum = view_frustum.with_mirror(mirror_height);
         let equipment = self.prepare_models(
-            world, motion, assets, models, &main_frustum, shadow_frustum.as_ref(),
+            world, motion, assets, models, &main_frustum, shadow_frustum.as_ref(), sun_dir,
             furn_preview, template.as_ref(), draft.map_or(&[][..], |d| d.fixtures.as_slice()),
         );
         self.prepare_decorations(world, assets, models);
@@ -534,6 +535,7 @@ impl VulkanRenderer {
                 add_light(p, rad, col, mount);
             }
         }
+        crate::vfx::orbital::lights(world, |pos, radius, color| add_light(pos, radius, color, None));
         sh_assets::profile::count("client.renderer.candidate_point_light_source", self.light_cands.len());
         self.light_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut point_lights_pos = [[0.0_f32; 4]; 48];
@@ -575,7 +577,7 @@ impl VulkanRenderer {
                 0.0,
             ] },
             fog_params: [240.0, 680.0, scene_time, f32::from(u8::from(vision.appeal_enabled))],
-            point_light_meta: [pl_count as f32, night_glow, lightning, cloud_shadow],
+            point_light_meta: [pl_count as f32, night_glow, lightning.max(blast_flash), cloud_shadow],
             grass_colors: models.grass_colors(),
             weather_extra: [snow_cover, height_fog_density, lighting.night_factor, sun_vis],
             point_lights_pos,
@@ -1925,6 +1927,7 @@ impl VulkanRenderer {
         if (isles.is_some() || world.mount_spec().is_some()) && self.mining_cut.unrestricted() {
             sea::collect(world, motion, &view_frustum, egui_ctx.input(|i| i.time as f32), particles.geometry.shaded());
         }
+        particles.orbital(world, models, &view_frustum, &mut self.instance_staging, &mut main_draws);
         self.sky_clouds.collect_instances(
             scene_time,
             camera.target,

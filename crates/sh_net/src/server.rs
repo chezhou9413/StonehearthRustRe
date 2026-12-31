@@ -163,7 +163,8 @@ impl HostNetworkServer {
                 //可独立确认的操作不触发整幅地图比对，连续编辑只发最后的状态。
                 match cmd {
                     PlayerCommand::SetPartyOrder { .. } | PlayerCommand::AttackCamp { .. }
-                    | PlayerCommand::AssignPartyMember { .. } => orders_changed[*player_id as usize] = true,
+                    | PlayerCommand::AssignPartyMember { .. } | PlayerCommand::SetBarracks { .. } => orders_changed[*player_id as usize] = true,
+                    PlayerCommand::ControlCitizen { input: sh_sim::multiplayer::CitizenControl::Move(_), .. } => {}
                     PlayerCommand::ToggleTownAlert => self.town_dirty = true,
                     //横幅展示和收起只同步这名玩家，答复仍需同步剧情和实际扣货。
                     PlayerCommand::MarkBulletinShown { .. } | PlayerCommand::HandleBulletin { .. }
@@ -177,7 +178,7 @@ impl HostNetworkServer {
                     | PlayerCommand::SendSignalPing { .. } | PlayerCommand::SendChat { .. } => {}
                     PlayerCommand::CraftQueueOp { .. } | PlayerCommand::CraftQueuePlaceAt { .. }
                     | PlayerCommand::SetCraftOrderPaused { .. } | PlayerCommand::SetCraftGroupPaused { .. }
-                    | PlayerCommand::CreateMiningRect { .. } | PlayerCommand::SubtractMiningVolume { .. }
+                    | PlayerCommand::CreateMiningRect { .. } | PlayerCommand::SubtractMiningVolume { .. } | PlayerCommand::LayGrass { .. }
                     | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::CreateStockpileRect { .. }
                     | PlayerCommand::CreateFarmRect { .. } | PlayerCommand::SetZoneConfig { .. }
                     | PlayerCommand::LinkStorage { .. } | PlayerCommand::SetStorageCategories { .. }
@@ -617,6 +618,7 @@ pub fn build_full_snapshot(world: &GameWorld) -> WorldSnapshotPacket {
         hostiles: world.hostiles.clone(),
         projectiles: world.projectiles.clone(),
         fireballs: world.fireballs.clone(),
+        orbit: world.orbit.clone(),
         enemy_camps: world.enemy_camps.clone(),
         campaigns: world.campaigns.clone(),
         wild_critters: world.wild_critters.clone(),

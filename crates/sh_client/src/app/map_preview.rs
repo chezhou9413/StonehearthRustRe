@@ -78,7 +78,7 @@ impl RunningState {
                 marks.door_facing(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, f.rotation_deg, invalid);
                 continue;
             }
-            let arrow = f.rotation_deg + spec.workshop.as_ref().map_or(0, |w| w.placement_arrow_degrees);
+            let arrow = f.rotation_deg + spec.placement_arrow_degrees;
             marks.fixture_footprint(f.local_pos.as_vec3() + lo, f.local_pos.as_vec3() + hi, arrow, invalid);
             let paint = if invalid { Paint::new([255, 0, 0], 128, 128, 0.0) }
                 else if selected.contains(&i) { Paint::new([255, 255, 0], 16, 128, 0.0) }
@@ -100,6 +100,11 @@ impl RunningState {
             return marks;
         }
         self.draft_marks(&mut marks, preview, draft_hit);
+        if let Some(lamp) = &self.lamp_preview && preview.is_some_and(|p| lamp.matches(p)) {
+            marks.visible.extend_from_slice(&lamp.marks.visible);
+        } else {
+            self.lamp_preview = None;
+        }
         let frustum = self.camera.frustum();
         //金色标注过滤条件来源，绿色标注同组多选目标。
         if let Some(links) = &self.ui_state.storage_links {
@@ -317,6 +322,11 @@ impl RunningState {
                     self.tool == ToolMode::MineCustom,
                     self.subtracting_mine(),
                 );
+            }
+            ToolMode::LayGrass => {
+                let y = area.min.y + 1;
+                map_marks::zone_preview(&mut marks, min, max, Paint::designation([113, 209, 64], 255),
+                    |x, z| self.world.can_lay_grass(self.world.viewer, IVec3::new(x, y, z)).then_some(y));
             }
             ToolMode::Stockpile => {
                 map_marks::zone_preview(

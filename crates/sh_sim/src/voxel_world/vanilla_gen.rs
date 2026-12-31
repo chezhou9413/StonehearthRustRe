@@ -140,7 +140,9 @@ impl VanillaWorldBlueprint {
             }
         }
 
-        //群岛用同一张原版噪声图的低处分海，平原比例只作用于剩余陆地。
+        //先压低单个宏块的高频起伏，再按原有百分位划分平原和海岸。
+        raw_micro = filter_2d(&raw_micro, MICRO_W, micro_h, &[0.125, 0.75, 0.125]);
+        //群岛用同一张噪声图的低处分海，平原比例只作用于剩余陆地。
         let sea = resources.biomes[biome.slot as usize].archipelago.as_ref();
         let ocean = sea.map_or(0.0, |a| f32::from(a.ocean_percent));
         let p_alt = percentile_altitude(&raw_micro, ocean + (1.0 - ocean * 0.01) * settings.plains_percent);
@@ -347,15 +349,31 @@ impl VanillaWorldBlueprint {
         apply_terrain_detailer(&mut tile_map, size_x, size_z, offset, self.profile, self.seed);
         if let Some(layout) = self.cavern {
             layout.sculpt(&mut tile_map, size_x, offset, 1, self.profile);
+        } else if self.isles.is_none() {
+            grade_slopes(&mut tile_map, size_x, self.profile);
         }
         tile_map
     }
 }
 
-// -----------------------------------------------------------------------------
-//生成分层岩突和平原的一格缓坡。
-// -----------------------------------------------------------------------------
+//沿两个方向收拢悬崖上缘，丘陵每格升一级，山地保留两级的岩阶。平原和水底高度不变。
+fn grade_slopes(heights: &mut [i32], width: usize, profile: TerrainProfile) {
+    let floor = profile.plains_max();
+    let hills = profile.foothills_max();
+    let rise = |h: i32| h.max(floor) + if h < hills { 1 } else { 2 };
+    for i in 0..heights.len() {
+        if heights[i] <= floor { continue; }
+        if i >= width { heights[i] = heights[i].min(rise(heights[i - width])); }
+        if i % width != 0 { heights[i] = heights[i].min(rise(heights[i - 1])); }
+    }
+    for i in (0..heights.len()).rev() {
+        if heights[i] <= floor { continue; }
+        if i + width < heights.len() { heights[i] = heights[i].min(rise(heights[i + width])); }
+        if (i + 1) % width != 0 { heights[i] = heights[i].min(rise(heights[i + 1])); }
+    }
+}
 
+//生成分层岩突和平原的一格缓坡。
 fn apply_terrain_detailer(
     tile_map: &mut [i32],
     w: usize,

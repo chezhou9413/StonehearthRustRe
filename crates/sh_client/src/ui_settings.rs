@@ -308,10 +308,11 @@ pub fn draw_esc_menu(
     in_town: bool,
     actions: &mut UiActions,
 ) {
-    if !state.show_esc_menu || state.show_settings_panel || state.feedback.open || state.quit_request.is_some() {
+    if !state.show_esc_menu || state.show_settings_panel || state.feedback.open || state.announcements.open
+        || state.quit_request.is_some() {
         return;
     }
-    let size = vec2(300.0, if in_town { 610.0 } else { 543.0 }).min(ctx.screen_rect().size());
+    let size = vec2(300.0, if in_town { 677.0 } else { 610.0 }).min(ctx.screen_rect().size());
     let response = egui::Modal::new("system_menu".into())
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
@@ -335,6 +336,10 @@ pub fn draw_esc_menu(
                     }
                     if skin_button(ui, tex, assets, &t("ui.esc.settings"), size, false).clicked() {
                         state.show_settings_panel = true;
+                        actions.opened_menu = true;
+                    }
+                    if skin_button(ui, tex, assets, lang::tr("ui.announcements.title"), size, false).clicked() {
+                        state.announcements.browse();
                         actions.opened_menu = true;
                     }
                     if skin_button(ui, tex, assets, lang::tr("ui.feedback.title"), size, false).clicked() {

@@ -242,9 +242,14 @@ pub(super) fn pick_world_target(
     //旗布会伸出旗杆的占地，以实际模型的局部包围盒判断，仍受地形遮挡。
     for prop in &world.props {
         if !renderer.mining_cut.entity_visible(prop.pos.floor().as_ivec3()) { continue; }
-        let Some(mesh) = models.camp_mesh(world, prop) else { continue };
         let inv = glam::Quat::from_rotation_y(-prop.yaw);
-        let hit = ray_box_hit(inv * (origin - prop.pos), inv * dir, mesh.model_min * prop.scale, mesh.model_max * prop.scale);
+        let hit = models.camp_mesh(world, prop).and_then(|mesh|
+            ray_box_hit(inv * (origin - prop.pos), inv * dir, mesh.model_min * prop.scale, mesh.model_max * prop.scale))
+            .or_else(|| {
+                //细旗杆和低矮炉沿都允许从底座点选，不扩大整根旗杆的遮挡范围。
+                let (lo, hi) = prop.kind.bounds(prop.pos.floor().as_ivec3());
+                ray_box_hit(origin, dir, lo.as_vec3(), hi.as_vec3().with_y(prop.pos.y + 0.38))
+            });
         consider(SelectedTarget::CampProp(prop.id), hit);
     }
     for lad in &world.standalone_ladders {

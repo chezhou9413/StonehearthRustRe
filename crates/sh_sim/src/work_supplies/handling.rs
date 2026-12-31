@@ -293,12 +293,18 @@ pub(crate) fn complete_work(world: &mut GameWorld, i: usize, job: JobId, id: u32
 //最后一件装入背包后才释放工作台。送货期间下一批可以交给其他工匠。
 fn finish_batch(world: &mut GameWorld, i: usize, job: JobId, id: u32) {
     crate::world_gameplay::traits::crafting_appeal(world, i);
+    //最后一件成品离开台面后重用原工单，保持固定设备和暂停状态。
+    let repeat = world.workshops[job.index()].orders.by_id(id)
+        .filter(|o| o.requested_bench.is_some())
+        .and_then(|o| world.workshop_recipe(o.owner, job, &o.recipe_id))
+        .is_some_and(|r| r.auto_refill(&world.resources));
     let q = &mut world.workshops[job.index()];
     let order = q.orders.iter_mut().find(|o| o.id == id).unwrap();
     order.progress = 0.0;
     order.assigned_to = None;
     let released = order.bench_id.take().is_some();
     order.supply_cell = None;
+    if repeat { order.completed = 0; }
     q.retire(id);
     let c = &mut world.citizens[i];
     c.held_tool = None;

@@ -78,7 +78,7 @@ pub(super) fn move_unit(
             let mut matching = st.items.iter().enumerate().filter(|(_, it)| {
                 it.resource_id() == kind && it.stacks_left > 0 && grade == it.quality
                     && it.build_voxels == build_voxels && !it.food.expired(world.tick_count)
-                    && (it.stacks_left > 1 || meta.food.as_ref().is_none_or(|spec| it.food.portions == it.food.full_portions(spec)))
+                    && (it.stacks_left > 1 || it.food.intact(meta))
             });
             //同柜同品质的预约按件核销。临期货先出，耐久物品仍取首个匹配货位。
             let (at, _) = if meta.decay.is_some() {

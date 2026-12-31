@@ -63,6 +63,7 @@ pub(super) enum Cue {
     MonsterMelee(u64),
     MeleeSwing,
     MeleeTwoHanded,
+    Thrust,
     MeleeBackhand,
     MeleeSpin,
     PowerSpike,
@@ -381,6 +382,9 @@ pub(super) fn item_tracks(assets: &AssetDatabase, media: &mut HashMap<String, Ar
         (Cue::MeleeTwoHanded, MeleeMotion::TwoHanded),
     ] {
         tracks.push((cue, human(motion.effect())));
+    }
+    if assets.vanilla.constants.melee.thrust.iter().any(Option::is_some) {
+        tracks.push((Cue::Thrust, human(MeleeMotion::Thrust.effect())));
     }
     tracks.push((Cue::Block, human("combat_1h_shield_block")));
     tracks.push((Cue::Parry, human("combat_1h_parry")));

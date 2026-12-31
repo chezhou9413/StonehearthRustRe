@@ -97,6 +97,11 @@ impl GameWorld {
                 let hours = f32::from(r.hours[0]) + self.next_rand_f32() * f32::from(r.hours[1]);
                 let ready = self.tick_count + (hours * TICKS_PER_HOUR as f32).ceil() as u64;
                 self.furniture[idx].activity = Some(Box::new(Activity::Recover { ready, target: r.target.clone() }));
+            } else if self.resources.activities.service.contains_key(&opt.to) {
+                //出锅时即登记实际份数，避免下次供餐结算前拆下得到零份成品。
+                let kind = self.resources.find(&opt.to).unwrap();
+                let food = crate::scheduler::fresh_food(self, kind, quality);
+                self.furniture[idx].place_portions(&self.resources, food);
             }
         }
         if !drops.is_empty() { self.drop_gathered_items(owner, cell, drops); }

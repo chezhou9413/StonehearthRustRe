@@ -192,6 +192,10 @@ pub fn step_citizens_and_jobs(
         }
         let citizen = &world.citizens[i];
         if matches!(citizen.task, CitizenTask::Fight { .. }) { continue; }
+        if let CitizenTask::Manual { direction, expires } = citizen.task {
+            world.step_controlled_citizen(i, direction, expires);
+        }
+        let citizen = &world.citizens[i];
         //警戒撤回普通作业，保留救援和由牧师防区规则约束的战地治疗。
         if world.town(world.citizens[i].owner).town_alert
             && citizen.responds_to_alert(world)
@@ -199,6 +203,7 @@ pub fn step_citizens_and_jobs(
                 citizen.task,
                 CitizenTask::Idle
                     | CitizenTask::MoveTo
+                    | CitizenTask::Manual { .. }
                     | CitizenTask::Panic { .. }
                     | CitizenTask::DepartTown { .. }
                     | CitizenTask::Teleport { .. }
@@ -502,6 +507,10 @@ pub fn step_citizens_and_jobs(
             CitizenTask::DepartTown { .. } => world.citizens[i].set_anim(AnimState::Idle, false),
             CitizenTask::Celebrate { site_id, round } => {
                 crate::build_scheduler::completion::participate(world, i, site_id, round, pathfind_budget);
+            }
+            CitizenTask::Manual { .. } => {
+                let c = &mut world.citizens[i];
+                c.set_anim(if c.carrying.is_some() { AnimState::CarryIdle } else { AnimState::Idle }, false);
             }
             CitizenTask::MoveTo => {
                 let citizen = &mut world.citizens[i];
@@ -922,7 +931,7 @@ pub fn step_citizens_and_jobs(
             continue;
         }
         //安装工可能已请居民让出家具占地，抵达外围前不再派发第二条路线。
-        if matches!(c.task, CitizenTask::MoveTo) { continue; }
+        if matches!(c.task, CitizenTask::MoveTo | CitizenTask::Manual { .. }) { continue; }
         let (cid, c_pos, start, owner, c_owner) = (c.id, c.pos, c.cell_pos(), c.owner, c.work_player());
         let mut caps = notice.unwrap_or_else(|| JobCapabilities::for_citizen(world, c));
         caps.herd &= c.job == JobId::Shepherd && !world.pasture_zones.is_empty();
@@ -1829,6 +1838,7 @@ pub(crate) fn place_ground_item(
         camp_loot: None,
         reserved_by: None,
         loot_requested_by: None,
+        haul_paused: false,
         clear_requested_by: None,
         haul_retry_at: 0.0,
     });
@@ -1844,7 +1854,7 @@ pub(crate) fn place_ground_item(
 //只有同城且能走到同一处货源和仓库的居民，才能整趟接过尚未出发的预约。
 fn handoff_nearer_pickup(world: &mut GameWorld, available: usize, pending: &mut [PendingAssignment]) -> Option<usize> {
     let citizen = &world.citizens[available];
-    let limit = citizen.extra_pickups(world)?;
+    let room = citizen.carry_capacity(world).checked_sub(citizen.carry_weight(world))?;
     let (feet, cid) = (citizen.cell_pos(), citizen.id);
     let mut best_gain = 0;
     let mut best = None;
@@ -1853,8 +1863,8 @@ fn handoff_nearer_pickup(world: &mut GameWorld, available: usize, pending: &mut 
             citizen_idx, slot_idx, start, goals, ..
         } = job {
             let other = &world.citizens[*citizen_idx];
-            if other.haul_stops.len() > limit || other.work_player() != citizen.work_player()
-                || !world.topology.are_connected(feet, *start) { continue; }
+            if other.work_player() != citizen.work_player() || !world.topology.are_connected(feet, *start)
+                || !other.haul_fits(world, room) { continue; }
             //箱柜、散货和收起家具统一比较可交接站位，隔墙的中心距离不参与交接。
             let (previous, next) = goals.iter().fold((i32::MAX, i32::MAX), |(old, new), &p|
                 (old.min((p - *start).length_squared()), new.min((p - feet).length_squared())));

@@ -20,6 +20,20 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 局内按 **F8** 可附上无界面的场景截图，主菜单和 Esc 菜单也有反馈入口。填写描述及 QQ 号或邮箱，检查图片、视频后提交。在「我的反馈」中查看处理状态和开发者备注。公开内容和私有诊断材料的范围见[反馈说明](docs/Install-zh-CN.md#问题反馈)。
 
+### 试玩版 0.1.28 · 炉民手动控制、城镇建设与游戏公告
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.28/StonehearthRustRe-0.1.28-win64-Setup.exe) · [六模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.28/StonehearthRustRe-0.1.28-Mods-Plus-DragonRider-win64.zip)
+
+升级前请备份 `saves`。存档格式仍为 15，**联机协议已升至 50，房主、客户端和独立服务端请一起升级。** 已安装 0.1.26 或 0.1.27 六模组整合包的玩家无需重新下载。
+
+- 选中炉民，点「手动控制炉民」，用 WASD 移动、Q 和 E 转动视角，按 Esc 恢复自动派工。选中初始营火或主旗后可按 Shift + M 搬迁。
+- 在「区域」里框选裸土铺草坪。摆灯前可预览照明范围和工人能否送达。修正部分家具朝向，改善山坡过渡和屏外居民的渲染开销。
+- 点击交货清单中缺少的制品，工坊和清单会并排显示。拖动清单标题栏或直接点下一项即可继续查看配方。
+- 点地面物品面板里带红叉的拾取按钮，可单独取消搬运。需要时再用「拾取物品」恢复。普通搬运按重量计算，铁匠每级提高 8% 锻造速度。
+- 可指定军营、召回远行小队。农夫放下满篮后优先继续收割，符合条件的散籽可直接解锁作物。启用 ACE 后，营地附近的野生菌菇会逐日补充。
+- 修复魔像误接礼盒任务导致的崩溃和蓝图导入界面反复播放点击声的问题。导入蓝图时，缺少支撑的挂件会沿墙寻找合适的位置。
+- 主菜单和 Esc 菜单新增「游戏公告」，可以回看更新或关闭联网接收。新保存的城镇可按地图种子搜索，点击种子即可复制。
+
 ### 试玩版 0.1.27 · 矿区协作、蓝图放置与模组接口 14
 
 [Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.27/StonehearthRustRe-0.1.27-win64-Setup.exe) · [六模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.27/StonehearthRustRe-0.1.27-Mods-Plus-DragonRider-win64.zip)
