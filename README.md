@@ -14,11 +14,21 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 
 **[下载最新版安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/latest)** · [安装指南和可选模组](docs/Install-zh-CN.md) · [反馈方式和公示入口](docs/Install-zh-CN.md#问题反馈)
 
-运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包即可试玩。可选的六模组整合包包含 ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、[精心准备](mods/prepare_carefully/README.md)和龙骑士（含风栖群岛）。压缩包已包含 `mods` 文件夹，直接解压到 `StonehearthRustRe.exe` 所在目录，然后在模组管理中按需启用。
+运行以 `win64-Setup.exe` 结尾的 Windows x64 安装包即可试玩。可选的七模组整合包包含 ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、[精心准备](mods/prepare_carefully/README.md)、龙骑士（含风栖群岛）和轨道战备 · 高空舰队。压缩包已包含 `mods` 文件夹，直接解压到 `StonehearthRustRe.exe` 所在目录，然后在模组管理中按需启用。
 
 1. 准备 Windows x64 和本机安装的 Stonehearth，运行试玩版安装包。向导中先选择含有 `mods/stonehearth.smod` 的原版目录，再单独选择试玩版安装目录。
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 局内按 **F8** 可附上无界面的场景截图，主菜单和 Esc 菜单也有反馈入口。填写描述及 QQ 号或邮箱，检查图片、视频后提交。在「我的反馈」中查看处理状态和开发者备注。公开内容和私有诊断材料的范围见[反馈说明](docs/Install-zh-CN.md#问题反馈)。
+
+### 试玩版 0.1.29 · 恢复原版地形生成，加入轨道战备模组
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-win64-Setup.exe) · [七模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-7Mods-DragonRider-Orbital-win64.zip)
+
+- 恢复 0.1.27 的地形生成规则。丘陵和山地保留原有的自然岩台，坡面不再被削成连续等高的楼梯。
+- 七模组整合包加入「轨道战备 · 高空舰队」1.1.0。已有 0.1.26 至 0.1.28 六模组整合包的玩家，只需将新包中的 `mods/sh_orbital` 解压到试玩版的 `mods` 目录，在模组管理中重新扫描并启用。该模组无需 DLL。
+- 启用后按 F6 进入漫步，步行时按住左 Ctrl 依次按 D、D、W，松开左 Ctrl，再按住并松开鼠标左键投出信标。**精确打击会伤及己方居民和建筑。** 全部 13 项指令见 `mods/sh_orbital/使用说明.md`。
+
+**升级前请备份整个 `saves` 文件夹。** 存档格式仍为 15，但 0.1.28 创建的城镇在新版读档时可能出现地形与建筑错位。建议新建城镇，或用 [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) 继续游玩原城镇。联机协议已升至 51，房主、客机和独立服务端请一起更新。
 
 ### 试玩版 0.1.28 · 炉民手动控制、城镇建设与游戏公告
 

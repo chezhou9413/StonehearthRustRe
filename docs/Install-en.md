@@ -1,21 +1,21 @@
-# Stonehearth Rust Playtest 0.1.28 for Windows x64
+# Stonehearth Rust Playtest 0.1.29 for Windows x64 · Seven-mod edition
 
-Use the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.28/StonehearthRustRe-0.1.28-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
+If you received a combined distribution ZIP, extract it to an empty folder first. Run the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
 
-The [six-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.28/StonehearthRustRe-0.1.28-Mods-Plus-DragonRider-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully and Dragon Rider with the Windroost Isles map. To verify a download, compare the SHA-256 from PowerShell's `Get-FileHash` with the digest for that file on the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28).
+The [seven-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-7Mods-DragonRider-Orbital-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully, Dragon Rider with the Windroost Isles map, and Orbital Support (sh_orbital). To check the files, run `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe, .\*.md` in PowerShell and compare the hashes with the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.29) or the `SHA256SUMS.txt` included in the combined ZIP.
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-To upgrade, run the 0.1.28 installer and choose **Update**. Update hosts, clients and dedicated servers together.
+To upgrade, run the 0.1.29 installer and choose **Update**. Update hosts, clients and dedicated servers together.
 
-1. Close the game and dedicated server. Back up the playtest's `saves` folder. **Versions 0.1.26 through 0.1.28 use save format 15. If you are upgrading from 0.1.25 or earlier, start a new town. Keep the matching older build and mods to continue those towns.** When backing up or sharing a town, copy its `.shsave` file and the matching `.regions` directory together. The directory appears after terrain changes.
+1. Close the game and dedicated server and back up the entire `saves` folder. **0.1.29 restores the terrain generation rules from 0.1.27. Buildings in towns created with 0.1.28 may no longer line up with the terrain. Start a new town in 0.1.29 or keep playing the old town with [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) and its matching mods.** This build still uses save format 15. Start a new town when upgrading from 0.1.25 or earlier. To back up or share a town, copy its `.shsave` file and matching `.regions` folder together.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.28/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.29/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
 The Windows installer includes [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
@@ -68,16 +68,17 @@ The game trusts the feedback service’s dedicated certificate without changing 
 
 ## Optional mods
 
-Setup preserves installed mods. **You can keep the six-mod bundle from 0.1.26 or 0.1.27.** Replace earlier bundles with the download above.
+Setup preserves installed mods. **If you have the six-mod bundle from 0.1.26 through 0.1.28, extract only `mods\sh_orbital` from this bundle into the playtest’s `mods` folder.** Move any previous copy of `sh_orbital` outside `mods` first.
 
-1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully` and, for Dragon Rider, `windroost`.
+1. Close the game and server. If updating, move the old folders for the mods you are replacing outside the playtest's `mods` folder. The folder names are `stonehearth_ace`, `extra_map_options`, `swamp_goblins`, `reedfolk`, `prepare_carefully`, `windroost` and `sh_orbital`.
 2. Extract the mod bundle **directly into the folder containing `StonehearthRustRe.exe`**. The ZIP includes the `mods` folder. Check that you have `mods\stonehearth_ace\manifest.json` and `mods\stonehearth_ace\bin\stonehearth_ace.dll`.
-3. Open **Mod Manager**, rescan and enable the mods you want. Keep the core packages first, followed by **Dragon Rider → ACE → Extra Map Options → Firefly Clan → Reedfolk of Reedwick → Prepare Carefully**. Skip any you don't use.
-4. ACE, Extra Map Options and Firefly Clan are version **0.1.1** and run native code. Verify each source before trusting its DLL, including when replacing an existing mod. Reedfolk **0.3.1**, Prepare Carefully **0.1.0** and Dragon Rider **0.6.0** require no DLL. Save and reload the configuration, then restart the game and create a world. With Prepare Carefully enabled, edit looks, attributes and traits on the roster and choose items and gold on the loadout page.
+3. Open **Mod Manager**, rescan and enable the mods you want. Keep the core packages first, followed by **Dragon Rider → ACE → Extra Map Options → Firefly Clan → Reedfolk of Reedwick → Prepare Carefully → Orbital Support**. Skip any you don't use.
+4. ACE, Extra Map Options and Firefly Clan are version **0.1.1** and run native code. Verify each source before trusting its DLL, including when replacing an existing mod. Reedfolk **0.3.1**, Prepare Carefully **0.1.0**, Dragon Rider **0.6.0** and Orbital Support **1.1.0** require no DLL. Save and reload the configuration, then restart the game and create a world. With Prepare Carefully enabled, edit looks, attributes and traits on the roster and choose items and gold on the loadout page.
 5. Use Dragon Rider 0.6.0 with the client and server in this build. Press F6, face open ground and press Q for Tideshear or Shift + Q for Emberhorn. Press E to mount Emberhorn. Press R to switch between flame breath and fireballs, then use the left mouse button to attack. Both attacks can destroy terrain and blocks in your own finished buildings. Start a new Windroost Isles map when upgrading from a version older than 0.4.0. See `mods\windroost\README.md` for controls.
+6. Enable **轨道战备 · 高空舰队** (`sh_orbital`). After placing your camp, press **F6** and stay on foot. Hold left Ctrl, press **D D W** in sequence, then release Ctrl. Aim at open ground far from your town. Hold the left mouse button and release it to throw the beacon. **Precision strikes can hurt your own hearthlings and damage buildings.** Use **D S S W W S S W W** for a harmless confetti salute. All 13 codes are in `mods\sh_orbital\使用说明.md`.
 
 ## Multiplayer
 
-Use the same 0.1.28 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 50 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.29 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 51 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.
