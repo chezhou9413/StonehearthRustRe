@@ -9,7 +9,7 @@
   },
   "bindings": {
     "menu": "Open Panorama Data Panel",
-    "citizen": "Citizen Data",
+    "citizen": "Hearthling Data",
     "hostile": "Hostile Data",
     "building": "Building Data",
     "furniture": "Furniture Data",
