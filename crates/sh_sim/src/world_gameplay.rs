@@ -654,7 +654,6 @@ impl GameWorld {
         let recovery = constants.battle.attack_recovery;
         let melee_margin = constants.battle.melee_margin;
         let kite_margin = constants.battle.kite_margin;
-        let archer_kites = constants.archery.can_kite;
         let mut nearby = Vec::new();
         let mut dead_indices: Vec<usize> = Vec::new();
         let mut projectiles = std::mem::take(&mut self.projectiles);
@@ -933,7 +932,8 @@ impl GameWorld {
                     }
                 } else if !self.citizens[i].is_combat_anim_locked() {
                     let mut stance = self.citizens[i].combat_idle_anim();
-                    if !pursuing && attack.launch.is_some() && monster && self.citizens[i].job == JobId::Archer && archer_kites && self.citizens[i].attack_recovery > 0.0
+                    if !pursuing && attack.launch.is_some() && monster && self.job_work(&self.citizens[i]).can_kite
+                        && self.citizens[i].attack_recovery > 0.0 && self.citizens[i].pavise(self).is_none()
                         && self.topology.are_connected(standing_cell(cpos), standing_cell(pos))
                     {
                         let step = self.citizens[i].effective_move_speed(self) * self.campaigns.move_speed_mult() * dt;

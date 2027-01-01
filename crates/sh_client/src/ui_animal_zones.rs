@@ -138,7 +138,9 @@ impl Zone {
                 let kind = LivestockKind::from_u8(index as u8);
                 let rule = kind.habitat(world);
                 if !rule.pasture { return None; }
-                let icon = world.resources.get(rule.product?).icon_path.as_deref().unwrap_or(core[0].2);
+                //引种列表展示成畜，未提供图标的物种直接使用本身的模型。
+                let adult = &kind.pasture_definition(&world.resources).stages.adult;
+                let icon = adult.icon.as_deref().unwrap_or_else(|| adult.default_model());
                 Some((kind, "", icon))
             });
             return core.into_iter().chain(custom).map(|(kind, key, icon)| {
@@ -228,7 +230,8 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                         for choice in &choices {
                             let gray = if choice.locked { 75 } else { 0 };
                             if zone_choice(ui, choice.value, zone.current == Some(choice.value), scrolled,
-                                || tex.load_icon_variant(ctx, assets, choice.icon, gray),
+                                || if choice.icon.ends_with(".qb") { tex.subject_icon(ctx, assets, choice.icon) }
+                                    else { tex.load_icon_variant(ctx, assets, choice.icon, gray) },
                                 &choice.name, &choice.description, &choice.detail, !choice.locked) {
                                 if zone.current != Some(choice.value) {
                                     if zone.pasture && zone.loss.is_some() {
@@ -270,7 +273,9 @@ pub(crate) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
             let image = format!("stonehearth/ui/game/modes/zones_mode/{key}/images/{key}_type_image_bg.png");
             skin::picture(ui, tex, assets, &image, slot);
             if let Some(current) = current {
-                skin::picture(ui, tex, assets, current.icon, slot.shrink(5.0));
+                if let Some(icon) = tex.subject_icon(ctx, assets, current.icon) {
+                    skin::icon(ui, &icon, slot.shrink(5.0), egui::Color32::WHITE);
+                }
             }
             let response = ui.interact(slot, ui.id().with(zone.id), if own { Sense::click() } else { Sense::hover() });
             if own {

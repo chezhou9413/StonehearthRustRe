@@ -1,4 +1,4 @@
-use super::{HaulOffers, HaulSource, Pickup};
+use super::{Destination, HaulOffers, HaulSource, Pickup};
 use crate::hauling::{decode_container_idx, encode_container_slot, is_container_slot};
 use crate::nav::FailureCooldowns;
 use crate::scheduler::adjacent_or_self_cells;
@@ -37,7 +37,7 @@ impl HaulOffers {
             let dist = (oc.cell - p.cell).length_squared() as f32;
             if dist >= nearest { continue; }
             let st = world.furniture[oc.furn_idx].storage.as_ref().unwrap();
-            if st.free_slots() == 0 || !st.accepts(p.kind, &world.resources)
+            if Destination::of(st) < p.destination || st.free_slots() == 0 || !st.accepts(p.kind, &world.resources)
                 || !oc.stands(world).iter().any(|&cell| world.topology.region_of(cell) == region) { continue; }
             nearest = dist;
             best = Some(encode_container_slot(oc.furn_idx));
@@ -80,6 +80,7 @@ impl HaulOffers {
     pub(super) fn nearby(&self, world: &GameWorld, region: u32, main: &Pickup, slot: usize, slots: &[usize], mut room: usize) -> Vec<(usize, usize)> {
         let dest = is_container_slot(slot).then(|| &world.furniture[decode_container_idx(slot)]);
         let target = dest.and_then(|f| f.storage.as_ref());
+        let destination = target.map_or(Destination::Storage, Destination::of);
         let filter = if target.is_none() {
             world.stockpile_zones.iter().find(|z| z.id == world.stockpile_slots[slot].zone_id).map(|z| z.filter)
         } else { None };
@@ -91,7 +92,7 @@ impl HaulOffers {
                 for &idx in self.grid.entries(main.owner, x, z) {
                     let p = &self.pickups[idx];
                     let d = (p.cell - origin).length_squared();
-                    if d > radius * radius || p.input_only && !target.is_some_and(|s| s.is_input_bin)
+                    if d > radius * radius || destination < p.destination
                         || dest.is_some_and(|f| f.id == p.source.id())
                         || world.cooldowns.is_cooling(FailureCooldowns::pack_id(2, p.source.id()), world.tick_count) { continue; }
                     if !target.is_some_and(|s| s.accepts(p.kind, &world.resources))

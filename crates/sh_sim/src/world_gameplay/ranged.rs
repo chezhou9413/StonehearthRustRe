@@ -70,13 +70,29 @@ impl AttackArea {
         })
     }
 
-    //恢复期沿远离目标的直线移动，遇到墙角、悬崖或防区边缘即停。
+    //优先直退。居民被挡住时沿墙侧移或斜退，同时保留射界和防区限制。
     pub fn retreat(self, terrain: &VoxelWorld, pos: Vec3, target: Vec3, step: f32, margin: f32,
         hostile: bool) -> Option<(Vec3, f32)> {
         let delta = pos - target;
-        let mut left = step.min(self.range - margin - delta.length());
-        if left <= 0.0 { return None; }
+        let step = step.min(self.range - margin - delta.length());
+        if step <= 0.0 { return None; }
         let away = Vec3::new(delta.x, 0.0, delta.z).try_normalize()?;
+        let direct = self.retreat_along(terrain, pos, away, step, hostile);
+        if direct.is_some() || hostile { return direct; }
+        let side = away.cross(Vec3::Y);
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        let axes = [Vec3::X * away.x.signum(), Vec3::Z * away.z.signum()];
+        [(away + side) * diagonal, (away - side) * diagonal, axes[0], axes[1], side, -side]
+            .into_iter()
+            .filter_map(|dir| self.retreat_along(terrain, pos, dir, step, false))
+            .filter(|(next, _)| next.distance_squared(target) > delta.length_squared()
+                && self.can_attack(terrain, *next, target))
+            .max_by(|(a, _), (b, _)| a.distance_squared(target).total_cmp(&b.distance_squared(target)))
+    }
+
+    //分段检查移动，转向时同样不能穿墙、抄过斜角或跨下断崖。
+    fn retreat_along(self, terrain: &VoxelWorld, pos: Vec3, away: Vec3, mut left: f32,
+        hostile: bool) -> Option<(Vec3, f32)> {
         let mut current = pos;
         let open = |cell: IVec3| {
             terrain.is_walkable(cell.x, cell.y, cell.z)

@@ -327,6 +327,7 @@ pub enum PlayerCommand {
         a: [i32; 2],
         b: [i32; 2],
     },
+    PackRect { a: [i32; 2], b: [i32; 2], floor_y: i32, plants: bool },
     ClearItemsRect {
         a: [i32; 2],
         b: [i32; 2],

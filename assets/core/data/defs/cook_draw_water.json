@@ -1,0 +1,21 @@
+[
+  {
+    "id": "stonehearth_ace:cook_draw_water",
+    "target": "work",
+    "method": "well_work",
+    "subject": "stonehearth:jobs:cook",
+    "label": "i18n(stonehearth_ace:rust.bindings.draw_well_water)",
+    "work": {
+      "ticks": 100,
+      "animation": "work",
+      "station": "stonehearth_ace:furniture:draw_well",
+      "outputs": [{ "item": "stonehearth_ace:landmark:terrain:water_bucket", "count": 1 }],
+      "auto": {
+        "stage": "profession",
+        "priority": 30,
+        "max_active": 1,
+        "maintain": { "item": "stonehearth_ace:landmark:terrain:water_bucket", "count": 2 }
+      }
+    }
+  }
+]

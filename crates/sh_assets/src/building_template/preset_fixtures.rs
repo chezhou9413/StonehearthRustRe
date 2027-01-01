@@ -27,7 +27,7 @@ impl CompiledBlueprint {
     }
 }
 
-//落地家具沿楼面移位，挂件沿原墙面移位。保留找不到支撑的原件供玩家选择是否跳过。
+//落地家具沿楼面移位，挂件贴回原墙。保留找不到支撑的原件供玩家选择是否跳过。
 pub(super) fn align(fixtures: &mut [BlueprintFixture], catalog: &ResourceCatalog,
     kind: impl Fn(IVec3) -> Option<Kind>) -> Vec<usize> {
     let specs: Vec<_> = fixtures.iter().map(|f|
@@ -77,7 +77,10 @@ pub(super) fn align(fixtures: &mut [BlueprintFixture], catalog: &ResourceCatalog
             let radius = size.x.max(size.z);
             (IVec3::X, IVec3::Z, radius, radius)
         };
-        let candidates = (-height..=height).flat_map(|y| (-width..=width).map(move |x| u * x + v * y));
+        //部分原版挂灯的锚点在背板边界，先按原高度向墙面贴近一格，再沿墙寻找空位。
+        let flush = f.wall_mounted.then(|| -f.support_normal());
+        let candidates = flush.into_iter().chain((-height..=height)
+            .flat_map(|y| (-width..=width).map(move |x| u * x + v * y)));
         let nearest = candidates.filter(|&delta| {
             let at = pos + delta;
             if !supported(f, s, at) { return false; }

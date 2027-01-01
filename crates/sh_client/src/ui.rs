@@ -248,6 +248,8 @@ pub struct UiState {
     pub placement_notice: Option<(f64, String)>,
     pub furniture_search: String,
     pub fence_pattern: Vec<String>,
+    //启用组合时按本城的可用配方记录缺货时的制作来源。
+    pub fence_crafts: std::collections::HashMap<String, sh_sim::installation::StockSelection>,
     pub editing_fence: bool,
     pub placing_fence: bool,
     pub selected_furniture_uri: Option<String>,
@@ -428,6 +430,7 @@ impl Default for UiState {
             placement_notice: None,
             furniture_search: String::new(),
             fence_pattern: Vec::new(),
+            fence_crafts: Default::default(),
             editing_fence: false,
             placing_fence: false,
             selected_furniture_uri: None,
@@ -845,7 +848,7 @@ pub fn build_ui(
     crate::ui_build_designer::confirm_action(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions);
 
     draw_furniture_catalog_window(ctx, tex, assets, world, local_player_id, ui_state, tool, &mut actions, settings);
-    draw_original_town_window(ctx, tex, assets, world, ui_state, local_player_id, &mut actions);
+    draw_original_town_window(ctx, tex, assets, world, ui_state, local_player_id, &mut actions, &mut settings.inventory_favorites);
     crate::ui_hud::tonics::choose_appearance(ctx, world, local_player_id, &mut actions);
     draw_original_citizens_window(ctx, tex, assets, world, local_player_id, selected, ui_state, &mut actions);
     draw_original_workshop_window(ctx, tex, assets, world, ui_state, local_player_id, selected, settings, tool, &mut actions);

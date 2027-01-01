@@ -168,7 +168,7 @@ impl GameWorld {
         Some(((z * stride + x / 32) as usize, 1 << (x % 32)))
     }
 
-    //移动单位只显示当前可见的格子。
+    //各类即时效果和战斗判定使用当前视野。
     pub fn terrain_visible(&self, pos: Vec3) -> bool {
         self.terrain_visibility.is_empty() || self.terrain_sight_bit(pos)
             .is_some_and(|(i, mask)| self.terrain_visibility[i][0] & mask != 0)
@@ -194,9 +194,9 @@ impl GameWorld {
         self.enemy_camps.iter().filter(move |c| self.terrain_explored(c.center.into()))
     }
 
-    //任务和城镇面板只报告视野内的存活守军。
+    //任务和城镇面板统计地图上能看到的存活守军。
     pub fn visible_camp_guards(&self, id: u32) -> usize {
-        self.hostiles.iter().filter(|h| h.camp_id == Some(id) && h.hp > 0.0 && self.hostile_in_view(h)).count()
+        self.hostiles.iter().filter(|h| h.camp_id == Some(id) && h.hp > 0.0 && self.hostile_on_map(h)).count()
     }
 
     //整队的落脚范围必须一起检查，否则队长在迷雾中，外侧成员却可能出现在居民眼前。
@@ -216,7 +216,12 @@ impl GameWorld {
         })
     }
 
-    //泰坦本体位于地图外，触手按剧情显隐。其余敌军离开视野后不再向玩家提供实时位置。
+    //地图和点选可查看已探索地带的敌军，营地情报只对收到消息的城镇生效。
+    pub fn hostile_on_map(&self, m: &HostileUnit) -> bool {
+        m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() || self.terrain_explored(m.pos.into())
+    }
+
+    //战斗、警报和追踪仍按当前视野判定，泰坦本体和触手由剧情控制。
     pub fn hostile_in_view(&self, m: &HostileUnit) -> bool {
         m.kind == MonsterKind::TitanGary || m.kind.is_tentacle() || self.terrain_visible(Vec3::from_array(m.pos))
     }

@@ -1,26 +1,26 @@
-# Stonehearth Rust 试玩版 0.1.29 安装指南 · 七模组分发包
+# Stonehearth Rust 试玩版 0.1.30 安装指南 · 七模组分发包
 
 适用于 Windows x64。请先在本机安装正版《石炉》（Stonehearth），试玩版会从原版目录读取美术、音频、词典和建筑蓝图。原版和试玩版各自保留独立目录。
 
 ## 安装包与七模组整合包
 
-运行安装包即可试玩。需要模组时再下载七模组整合包。如果拿到的是完整分发包，请先将外层 ZIP 解压到空文件夹。
+运行安装包即可试玩。七模组整合包与 0.1.29 相同，已经安装的玩家无需重复下载。如果拿到的是完整分发包，请先将外层 ZIP 解压到空文件夹。
 
 | 下载 | 用途 |
 | --- | --- |
-| [`StonehearthRustRe-0.1.29-win64-Setup.exe`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-win64-Setup.exe) | 安装或更新客户端和独立服务端 |
-| [`StonehearthRustRe-0.1.29-7Mods-DragonRider-Orbital-win64.zip`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-7Mods-DragonRider-Orbital-win64.zip) | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、精心准备、龙骑士（含风栖群岛）和轨道战备 · 高空舰队 |
+| [`StonehearthRustRe-0.1.30-win64-Setup.exe`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-win64-Setup.exe) | 安装或更新客户端和独立服务端 |
+| [`StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip) | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、精心准备、龙骑士（含风栖群岛）和轨道战备 · 高空舰队 |
 
 ## 安装或更新试玩版
 
-从旧版升级时，运行 0.1.29 安装包并选择「覆盖更新」。联机时请一起更新房主、客户端和独立服务端。
+从旧版升级时，运行 0.1.30 安装包并选择「覆盖更新」。联机时请一起更新房主、客户端和独立服务端。
 
-1. 关闭客户端和独立服务端，备份整个 `saves` 文件夹。**0.1.29 恢复了 0.1.27 的地形生成规则。0.1.28 创建的城镇读档时可能出现地形与建筑错位，建议在 0.1.29 新建城镇。** 如需保留旧地貌，请使用 [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) 和配套模组继续游玩。0.1.29 仍使用存档格式 15。从 0.1.25 或更早版本升级时请新建城镇。备份或分享城镇时，请同时复制 `.shsave` 文件和同名 `.regions` 目录。
+1. 关闭客户端和独立服务端，备份整个 `saves` 文件夹。**自 0.1.29 起，地形生成沿用 0.1.27 的规则。0.1.28 创建的城镇读档时可能出现地形与建筑错位，建议在 0.1.30 新建城镇。** 如需保留旧地貌，请使用 [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) 和配套模组继续游玩。0.1.30 仍使用存档格式 15。从 0.1.25 或更早版本升级时请新建城镇。备份或分享城镇时，请同时复制 `.shsave` 文件和同名 `.regions` 目录。
 2. 运行上表中的安装程序。在「定位原版资源」这一步，选择含有 `mods\stonehearth.smod` 的原版目录。可以在 Steam 库中右键 Stonehearth，选择「管理 → 浏览本地文件」找到它。
 3. 首次安装时，给试玩版选一个单独的文件夹。升级时核对原来的试玩版位置，选择「覆盖更新」。安装程序会保留已有的语言偏好。进入游戏后，可在「设置 → 系统 → 界面语言」切换简体中文和英文。
 4. 记下安装目录。下文的「试玩版目录」就是放有 `StonehearthRustRe.exe` 和 `sh_server.exe` 的文件夹。安装程序会保留存档、设置和玩家模组。如需更新模组，请继续下一步。
 
-若没有自动识别原版，在 `StonehearthRustRe.exe` 旁检查 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.29/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
+若没有自动识别原版，在 `StonehearthRustRe.exe` 旁检查 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.30/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
 
 安装包附带的 [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) 由 law 制作。游戏只使用包内的简体中文词典，无需单独启用。个人词典仍可放在 `locales` 目录。
 
@@ -63,6 +63,10 @@ Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜�
 在主菜单点「反馈」，或点击城镇右上角日期下方的卷轴图标，也可按 Esc 进入「石炉反馈中心」。默认按 **F8** 可同时打开反馈窗口并截取当前游戏场景，快捷键可在设置中调整。截图保留场景光照和特效，排除界面。点击缩略图可放大或移除，点「提交反馈」后才会发送。
 
 选择分类，填写描述及 QQ 号或邮箱。成功提交后，本机记住联系方式、分类及相关模组。点「清除预设」可清除这些信息。「我的反馈」按本机最近 100 个反馈编号查询公开状态和开发者备注。
+
+**补充材料**　开发者标为「证据不足」后，主菜单会显示「待补充」，游戏内的卷轴图标会出现感叹号。点击提醒，选择原反馈，查看需要的材料并点「补充材料」。可追加文字或附件，存档和日志只发给开发者。提交成功后保留原编号，状态自动变为「未审阅」。
+
+游戏启动后每 5 分钟查询一次本机反馈编号是否需要补充。新反馈的私有回执随编号保存在本机，清除预设不会删除回执。旧版反馈首次补充时需要核对原 QQ 号或邮箱。
 
 - **提交后立即公开**的问题描述、版本、场景截图和左栏媒体会显示在「反馈公示」。请检查画面和描述，避免带入私人信息。公开图片支持 PNG、JPEG 和 WebP，每张最多 15 MiB。公开视频支持 MP4 和 WebM，每段最多 100 MiB。
 - **添加私密文件**可选择任意类型的普通文件，也可直接拖入右栏。建筑模板 JSON、压缩包和需要保密的图片或视频都可以放在这里。只有开发者能查看。左右两栏合计最多 12 个手动附件，含场景截图。全部附件含自动资料合计最多 200 MiB。
@@ -116,5 +120,5 @@ Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜�
 - **联机前**，房主、所有客机和独立服务端都使用本页同一批文件。各台电脑分别设置模组启用顺序和 DLL 信任。使用独立服务端时，先在同目录的客户端保存配置，关闭客户端后再启动 `sh_server.exe`。
 - **联机人数**可在客户端建房时设为 2 至 16 人，包含房主。独立服默认不限同时在线人数，等同于 `--max-players 0`。需要限制为 16 位真人时使用 `--max-players 16`。除系统城镇外，每个独立服世界可分配 255 个玩家城镇编号。离线城镇保留编号，使用原名即可重连。
 - **找不到模组**时，检查是否解压到了原版目录，或多套了一层带版本号的文件夹。以 ACE 为例，正确位置是 `mods\stonehearth_ace\manifest.json`。将 ZIP 留在 `mods` 中不会自动安装。
-- **提示清单损坏或版本不符**时，在「关于 → 版本声明」核对存档格式 15、联机协议 51 和模组接口等级 14。即便版本号相同，也请确保联机各方使用同一批次的客户端、服务端和模组整合包。
-- **核对文件完整性**时，在文件所在目录用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe`，与[发布页](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.29)的附件摘要或分发包中的 `SHA256SUMS.txt` 比对。
+- **提示清单损坏或版本不符**时，在「关于 → 版本声明」核对存档格式 15、联机协议 52 和模组接口等级 14。即便版本号相同，也请确保联机各方使用同一批次的客户端、服务端和模组整合包。
+- **核对文件完整性**时，在文件所在目录用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe`，与[发布页](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.30)的附件摘要或分发包中的 `SHA256SUMS.txt` 比对。

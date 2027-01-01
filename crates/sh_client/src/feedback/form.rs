@@ -32,7 +32,7 @@ impl Feedback {
     }
 
     //问题和建议各占一行，按钮平分栏宽，不随中英文标签长度换行。
-    fn details(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, playing: bool) {
+    fn categories(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
         let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
         for row in Kind::ALL.chunks(3) {
             ui.horizontal(|ui| {
@@ -52,13 +52,25 @@ impl Feedback {
                 }
             });
         }
+    }
+
+    //补充只填写新内容，原分类和原描述保持不变。
+    fn details(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, playing: bool) {
+        let (title, hint) = if let Some(s) = &self.supplement {
+            ui.strong(tr("ui.feedback.request"));
+            ui.add(egui::Label::new(&s.note).wrap().selectable(true));
+            ("ui.feedback.extra_text", "ui.feedback.extra_hint")
+        } else {
+            self.categories(ui, tex, assets);
+            ("ui.feedback.description", "ui.feedback.hint")
+        };
         ui.horizontal(|ui| {
-            ui.strong(tr("ui.feedback.description"));
+            ui.strong(tr(title));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.small(format!("{} / 2800", self.description.chars().count()));
+                ui.small(format!("{} / 2800", self.draft.description.chars().count()));
             });
         });
-        ui.add(TextEdit::multiline(&mut self.description).hint_text(tr("ui.feedback.hint"))
+        ui.add(TextEdit::multiline(&mut self.draft.description).hint_text(tr(hint))
             .char_limit(2800).desired_rows(6).margin(10).desired_width(f32::INFINITY));
         ui.horizontal_wrapped(|ui| {
             #[cfg(windows)]
@@ -66,7 +78,7 @@ impl Feedback {
                 self.picker = Some(thread::spawn(|| materials::choose(false).map(|paths| (paths, false))));
             }
             if playing {
-                ui.add_enabled_ui(self.attachments.len() < 12, |ui| {
+                ui.add_enabled_ui(self.draft.attachments.len() < 12, |ui| {
                     if skin_button(ui, tex, assets, tr("ui.feedback.frame"), vec2(159., 37.), false).clicked() {
                         self.capture = true;
                     }
@@ -78,13 +90,18 @@ impl Feedback {
         ui.small(tr("ui.feedback.formats"));
     }
 
-    //联系方式单独一行，性能分类优先展示可选报告。
-    fn diagnostics(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, source: &Source) {
+    //旧反馈用原联系方式验证，补充时不覆盖新反馈预设。
+    fn contact_field(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
         ui.horizontal(|ui| {
+            if self.supplement.is_some() {
+                ui.strong(tr("ui.feedback.original_contact"));
+                return;
+            }
             ui.strong(tr("ui.feedback.contact"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if skin_button(ui, tex, assets, tr("ui.feedback.forget"), vec2(116., 33.), false).clicked() {
-                    let cleared = Preset { ids: self.preset.ids.clone(), ..Default::default() };
+                    let cleared = Preset { ids: self.preset.ids.clone(), receipts: self.preset.receipts.clone(),
+                        ..Default::default() };
                     match cleared.write() {
                         Err(e) => self.notice = e.to_string(),
                         Ok(()) => {
@@ -98,10 +115,16 @@ impl Feedback {
         //录制复现步骤时，避免把记住的联系方式一同录入公开视频。
         let contact_id = ui.make_persistent_id("feedback_contact");
         let editing = ui.memory(|m| m.has_focus(contact_id));
-        ui.add(TextEdit::singleline(&mut self.preset.contact).id(contact_id).password(!editing)
+        let contact = match &mut self.supplement { Some(s) => &mut s.contact, None => &mut self.preset.contact };
+        ui.add(TextEdit::singleline(contact).id(contact_id).password(!editing)
             .desired_width(f32::INFINITY).margin(9).char_limit(254).hint_text(tr("ui.feedback.contact_hint")));
-        ui.small(tr("ui.feedback.remember"));
+        ui.small(tr(if self.supplement.is_some() { "ui.feedback.verify_contact" } else { "ui.feedback.remember" }));
         ui.separator();
+    }
+
+    //性能分类优先展示可选报告。
+    fn diagnostics(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, source: &Source) {
+        if self.needs_contact() { self.contact_field(ui, tex, assets); }
         #[cfg(windows)]
         if skin_button(ui, tex, assets, tr("ui.feedback.add_file"), vec2(186., 37.), false).clicked() {
             self.picker = Some(thread::spawn(|| materials::choose(true).map(|paths| (paths, true))));
@@ -110,26 +133,26 @@ impl Feedback {
         self.file_list(ui, true, true);
         ui.separator();
         ui.label(tr("ui.feedback.auto"));
-        if self.preset.kind == Kind::Performance { self.reports(ui, tex, assets); }
-        if checkbox(ui, tex, assets, tr("ui.feedback.previous"), &mut self.previous).changed() { self.load_log(); }
+        if self.kind() == Kind::Performance { self.reports(ui, tex, assets); }
+        if checkbox(ui, tex, assets, tr("ui.feedback.previous"), &mut self.draft.previous).changed() { self.load_log(); }
         if self.log.is_empty() { ui.colored_label(Color32::GOLD, tr("ui.feedback.missing_log")); }
         ui.horizontal(|ui| {
             ui.label(tr("ui.feedback.save"));
-            let selected = if self.slot.is_empty() { tr("ui.feedback.no_save") } else { &self.slot };
+            let selected = if self.draft.slot.is_empty() { tr("ui.feedback.no_save") } else { &self.draft.slot };
             ComboBox::from_id_salt("feedback_slot").width(ui.available_width()).truncate().selected_text(selected).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.slot, String::new(), tr("ui.feedback.no_save"));
+                ui.selectable_value(&mut self.draft.slot, String::new(), tr("ui.feedback.no_save"));
                 for name in &self.slots {
-                    if ui.selectable_value(&mut self.slot, name.clone(), name).clicked() { self.live = false; }
+                    if ui.selectable_value(&mut self.draft.slot, name.clone(), name).clicked() { self.draft.live = false; }
                 }
             });
         });
         if let Some(world) = source.world {
             ui.horizontal_wrapped(|ui| {
-                if checkbox(ui, tex, assets, tr("ui.feedback.live"), &mut self.live).changed() { self.slot.clear(); }
+                if checkbox(ui, tex, assets, tr("ui.feedback.live"), &mut self.draft.live).changed() { self.draft.slot.clear(); }
                 ui.small(format!("{} · {} {}", world.town_name, tr("ui.feedback.day"), world.calendar.total_day()));
             });
         } else if source.playing { ui.small(tr("ui.feedback.no_live")); }
-        if self.preset.kind != Kind::Performance { self.reports(ui, tex, assets); }
+        if self.kind() != Kind::Performance { self.reports(ui, tex, assets); }
     }
 
     //两项材料独立选择，缺失时显示具体原因。
@@ -138,7 +161,7 @@ impl Feedback {
             ui.horizontal_wrapped(|ui|{
                 ui.add_enabled_ui(item.is_ok(),|ui|{
                     let label = if i==0 { "ui.feedback.stress" } else { "ui.feedback.profile" };
-                    checkbox(ui,tex,assets,tr(label),&mut self.checked[i]);
+                    checkbox(ui,tex,assets,tr(label),&mut self.draft.checked[i]);
                 });
                 ui.small(match item { Ok(m)=>&m.label, Err(e)=>e });
             });
@@ -147,7 +170,7 @@ impl Feedback {
 
     //只在确认后公开媒体，缩略图点击即可放大检查。
     fn media(&mut self, ui:&mut Ui, edit:bool) {
-        if let Some(frame) = &self.frame {
+        if let Some(frame) = &self.draft.frame {
             let tex = &frame.preview;
             let size = tex.size_vec2();
             let mut remove = false;
@@ -161,14 +184,14 @@ impl Feedback {
                     });
                 }
             });
-            if remove { self.frame=None; self.nonce=None; }
+            if remove { self.draft.frame=None; self.draft.nonce=None; }
         }
         self.file_list(ui, false, edit);
     }
 
     //编辑和确认页面采用相同的分栏规则，私密文件不会出现在公示摘要里。
     fn file_list(&mut self, ui: &mut Ui, private: bool, edit: bool) {
-        self.attachments.retain(|file|{
+        self.draft.attachments.retain(|file|{
             if (file.kind == "file") != private { return true; }
             let mut keep = true;
             ui.push_id(&file.path, |ui| {
@@ -189,11 +212,11 @@ impl Feedback {
         self.media(ui,false);
         ui.separator();
         ui.strong(tr("ui.feedback.private"));
-        if !self.preset.contact.is_empty() { ui.label(format!("{}  ••••••", tr("ui.feedback.contact"))); }
+        if !self.contact().is_empty() { ui.label(format!("{}  ••••••", tr("ui.feedback.contact"))); }
         self.file_list(ui, true, false);
-        if self.live { ui.label(tr("ui.feedback.live")); }
-        if !self.slot.is_empty() { ui.label(&self.slot); }
-        for (item,on) in self.available.iter().zip(self.checked) {
+        if self.draft.live { ui.label(tr("ui.feedback.live")); }
+        if !self.draft.slot.is_empty() { ui.label(&self.draft.slot); }
+        for (item,on) in self.available.iter().zip(self.draft.checked) {
             if on && let Ok(m) = item {
                 for (_,p) in &m.paths { ui.label(p.file_name().unwrap().to_string_lossy()); }
             }

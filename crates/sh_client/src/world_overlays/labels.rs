@@ -6,7 +6,7 @@ fn origin(world: &GameWorld, motion: &RenderMotion, label: &sh_sim::mod_labels::
     if id == 0 { return Some(Vec3::from_array(label.pos)); }
     if let Some(c) = world.citizens.by_id(id).filter(|c| c.owner == label.owner) { return Some(motion.sample(id, Pose::citizen(c)).pos); }
     if let Some(m) = world.hostiles.by_id(id) {
-        return world.hostile_in_view(m).then(|| motion.sample(id, Pose::hostile(m)).pos);
+        return world.hostile_on_map(m).then(|| motion.sample(id, Pose::hostile(m)).pos);
     }
     if let Some(w) = world.wild_critters.iter().find(|a| a.id == id) {
         return Some(motion.sample(id, Pose::moving(w.pos, w.yaw, w.anim_time, w.moving)).pos);

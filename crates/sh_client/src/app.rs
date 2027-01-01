@@ -382,6 +382,7 @@ impl RunningState {
 
     //联网接收独立于模拟时钟。等标题淡入、玩家结束操作和其他窗口关闭后再弹出。
     fn update_announcements(&mut self) {
+        self.ui_state.feedback.poll_requests();
         self.ui_state.announcements.poll();
         let ui = &self.ui_state;
         let title = self.screen == ScreenState::Title && ui.title_fade >= 1.0;
@@ -887,6 +888,8 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
         | ToolMode::MineTunnel
         | ToolMode::MineCustom
         | ToolMode::LootItem
+        | ToolMode::PackFurniture
+        | ToolMode::Uproot
         | ToolMode::ClearItem
         | ToolMode::Stockpile
         | ToolMode::Farm
@@ -900,9 +903,12 @@ fn begin_left_action(state: &mut RunningState, assets: &AssetDatabase) {
         | ToolMode::BuildRoof
         | ToolMode::Cancel => {
             //点到树冠或堆场实物时以实际占用格为起点，避免斜视时选到后方地面。
-            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::Hunt | ToolMode::ClearItem | ToolMode::Cancel) {
+            let resource_cell = if matches!(state.tool, ToolMode::Harvest | ToolMode::Hunt | ToolMode::ClearItem
+                | ToolMode::PackFurniture | ToolMode::Uproot | ToolMode::Cancel) {
                 match pick_world_target(state, assets, ray_o, ray_d, state.hover_hit) {
-                    Some(SelectedTarget::HarvestNode(id)) if state.tool != ToolMode::Hunt =>
+                    Some(SelectedTarget::Furniture(id)) if state.tool == ToolMode::PackFurniture =>
+                        state.world.furniture.iter().find(|f| f.id == id).map(|f| f.cell - IVec3::Y),
+                    Some(SelectedTarget::HarvestNode(id)) if !matches!(state.tool, ToolMode::Hunt | ToolMode::PackFurniture) =>
                         state.world.harvest_node(id).map(|node| node.cell - IVec3::Y),
                     Some(SelectedTarget::WildCritter(id)) if matches!(state.tool, ToolMode::Hunt | ToolMode::Cancel) =>
                         state.world.wild_critters.iter().find(|w| w.id == id && state.world.can_target_prey(w))
@@ -1032,7 +1038,8 @@ fn clamped_marquee_end(state: &RunningState, start: IVec2, raw_end: IVec2) -> IV
                 .map_or(11, |s| i32::from(s.size.max));
             state.world.crops.underfarm.as_ref().map_or(surface, |u| i32::from(u.max_side).max(surface))
         }
-        ToolMode::Harvest | ToolMode::Hunt | ToolMode::ZoneTrapping | ToolMode::ZonePasture | ToolMode::LayGrass => 50,
+        ToolMode::Harvest | ToolMode::Hunt | ToolMode::PackFurniture | ToolMode::Uproot
+        | ToolMode::ZoneTrapping | ToolMode::ZonePasture | ToolMode::LayGrass => 50,
         ToolMode::Forage => i32::from(state.world.resources.activities.gathering.as_ref().unwrap().side[1]),
         ToolMode::MineTunnel | ToolMode::MineCustom => state.world.resources.construction_rules().mine_max_length,
         ToolMode::BuildCustomRoom
@@ -1160,6 +1167,12 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
                     b: b.to_array(),
                 },
             );
+        }
+        ToolMode::PackFurniture | ToolMode::Uproot => {
+            let plants = state.tool == ToolMode::Uproot;
+            dispatch_player_command(state, PlayerCommand::PackRect {
+                a: a.to_array(), b: b.to_array(), floor_y: area.min.y + 1, plants,
+            });
         }
         ToolMode::ClearItem => {
             let floor_y = area.min.y + 1;

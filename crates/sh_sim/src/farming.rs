@@ -18,6 +18,7 @@ pub(crate) mod work;
 
 use glam::{IVec2, IVec3, Vec3};
 use sh_assets::defs::CropId;
+use sh_assets::i18n::ExpectText as _;
 use crate::world::GameWorld;
 use crate::resources::HarvestPlan;
 
@@ -95,12 +96,19 @@ impl FarmPlotCell {
         }
     }
 
-    //按划田时的实际楼层复核耕地，避免在被挖空或淹没的位置播种。
+    //水田作物可在一格浅水里翻土、播种，深水和普通作物仍按淹没处理。
     fn soil_block(&self, world: &GameWorld) -> Option<SoilBlock> {
         if !matches!(self.state, FarmPlotState::Untilled | FarmPlotState::TilledEmpty) { return None; }
         let IVec3 { x, y, z } = self.cell;
         let terrain = &world.terrain;
-        if terrain.get(x, y, z).is_water() { return Some(SoilBlock::Flooded); }
+        if terrain.get(x, y, z).is_water() {
+            let index = world.farm_zones.binary_search_by_key(&self.zone_id, |z| z.id)
+                .expect_text("sim.farming.field_must_belong_existing_fields");
+            if !terrain.is_shallow_water_stand(x, y, z)
+                || !world.farm_zones[index].crop.and_then(|id| world.resources.water.crops.get(&id)).is_some_and(|r| r.prefers_flooding()) {
+                return Some(SoilBlock::Flooded);
+            }
+        }
         if !world.farm_soil_at(self.cell) { return Some(SoilBlock::MissingSoil); }
         if world.is_plot_blocked_by_obstacle(self.cell) { return Some(SoilBlock::Vegetation); }
         terrain.is_blocked(x, y, z).then_some(SoilBlock::Occupied)

@@ -356,7 +356,7 @@ pub fn draw_original_workshop_window(
                         controls::options(ui, tex, assets, at(744.0, 714.0, 410.0, 70.0), &tool_path,
                             &view, recipe, page, actions, teach_bench && !bench_queued);
                         plan::open(ui, at(758.0, 841.0, 202.0, 38.0), &view, recipe, page, actions);
-                        preferences::draw(ui, at(966.0, 841.0, 170.0, 38.0), &view, recipe, actions);
+                        preferences::draw(ui, at(966.0, 841.0, 170.0, 38.0), &view, actions);
                     }
                 }
             }

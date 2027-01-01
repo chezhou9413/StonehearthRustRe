@@ -94,8 +94,12 @@ pub(crate) fn preview_mesh(assets: &AssetDatabase, entry: &CatalogEntry) -> Resu
 //安装与静态展示把透明面拆到独立网格，交给透明管线混合。
 pub(crate) fn preview_mesh_split(assets: &AssetDatabase, entry: &CatalogEntry) -> Result<(MeshData, MeshData), String> {
     let (mut mesh, mut clear) = fixture_geometry(assets, entry)?;
-    //压缩灯罩的水平占地，灯杆高度、壁挂高度和光效挂点保持不变。
-    if entry.resource_id.and_then(|id| assets.resources.get(id).meta.lamp.as_ref()).is_some_and(|l| !l.is_firepit) {
+    //只限制单格灯罩的宽度。雕像、喷泉等带光源的大型摆件保留模型原比例。
+    if entry.resource_id.is_some_and(|id| {
+        let meta = &assets.resources.get(id).meta;
+        meta.lamp.as_ref().is_some_and(|l| !l.is_firepit)
+            && meta.furniture.as_ref().is_some_and(|s| s.footprint.x == 1 && s.footprint.z == 1)
+    }) {
         let mut radius = 0.0_f32;
         for v in mesh.vertices.iter().chain(&clear.vertices) {
             radius = radius.max(v.position[0].abs()).max(v.position[2].abs());

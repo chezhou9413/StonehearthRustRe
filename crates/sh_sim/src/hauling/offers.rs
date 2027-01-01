@@ -1,4 +1,4 @@
-use super::{OpenContainer, OpenStockpile, decode_container_idx, is_container_slot,
+use super::{Destination, OpenContainer, OpenStockpile, decode_container_idx, is_container_slot,
     open_containers, open_stockpiles, restock_source};
 use crate::entity::{CitizenTask, HaulSource, HaulStop};
 use crate::pathfinder::FastMap;
@@ -25,7 +25,7 @@ struct Pickup {
     kind: ResourceId,
     cell: IVec3,
     accepts_input: bool,
-    input_only: bool,
+    destination: Destination,
     rating: f32,
     stands: std::cell::OnceCell<Vec<IVec3>>,
 }
@@ -98,15 +98,22 @@ impl HaulOffers {
         for c in &containers {
             slots[c.owner as usize][c.is_input_bin as usize] += world.furniture[c.furn_idx].storage.as_ref().unwrap().free_slots();
         }
-        let mut input_filters: Vec<Vec<Option<bool>>> = slots.iter().map(|free| {
+        let mut input_filters: Vec<Vec<Option<Destination>>> = slots.iter().map(|free| {
             if free[1] == 0 { Vec::new() } else { vec![None; world.resources.len()] }
         }).collect();
-        let mut accepts_input = |owner: u8, kind: ResourceId| {
+        let mut best_destination = |owner: u8, kind: ResourceId| {
             let filters = &mut input_filters[owner as usize];
-            !filters.is_empty() && *filters[usize::from(kind.0)].get_or_insert_with(|| containers.iter().any(|c| {
-                c.owner == owner && c.is_input_bin
-                    && world.furniture[c.furn_idx].storage.as_ref().unwrap().accepts(kind, &world.resources)
-            }))
+            if filters.is_empty() { return Destination::Storage; }
+            *filters[usize::from(kind.0)].get_or_insert_with(|| {
+                let mut best = Destination::Storage;
+                for c in containers.iter().filter(|c| c.owner == owner && c.is_input_bin) {
+                    let st = world.furniture[c.furn_idx].storage.as_ref().unwrap();
+                    if !st.accepts(kind, &world.resources) { continue; }
+                    best = Destination::of(st);
+                    if best == Destination::Fuel { break; }
+                }
+                best
+            })
         };
         let constants = world.resources.vanilla.as_ref().map(|v| &v.constants);
         let (novel, plenty, length) = constants.map_or((0, 50, 1000.0), |c|
@@ -140,7 +147,7 @@ impl HaulOffers {
             let owner = world.drop_owner(&world.dropped_items[*entries.first().unwrap()]).unwrap();
             add(owner, kind, entries.len() as u32);
             let input_only = world.stockpile_accepts(zone, kind);
-            if input_only && !accepts_input(owner, kind) { continue; }
+            if input_only && best_destination(owner, kind) == Destination::Storage { continue; }
             for &index in entries {
                 let item = &world.dropped_items[index];
                 if item.reserved_by.is_none() && item.haul_retry_at <= world.sim_time && !item.food.expired(world.tick_count) {
@@ -165,8 +172,8 @@ impl HaulOffers {
             for it in &st.items {
                 let kind = it.resource_id();
                 if public[idx] { add(f.owner, kind, u32::from(it.stacks_left)); }
-                if !source && (!st.is_input_bin && accepts_input(f.owner, kind)
-                    || !st.accepts(kind, &world.resources)) { source = true; }
+                if !source && let Some(dest) = restock_source(public[idx], st, st.accepts(kind, &world.resources))
+                    && dest <= best_destination(f.owner, kind) { source = true; }
             }
             source_cabinets[idx] = source && !closed.contains(&f.id);
             box_sources[owner] |= source_cabinets[idx];
@@ -179,7 +186,8 @@ impl HaulOffers {
         for (index, owner, input_only) in ground {
             let item = &world.dropped_items[index];
             pickups.push(Pickup { stands: Default::default(), source: HaulSource::Ground(item.id), index, owner, kind: item.kind, cell: item.cell,
-                accepts_input: accepts_input(owner, item.kind), input_only,
+                accepts_input: best_destination(owner, item.kind) != Destination::Storage,
+                destination: if input_only { Destination::Input } else { Destination::Storage },
                 rating: rating(owner, item.kind, item.loot_requested_by.is_some()) });
         }
         //收起家具也要先分配货位，同时排除拆除中、宝箱和地形石等无法取走的实体。
@@ -191,7 +199,8 @@ impl HaulOffers {
             let Some(kind) = f.packed_kind(&world.resources) else { continue; };
             pickups.push(Pickup { stands: Default::default(),
                 source: HaulSource::Deployed { id: f.id, kind }, index, owner: f.owner, kind, cell: f.cell,
-                accepts_input: accepts_input(f.owner, kind), input_only: false, rating: rules.undeploy_rating,
+                accepts_input: best_destination(f.owner, kind) != Destination::Storage,
+                destination: Destination::Storage, rating: rules.undeploy_rating,
             });
         }
         let mut boxes = FastMap::<u8, BoxStock>::default();
@@ -202,17 +211,16 @@ impl HaulOffers {
                 if lot.units == 0 && lot.build_voxels == 0 { continue; }
                 let f = &world.furniture[lot.furniture];
                 let st = f.storage.as_ref().unwrap();
-                let Some(input_only) = restock_source(public[lot.furniture], st.is_output_box, st.is_input_bin,
-                    st.accepts(lot.kind, &world.resources)) else { continue };
-                let accepts_input = accepts_input(owner, lot.kind);
-                if input_only && !accepts_input { continue; }
+                let Some(destination) = restock_source(public[lot.furniture], st, st.accepts(lot.kind, &world.resources)) else { continue };
+                let best = best_destination(owner, lot.kind);
+                if destination > best { continue; }
                 let source = HaulSource::Box { id: f.id, kind: lot.kind, voxels: lot.build_voxels, quality: lot.quality };
                 let units = boxes.entry(owner).or_default().units.entry(source).or_default();
                 let first = *units == 0;
                 *units += lot.units as usize + usize::from(lot.build_voxels > 0);
                 if !first { continue; }
                 pickups.push(Pickup { stands: Default::default(), source, index: lot.furniture, owner, kind: lot.kind, cell: f.cell,
-                    accepts_input, input_only, rating: rating(owner, lot.kind, false) });
+                    accepts_input: best != Destination::Storage, destination, rating: rating(owner, lot.kind, false) });
             }
         }
         for zone in &zones { slots[zone.owner as usize][0] += zone.slots.len(); }
@@ -284,7 +292,7 @@ impl HaulOffers {
             }) {
                 n += 1;
                 let p = &self.pickups[idx];
-                if input && !p.accepts_input || !input && p.input_only { continue; }
+                if input && !p.accepts_input || !input && p.destination != Destination::Storage { continue; }
                 let Some(remaining) = room.checked_sub(world.resources.carry_weight(p.kind)) else { continue };
                 //矿坑分层后先排除不可达的货源，免去逐件遍历整座堆场。
                 if p.goals(world, region).next().is_none() { continue; }

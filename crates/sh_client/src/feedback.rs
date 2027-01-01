@@ -4,8 +4,10 @@ mod form;
 mod materials;
 mod report;
 mod window;
+mod submit;
+mod supplement;
 
-use std::{fs, hash::{DefaultHasher, Hash, Hasher}, path::{Path,PathBuf}, sync::{Arc,atomic::AtomicUsize}, thread::{self,JoinHandle}};
+use std::{fs, path::{Path,PathBuf}, sync::{Arc,atomic::AtomicUsize}, thread::{self,JoinHandle}};
 use egui::{Context,TextureHandle};
 use serde::{Deserialize,Serialize};
 use sh_assets::{AssetDatabase, i18n::tr, logger};
@@ -58,6 +60,8 @@ struct Preset {
     kind: Kind,
     related: String,
     ids: Vec<u64>,
+    #[serde(default)]
+    receipts: std::collections::BTreeMap<u64, String>,
 }
 
 //反馈预设和公告阅读记录按系统用户分别存放，不写进存档。
@@ -97,6 +101,19 @@ struct Frame {
 
 type Worker<T> = Option<JoinHandle<Result<T,String>>>;
 
+//填写新反馈和补充已有反馈各自保留草稿，避免误传另一条反馈的材料。
+#[derive(Default)]
+struct Draft {
+    description: String,
+    previous: bool,
+    frame: Option<Frame>,
+    attachments: Vec<Attachment>,
+    slot: String,
+    live: bool,
+    checked: [bool;2],
+    nonce: Option<(u64,String)>,
+}
+
 //表单关闭只隐藏草稿，成功收到编号才清空本次材料。
 #[derive(Default)]
 pub(crate) struct Feedback {
@@ -105,25 +122,20 @@ pub(crate) struct Feedback {
     preset: Preset,
     tab: Tab,
     board: board::Board,
-    description: String,
-    previous: bool,
+    draft: Draft,
+    supplement: Option<supplement::Supplement>,
+    reminders: supplement::Reminders,
     log: String,
     environment: Option<String>,
     preview: bool,
-    frame: Option<Frame>,
     encode: Worker<(Vec<u8>,egui::ColorImage)>,
-    attachments: Vec<Attachment>,
     picker: Worker<(Vec<PathBuf>, bool)>,
     slots: Vec<String>,
-    slot: String,
-    live: bool,
     available: Vec<Result<Material,String>>,
-    checked: [bool;2],
     notice: String,
-    nonce: Option<(u64,String)>,
     progress: Arc<AtomicUsize>,
     upload: Worker<(u64, Preset, Option<String>)>,
-    issue: Option<u64>,
+    issue: Option<(u64, bool)>,
 }
 
 impl Feedback {
@@ -137,7 +149,7 @@ impl Feedback {
         match tail(true) {
             Ok(log) if log.contains("[ERROR] [panic] [panic]") || log.contains("[ERROR] [render] [gpu]") => {
                 self.preset.kind = Kind::Bug;
-                self.previous = true;
+                self.draft.previous = true;
                 self.open = true;
                 self.notice = tr("ui.feedback.detected").into();
             }
@@ -152,7 +164,7 @@ impl Feedback {
         self.open = true;
         self.tab = Tab::Form;
         self.preview = false;
-        if self.upload.is_none() && self.encode.is_none() && self.picker.is_none() && self.attachments.len() < 12 {
+        if self.upload.is_none() && self.encode.is_none() && self.picker.is_none() && self.draft.attachments.len() < 12 {
             self.capture = playing;
         }
     }
@@ -160,8 +172,8 @@ impl Feedback {
     //后台完成显卡回读、编码和预览缩放。
     pub fn capture_frame(&mut self, read: Result<impl FnOnce()->Result<Vec<u8>,String>+Send+'static, String>) {
         self.capture = false;
-        self.frame = None;
-        self.nonce = None;
+        self.draft.frame = None;
+        self.draft.nonce = None;
         match read {
             Err(e) => self.notice = e,
             Ok(read) => self.encode = Some(thread::spawn(move || {
@@ -176,7 +188,7 @@ impl Feedback {
     fn load_log(&mut self) {
         let result = match logger::file_error() {
             Some(e) => Err(e.to_owned()),
-            None => tail(self.previous).map_err(|e| e.to_string()),
+            None => tail(self.draft.previous).map_err(|e| e.to_string()),
         };
         self.log = match result {
             Ok(text) => redact(&text),
@@ -194,24 +206,24 @@ impl Feedback {
             Err(e) => self.notice = e.to_string(),
         }
         self.available = vec![materials::latest(false), materials::latest(true)];
-        for (value, item) in self.checked.iter_mut().zip(&self.available) { *value &= item.is_ok(); }
-        if source.world.is_none() { self.live = false; }
+        for (value, item) in self.draft.checked.iter_mut().zip(&self.available) { *value &= item.is_ok(); }
+        if source.world.is_none() { self.draft.live = false; }
         if !source.playing { self.capture = false; }
     }
 
     //从所有入口统一检查附件数量与大小。
     fn attach(&mut self, paths: Vec<PathBuf>, private: bool) {
         for path in paths {
-            if let Some(existing) = self.attachments.iter_mut().find(|a| a.path == path) {
+            if let Some(existing) = self.draft.attachments.iter_mut().find(|a| a.path == path) {
                 if private { existing.kind = "file"; }
                 continue;
             }
-            if self.attachments.len() + usize::from(self.frame.is_some()) >= 12 {
+            if self.draft.attachments.len() + usize::from(self.draft.frame.is_some()) >= 12 {
                 self.notice = tr("ui.feedback.formats").into();
                 return;
             }
             match Attachment::new(path, private) {
-                Ok(file) => self.attachments.push(file),
+                Ok(file) => self.draft.attachments.push(file),
                 Err(e) => self.notice = e,
             }
         }
@@ -222,87 +234,23 @@ impl Feedback {
         if let Some(result) = completed(&mut self.upload) {
             match result {
                 Ok((number,preset,warning)) => {
-                    *self = Self { open:self.open, issue:Some(number), preset, notice:warning.unwrap_or_default(), ..Default::default() };
+                    let appended = self.supplement.is_some();
+                    let draft = self.supplement.take().map(|s| s.original).unwrap_or_default();
+                    *self = Self { open:self.open, issue:Some((number, appended)), preset, draft,
+                        notice:warning.unwrap_or_default(), ..Default::default() };
                 }
                 Err(e) => self.notice = format!("{} {e}",tr("ui.feedback.failed")),
             }
         }
         if let Some(result) = completed(&mut self.encode) {
             match result {
-                Ok((data,preview)) => self.frame = Some(Frame {data:data.into(),preview:ctx.load_texture("feedback_scene",preview,Default::default())}),
+                Ok((data,preview)) => self.draft.frame = Some(Frame {data:data.into(),preview:ctx.load_texture("feedback_scene",preview,Default::default())}),
                 Err(e) => self.notice = e,
             }
         }
         if let Some(result) = completed(&mut self.picker) {
             match result { Ok((paths, private)) => self.attach(paths, private), Err(e) => self.notice = e }
         }
-    }
-
-    //预览和提交使用相同的公开描述。
-    fn public_text(&self) -> String {
-        let p = &self.preset;
-        let mut description = self.description.trim().to_owned();
-        if p.kind == Kind::Mod && !p.related.is_empty() { description = format!("[{}] {description}",p.related); }
-        description
-    }
-
-    //只生成公示文本，预览时不重复编码模组或复制日志。
-    fn summary(&self) -> String {
-        format!("[{}] v{}\n\n{}",self.preset.kind.label(),env!("CARGO_PKG_VERSION"),self.public_text())
-    }
-
-    //版本和模组清单仅取自已加载内容，排除信任配置和本机路径。
-    fn report(&self, assets:&AssetDatabase) -> Report {
-        let p = &self.preset;
-        Report {
-            nonce:String::new(), kind:p.kind, version:env!("CARGO_PKG_VERSION"), description:self.public_text(),
-            contact:p.contact.trim().to_owned(), environment:self.environment.clone().unwrap_or_default(),
-            previous:self.previous, log:self.log.clone(),
-            mods:serde_json::to_vec_pretty(&assets.resources.active_mods).unwrap(),
-        }
-    }
-
-    //同一草稿超时后沿用提交标识，编辑过的内容作为新请求。
-    fn submit(&mut self, assets:&AssetDatabase, source:&Source) -> Result<(),String> {
-        let mut report = self.report(assets);
-        if self.description.trim().is_empty() { return Err(tr("ui.feedback.required").into()); }
-        let c = &report.contact;
-        let qq = (5..=12).contains(&c.len()) && c.bytes().all(|b|b.is_ascii_digit()) && !c.starts_with('0');
-        let mail = c.split_once('@').is_some_and(|(a,b)| !a.is_empty() && b.contains('.') && !b.starts_with('.') && !b.ends_with('.') && !b.contains('@'));
-        if !(qq || mail) || c.len()>254 || c.chars().any(char::is_whitespace) || report.description.to_lowercase().contains(&c.to_lowercase()) {
-            return Err(tr("ui.feedback.invalid_contact").into());
-        }
-        if !self.slot.is_empty() && source.saving { return Err(tr("ui.feedback.busy_save").into()); }
-        let mut h = DefaultHasher::new();
-        (&report.description,c,report.kind,self.previous,&self.attachments,&self.slot,self.live,self.checked).hash(&mut h);
-        let signature = h.finish();
-        if self.nonce.as_ref().is_none_or(|n|n.0!=signature) {
-            let mut bytes = [0u8; 16];
-            getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-            let n = u128::from_le_bytes(bytes);
-            self.nonce = Some((signature,format!("{n:032x}")));
-        }
-        report.nonce.clone_from(&self.nonce.as_ref().unwrap().1);
-        let save = if self.live {
-            let world = source.world.ok_or(tr("ui.feedback.no_live"))?;
-            Some(Save::Live(Box::new(sh_sim::save::prepare_save_payload(world, "feedback", false))))
-        } else if self.slot.is_empty() { None } else { Some(Save::Slot(source.root.to_owned(),self.slot.clone())) };
-        let diagnostics = self.available.iter().zip(self.checked).filter(|(_,on)|*on)
-            .flat_map(|(m,_)|m.as_ref().unwrap().paths.clone()).collect();
-        self.progress = Arc::default();
-        let work = Upload { report, attachments:self.attachments.clone(), frame:self.frame.as_ref().map(|f|f.data.clone()),
-            save, diagnostics, progress:self.progress.clone() };
-        let mut preset = self.preset.clone();
-        self.notice.clear();
-        self.upload = Some(thread::spawn(move || {
-            let number = work.send().map_err(|e|e.to_string())?;
-            preset.contact = preset.contact.trim().to_owned();
-            preset.ids.insert(0,number);
-            preset.ids.truncate(100);
-            let warning = preset.write().err().map(|e|e.to_string());
-            Ok((number,preset,warning))
-        }));
-        Ok(())
     }
 }
 

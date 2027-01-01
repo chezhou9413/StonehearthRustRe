@@ -18,10 +18,19 @@ use crate::ui_game_skin::{
 };
 use crate::ui_hud::skin;
 
-pub(crate) use choice::zone_choice;
+pub(crate) use choice::{ChoiceRow, draw_choice_row, zone_choice};
 pub(crate) use layouts::layout_picker;
 
 const PALETTE_SESSION_ID: &str = "sh_farm_palette_session";
+
+//农田和种植盆使用相同的列表切换方式，各自记住上次的选择。
+pub(crate) fn list_mode(ui: &mut egui::Ui, classic: &mut bool) -> bool {
+    ui.horizontal(|ui| {
+        let compact = ui.selectable_value(classic, true, lang::tr("ui.farm.classic"));
+        let detailed = ui.selectable_value(classic, false, lang::tr("ui.farm.detailed"));
+        compact.changed() || detailed.changed()
+    }).inner
+}
 
 //下次打开时将当前作物滚入视野，期间允许手动滚动。
 fn clear_palette_session(ctx: &Context) {
@@ -320,11 +329,7 @@ pub fn draw_crop_palette(
                 skin::well(ui, tex, assets, list);
                 let inner = list.shrink(9.0);
                 skin::region(ui, inner, |ui| {
-                    ui.horizontal(|ui| {
-                        let compact = ui.selectable_value(classic, true, lang::tr("ui.farm.classic"));
-                        let detailed = ui.selectable_value(classic, false, lang::tr("ui.farm.detailed"));
-                        if compact.changed() || detailed.changed() { actions.save_settings = true; }
-                    });
+                    if list_mode(ui, classic) { actions.save_settings = true; }
                     let group = layouts::crop_group(ui, world, scroll_pending || unlocked.is_some());
                     egui::ScrollArea::vertical()
                         .id_salt(("crop_list", id, group, *classic))

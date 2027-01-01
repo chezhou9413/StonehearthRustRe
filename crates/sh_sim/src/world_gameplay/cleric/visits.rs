@@ -194,29 +194,28 @@ impl GameWorld {
         let rules = constants.healing;
         let spell = &constants.cleric_spell;
         let end = c.cleric_cast_end(spell);
-        if casting && previous_time >= spell.active {
-            if c.anim_time >= end { self.finish_cleric_cast(i); }
+        //起手后锁定这次施法。目标被光环或其他牧师治满时仍正常收势，不能重启读条。
+        if casting {
+            let finished = c.anim_time >= end;
+            if previous_time < spell.active && c.anim_time >= spell.active
+                && let Some(j) = self.citizens.index_of(patient_id)
+                && self.can_receive_spell(&self.citizens[j]) && c.healing_item(self).is_some()
+            {
+                self.heal_citizen(i, j);
+            }
+            if finished { self.finish_cleric_cast(i); }
             return true;
         }
         let Some(area) = self.care_area(c, rules) else {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             return true;
         };
-        //射程和视线只在起手时检查。施法过程中伤员移动仍命中原目标，不对倒地或已离场者结算。
-        if casting && c.anim_time < spell.active { return true; }
         let Some(j) = self.citizens.index_of(patient_id)
-            .filter(|&j| if casting { self.can_receive_spell(&self.citizens[j]) }
-                else { self.patient_score(c, &self.citizens[j], rules, area).is_some() }) else {
+            .filter(|&j| self.patient_score(c, &self.citizens[j], rules, area).is_some()) else {
             crate::scheduler::interrupt_citizen_task(self, i, false);
             return true;
         };
         let p = &self.citizens[j];
-        if casting {
-            let finished = c.anim_time >= end;
-            self.heal_citizen(i, j);
-            if finished { self.finish_cleric_cast(i); }
-            return true;
-        }
         if !area.can_cast(&self.terrain, c.pos, p.pos) {
             return self.approach_patient(i, j, area, budget);
         }

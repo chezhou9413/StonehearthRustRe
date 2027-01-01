@@ -40,6 +40,39 @@ impl RunningState {
         picked
     }
 
+    //扣除房主还没回执的同款实物，制作订单不占库存。
+    pub(super) fn fence_stock(&self, uri: &str) -> usize {
+        if self.ui_state.dev_god_mode { return usize::MAX; }
+        let reserved: usize = self.pending_placements.iter().map(|p| p.for_uri(uri)).sum();
+        (self.world.installation_stock(self.world.viewer, uri) as usize).saturating_sub(reserved)
+    }
+
+    //围栏门的柱脚和横栏都可能只占小半格。只吸附同一排相差一格的接头。
+    pub(super) fn snap_fence_gate(&self, spec: &sh_assets::vanilla::items::FurnitureSpec,
+        cell: IVec3, yaw: f32, moving: Option<u32>) -> IVec3 {
+        let (lo, hi) = spec.exact_bounds(yaw.to_degrees().round() as i32);
+        let axis = if hi.x - lo.x > hi.z - lo.z { IVec3::X } else { IVec3::Z };
+        let mut snap = cell;
+        for f in &self.world.furniture {
+            let offset = f.cell - cell;
+            let d = offset.dot(axis);
+            if d == 0 || offset != axis * d || f.owner != self.world.viewer || Some(f.id) == moving { continue; }
+            let Some(kind) = self.world.resources.find(&f.uri) else { continue };
+            let Some(other) = &self.world.resources.get(kind).meta.furniture else { continue };
+            if other.fence.is_none() { continue; }
+            let (a, b) = other.exact_bounds(f.yaw.to_degrees().round() as i32);
+            let shift = d as f32 + (if d > 0 { a - hi } else { b - lo }).dot(axis.as_vec3());
+            if shift == 0.0 { return cell; }
+            if shift.abs() == 1.0 { snap = cell + axis * shift as i32; }
+        }
+        snap
+    }
+
+    //有制作配方的部件不受当前库存数量限制。
+    fn fence_limit(&self, uri: &str) -> usize {
+        if self.ui_state.fence_crafts.contains_key(uri) { usize::MAX } else { self.fence_stock(uri) }
+    }
+
     //指定实物和现场施工只下一单，库存格按指定品质计数。
     fn line_stock(&self, uri: &str) -> usize {
         let Some(kind) = self.world.resources.find(uri) else { return 0 };
@@ -67,8 +100,9 @@ impl RunningState {
         let mut stock = std::collections::HashMap::new();
         let mut origin = f.cell;
         let mut leg = 0;
-        let mut end = 0;
-        let mut last_end = false;
+        let mut end = 0.0_f32;
+        let mut side = 0.0;
+        let mut last_post = false;
         for (i, uri) in pattern.iter().cycle().enumerate() {
             let Some(kind) = self.world.resources.find(uri) else { break };
             let Some(spec) = &self.world.resources.get(kind).meta.furniture else { break };
@@ -82,19 +116,24 @@ impl RunningState {
                 //横栏的长边沿线排列，旋转键可以翻转门和非对称栏杆的朝向。
                 let turn = i32::from(along_z != (axis == IVec3::Z));
                 let angle = (turn + 2 * (self.ui_state.placement_rot_steps + i32::from(distance < 0))).rem_euclid(4) * 90;
-                let (lo, hi) = spec.fixture_bounds(angle);
-                let (start, stop) = if distance >= 0 { (lo.dot(axis), hi.dot(axis)) }
-                    else { (1 - hi.dot(axis), 1 - lo.dot(axis)) };
-                let offset = if i == 0 { 0 } else { end - start };
+                //横栏和门柱共用边界，连续横栏则保留定义里的节距。
+                let (lo, hi) = spec.exact_bounds(angle);
+                let v = axis.as_vec3();
+                let (start, stop) = if distance >= 0 { (lo.dot(v), hi.dot(v)) }
+                    else { (1.0 - hi.dot(v), 1.0 - lo.dot(v)) };
+                let offset = if i == 0 { 0 } else { (end - start).ceil() as i32 };
                 if offset <= distance.abs() {
-                    let span = (length - i32::from(!post && last_end)).max(stop - start).max(1);
-                    end = offset + start + span;
+                    let gap = (length - (stop - start).ceil() as i32).max(0);
+                    end = offset as f32 + stop + gap as f32;
+                    let cross = axes[1].as_vec3();
+                    side = if delta.dot(axes[1]) < 0 { 1.0 - lo.dot(cross) } else { hi.dot(cross) };
                     break (origin + direction * offset, angle);
                 }
                 if leg == 1 || delta.dot(axes[1]) == 0 { return; }
-                origin += direction * (end - 1);
+                origin += direction * (end.ceil() as i32 - 1);
                 leg = 1;
-                end = 1;
+                //横栏末端可以直接补角柱，已有角柱时从它的侧面继续连接。
+                end = if !last_post && post && end.fract() != 0.0 { 0.0 } else { side };
             };
             let yaw = (angle as f32).to_radians();
             let problem = self.world.installation_problem(kind, cell, yaw, None, Some(normal), None);
@@ -103,18 +142,14 @@ impl RunningState {
                 f.problem = problem;
             }
             if problem.is_some() { break; }
-            let left = stock.entry(kind).or_insert_with(|| {
-                if self.ui_state.dev_god_mode { return usize::MAX; }
-                let reserved: usize = self.pending_placements.iter().map(|p| p.for_uri(uri)).sum();
-                (self.world.installation_stock(self.world.viewer, uri) as usize).saturating_sub(reserved)
-            });
+            let left = stock.entry(kind).or_insert_with(|| self.fence_limit(uri));
             if *left == 0 { break; }
             *left -= 1;
             if i != 0 {
                 f.extra.push(cell);
                 f.variants.push((uri.clone(), yaw));
             }
-            last_end = post;
+            last_post = post;
         }
     }
 
@@ -134,7 +169,9 @@ impl RunningState {
     //从鼠标按下的位置开始排布。
     pub(super) fn begin_furniture_drag(&mut self, start: Vec2, mut target: FurniturePreview) {
         let normal = self.hover_hit.map_or(IVec3::Y, |h| h.normal);
-        let limit = self.line_stock(&target.uri);
+        let limit = if self.ui_state.placing_fence {
+            self.fence_limit(&target.uri)
+        } else { self.line_stock(&target.uri) };
         if limit == 0 { target.problem = Some(PlacementError::Unavailable.message()); }
         let rotation = self.ui_state.placement_rot_steps;
         self.furniture_drag = Some(Gesture { start, target, normal, end: None, rotation, limit, dragged: false });

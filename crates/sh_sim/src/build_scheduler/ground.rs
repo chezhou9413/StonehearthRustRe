@@ -65,21 +65,27 @@ impl GameWorld {
     }
 }
 
+//清障表已按高度降序排列。预约、等待搬货或暂时不可达的格子仍属于当前开挖层。
+fn top_layer(site: &ConstructionSite) -> impl Iterator<Item = (usize, &crate::mining::MiningCell)> {
+    let mut pending = site.excavation.iter().enumerate().filter(|(_, cut)| !cut.done).peekable();
+    let height = pending.peek().map(|(_, cut)| cut.cell.y);
+    pending.take_while(move |(_, cut)| Some(cut.cell.y) == height)
+}
+
 //从高处向下剥离地基，同层就近开挖，避免先掏空工人的上层落脚点。
 pub(super) fn pick_cut(world: &GameWorld, site: &ConstructionSite, start: IVec3, pos: Vec3,
     held: &HashSet<IVec3>) -> Option<(usize, Vec3, Vec<IVec3>)> {
     let region = world.topology.region_of(start);
     if region == 0 || !site.clear_nodes.is_empty() { return None; }
-    let mut candidates = Vec::with_capacity(site.excavation.len());
     let center = |cell: IVec3| cell.as_vec3() + Vec3::splat(0.5);
-    for (idx, cut) in site.excavation.iter().enumerate() {
-        if cut.done || cut.reserved_by.is_some() || held.contains(&cut.cell) { continue; }
+    let candidates: Vec<_> = top_layer(site).filter_map(|(idx, cut)| {
+        if cut.reserved_by.is_some() || held.contains(&cut.cell) { return None; }
         //距离平方非负，浮点位序与距离同序。等距时沿用地基列表的先后顺序。
         let distance = pos.distance_squared(center(cut.cell));
-        candidates.push(Reverse((-cut.cell.y, distance.to_bits(), idx)));
-    }
+        Some(Reverse((distance.to_bits(), idx)))
+    }).collect();
     let mut nearest = BinaryHeap::from(candidates);
-    while let Some(Reverse((_, _, idx))) = nearest.pop() {
+    while let Some(Reverse((_, idx))) = nearest.pop() {
         let cell = site.excavation[idx].cell;
         if world.cooldowns.is_cooling(FailureCooldowns::pack_cell(5, cell), world.tick_count) { continue; }
         let mut goals = world.mining_stand_goals(cell);
@@ -241,7 +247,7 @@ fn ground_problem(world: &GameWorld, site: &ConstructionSite, blocked: &mut Vec<
         return Some(if world.town(site.owner).town_alert { lang::tr("sim.build_scheduler.town_alert_we_ll_clear") }
             else { lang::tr("sim.build_scheduler.one_s_clearing_block_please") });
     }
-    let mut cuts = site.excavation.iter().filter(|c| !c.done && !held.contains(&c.cell)).peekable();
+    let mut cuts = top_layer(site).map(|(_, c)| c).filter(|c| !held.contains(&c.cell)).peekable();
     if cuts.peek().is_none() && free.is_empty() {
         return Some(lang::tr("sim.build_scheduler.blocked_bulk_booked_removal_porters"));
     }

@@ -9,6 +9,7 @@ use sh_sim::JobId;
 
 use crate::portrait_renderer::PortraitRenderer;
 
+mod icons;
 mod status;
 
 type PortraitCacheKey = (sh_sim::CitizenRace, sh_sim::OutfitStyle, usize, bool);
@@ -30,9 +31,7 @@ pub struct UiTextures {
     //当前王国的界面主题。
     active_kingdom: sh_sim::KingdomKind,
     //物品、作物、家具和建筑预览共用，缺图也只查询一次。
-    dynamic_icons: HashMap<String, Option<TextureHandle>>,
-    //平铺背景需要独立的纹理采样设置。
-    repeat_icons: HashMap<String, Option<TextureHandle>>,
+    dynamic_icons: icons::IconCache,
     //按种族、装束与外观编号缓存人物肖像（支持三大派系服饰与全部精细外观组合）。
     citizen_portraits: HashMap<PortraitCacheKey, Option<TextureHandle>>,
     portrait_order: VecDeque<PortraitCacheKey>,
@@ -89,6 +88,8 @@ impl UiTextures {
 
         let berry_path = "stonehearth/entities/food/berries/berry_basket/berry_basket.png";
         let berry = load("res_berry", berry_path)?;
+        let mut dynamic_icons = icons::IconCache::default();
+        dynamic_icons.insert(berry_path.to_owned(), Some(berry.clone()));
         //建造栏已有的图标由原版挂载提供，其他操作共用随客户端分发的图集。
         let building_icon = |name: &str| load(name, &format!("{}/{name}.png", crate::ui_build_designer::BD3));
         let tools = image::load_from_memory(include_bytes!("../assets/tool_icons.png"))
@@ -112,9 +113,8 @@ impl UiTextures {
             extra_workshops: extra_workshops(assets)?,
             crop_fallow: load("ui_crop_fallow", "stonehearth/services/server/farming/data/fallow.png")?,
             active_kingdom: sh_sim::KingdomKind::Ascendancy,
-            dynamic_icons: HashMap::from([(berry_path.to_owned(), Some(berry.clone()))]),
+            dynamic_icons,
             berry,
-            repeat_icons: HashMap::new(),
             citizen_portraits: HashMap::new(),
             portrait_order: VecDeque::with_capacity(MAX_PORTRAIT_TEXTURES),
             portrait_renderer: PortraitRenderer::new(),
@@ -223,10 +223,8 @@ impl UiTextures {
     pub fn bright_icon(&mut self, ctx: &Context, assets: &AssetDatabase, path: &str) -> Option<TextureHandle> {
         let resolved = kingdom_ui_override(self.active_kingdom, path);
         let key = format!("brightness(1.4):{resolved}");
-        self.dynamic_icons.entry(key.clone()).or_insert_with(|| {
-            let data = assets.read_media(resolved)
-                .or_else(|_| assets.read_media(path))
-                .ok()?;
+        if let Some(icon) = self.dynamic_icons.get(&key) { return icon.clone(); }
+        let loaded = assets.read_media(resolved).or_else(|_| assets.read_media(path)).ok().and_then(|data| {
             let mut img = image::load_from_memory(&data).ok()?.to_rgba8();
             for pixel in img.pixels_mut() {
                 for c in &mut pixel.0[..3] {
@@ -234,8 +232,10 @@ impl UiTextures {
                 }
             }
             let size = [img.width() as usize,img.height() as usize];
-            Some(ctx.load_texture(key,ColorImage::from_rgba_unmultiplied(size,img.as_raw()),TextureOptions::LINEAR))
-        }).clone()
+            Some(ctx.load_texture(&key,ColorImage::from_rgba_unmultiplied(size,img.as_raw()),TextureOptions::LINEAR))
+        });
+        self.dynamic_icons.insert(key, loaded.clone());
+        loaded
     }
 
     //加载按原图尺寸平铺的背景纹理。
@@ -245,7 +245,8 @@ impl UiTextures {
         assets: &AssetDatabase,
         vfs_path: &str,
     ) -> Option<TextureHandle> {
-        if let Some(entry) = self.repeat_icons.get(vfs_path) {
+        let key = format!("repeat/{vfs_path}");
+        if let Some(entry) = self.dynamic_icons.get(&key) {
             return entry.clone();
         }
         let opts = TextureOptions {
@@ -258,7 +259,7 @@ impl UiTextures {
             let color_image = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
             Some(ctx.load_texture(format!("rep_{vfs_path}"), color_image, opts))
         });
-        self.repeat_icons.insert(vfs_path.to_string(), loaded.clone());
+        self.dynamic_icons.insert(key, loaded.clone());
         loaded
     }
 

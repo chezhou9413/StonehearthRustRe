@@ -68,10 +68,10 @@ impl GameWorld {
         Ok(self.eligible_harvest_workers(owner, clearing)?.collect())
     }
 
-    //只在有人处于工作半径内时枚举站位，资源定位不发起逐棵寻路。
+    //普通采集先筛选工作半径，指定移栽只核对工位连通性。
     fn check_harvest_access(&self, node: &HarvestNode, crew: &[Worker]) -> Result<(), HarvestBlock> {
         if self.harvest_waits_for_space(node) { return Err(HarvestBlock::InventoryFull); }
-        let mut nearby = crew.iter().filter(|c| node.pos.distance_squared(c.pos) < c.radius_sq).peekable();
+        let mut nearby = crew.iter().filter(|c| node.uproot || node.pos.distance_squared(c.pos) < c.radius_sq).peekable();
         if nearby.peek().is_none() { return Err(HarvestBlock::TooFar); }
         let goals = collect_adjacent_cells_for_node(&self.terrain, node);
         if !nearby.any(|c| self.topology.any_connected(c.start, &goals)) {

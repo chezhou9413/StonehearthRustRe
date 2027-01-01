@@ -20,12 +20,20 @@ impl FeedPile {
     }
 }
 
-//牧羊人能绕到栏外，牲畜只能在本栏同层移动。零号区表示不可站立。
+//牧羊人能绕到栏外，牲畜只能在本栏移动。零号区表示不可站立。
 pub(super) struct FeedAreas {
     min: IVec3,
     width: usize,
     cells: Vec<u16>,
     portions: Vec<u32>,
+}
+
+impl PastureZone {
+    //牧人和牲畜按同一列的实际地面确定落脚高度。
+    pub(super) fn feed_surface(&self, terrain: &VoxelWorld, cell: IVec3) -> IVec3 {
+        let ground = cell.with_y(self.center.y);
+        if terrain.fixture_support_at(ground) { ground + IVec3::Y } else { ground }
+    }
 }
 
 impl FeedAreas {
@@ -35,11 +43,11 @@ impl FeedAreas {
         let height = (p.max_xz[1] - p.min_xz[1] + 1) as usize;
         let min = IVec3::new(p.min_xz[0], p.center.y, p.min_xz[1]);
         let mut map = Self { min, width, cells: vec![0; width * height], portions: vec![0] };
-        //斜走也要求两侧空格畅通，四向遍历即可确定所有能互通的栏内格。
+        //每列只登记一个通行面，抬高的畜舍地板和栏内地面按台阶净空连通。
         let mut pending = Vec::new();
         for z in 0..height {
             for x in 0..width {
-                let start = min + IVec3::new(x as i32, 0, z as i32);
+                let start = p.feed_surface(terrain, min + IVec3::new(x as i32, 0, z as i32));
                 let index = z * width + x;
                 if map.cells[index] != 0 || !passable(terrain, start) { continue; }
                 let id = map.portions.len() as u16;
@@ -48,10 +56,12 @@ impl FeedAreas {
                 pending.push(start);
                 while let Some(cell) = pending.pop() {
                     for step in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-                        let next = cell + step;
-                        if !p.contains(next) { continue; }
-                        let index = map.index(next);
-                        if map.cells[index] != 0 || !passable(terrain, next) { continue; }
+                        let adjacent = cell + step;
+                        if !p.contains(adjacent) { continue; }
+                        let index = map.index(adjacent);
+                        if map.cells[index] != 0 { continue; }
+                        let next = p.feed_surface(terrain, adjacent);
+                        if !passable(terrain, next) || !crate::nav::topology::can_step_between(terrain, cell, next) { continue; }
                         map.cells[index] = id;
                         pending.push(next);
                     }

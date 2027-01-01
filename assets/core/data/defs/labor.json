@@ -1,6 +1,7 @@
 {
   "equipment": [0.93, 0.93],
   "healing": [0.87, 0.87],
+  "feeding": [0.84, 0.84],
   "crafting": [0.81, 0.81],
   "patrolling": [0.56, 0.56],
   "farming": [0.48, 0.56],

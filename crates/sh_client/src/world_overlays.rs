@@ -353,7 +353,7 @@ pub fn draw_world_overlays(
         _ => None,
     };
     for m in &world.hostiles {
-        if m.hp <= 0.0 || !world.hostile_in_view(m) {
+        if m.hp <= 0.0 || !world.hostile_on_map(m) {
             continue;
         }
         let pose = motion.sample(m.id, Pose::hostile(m));

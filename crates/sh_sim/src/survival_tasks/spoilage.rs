@@ -2,24 +2,43 @@ use sh_assets::i18n::{self as lang, ExpectText as _};
 use std::collections::{HashMap, HashSet};
 
 use crate::scheduler::{fresh_food, interrupt_citizen_task, place_owned_resource};
-use crate::storage::{CarriedItem, ItemQuality};
+use crate::storage::{CarriedItem, FoodState, ItemQuality};
 use crate::{CitizenTask, GameWorld, JobId, ResourceId};
 
 impl GameWorld {
     //只在整点补偿过去一小时的储存环境，离开容器后保留剩余期限。
     pub(crate) fn age_stored_food(&mut self) {
         use crate::calendar::TICKS_PER_HOUR;
+        use sh_assets::vanilla::items::StorageSpec;
+        let age = |kind: ResourceId, food: &mut FoodState, storage: Option<&StorageSpec>| {
+            if food.expires_at == 0 { return; }
+            let Some(decay) = &self.resources.get(kind).meta.decay else { return };
+            let factor = match storage {
+                Some(spec) => spec.decay_tags.iter().find_map(|tag| decay.storage_factor(tag))
+                    .unwrap_or(decay.any_storage_modifier) * spec.decay_rate,
+                None => decay.any_storage_modifier,
+            };
+            if factor != 1.0 {
+                let delta = ((1.0 - factor) * TICKS_PER_HOUR as f32).round() as i64;
+                food.expires_at = food.expires_at.saturating_add_signed(delta).max(1);
+            }
+        };
         for f in &mut self.furniture {
             let Some(st) = &mut f.storage else { continue };
             if st.items.is_empty() { continue; }
             let Some(spec) = self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.storage.as_ref()) else { continue };
             for item in &mut st.items {
-                if item.food.expires_at == 0 { continue; }
-                let Some(decay) = &self.resources.get(item.resource_id()).meta.decay else { continue };
-                let factor = spec.decay_tags.iter().find_map(|tag| decay.storage_factor(tag)).unwrap_or(1.0) * spec.decay_rate;
-                if factor != 1.0 {
-                    let delta = ((1.0 - factor) * TICKS_PER_HOUR as f32).round() as i64;
-                    item.food.expires_at = item.food.expires_at.saturating_add_signed(delta).max(1);
+                age(item.resource_id(), &mut item.food, Some(spec));
+            }
+        }
+        //堆料区和工匠已领用的整批原料按普通储存结算，散落物照常腐坏。
+        for item in &mut self.dropped_items {
+            if item.stored_slot.is_some() { age(item.kind, &mut item.food, None); }
+        }
+        for workshop in &mut self.workshops {
+            for order in &mut workshop.orders {
+                for (_, item) in &mut order.supplies {
+                    age(item.resource_id(), &mut item.food, None);
                 }
             }
         }

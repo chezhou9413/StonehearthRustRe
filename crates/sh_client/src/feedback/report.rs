@@ -70,10 +70,20 @@ pub(crate) fn environment(
 }
 
 
+//关联原反馈和审核版本，回执只随加密上传发送。
+#[derive(Serialize, Hash)]
+pub(super) struct Target {
+    pub id: u64,
+    pub revision: u64,
+    pub receipt: Option<String>,
+}
+
 //结构化联系信息只发给开发者，公开摘要不包含任何诊断字段。
 #[derive(Serialize)]
 pub(super) struct Report {
     pub nonce: String,
+    pub remember_receipt: bool,
+    pub supplement: Option<Target>,
     pub kind: Kind,
     pub description: String,
     pub version: &'static str,
@@ -172,7 +182,9 @@ impl Upload {
         let r = self.report;
         let boundary = format!("sh-{}", r.nonce);
         let mut body = Body { chunks:Default::default(), total:0, sent:0, progress:self.progress };
-        body.text(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"report\"\r\n\r\n{}", serde_json::to_string(&r)?));
+        //独立字段名让旧服务拒绝补充，避免误发为另一条新反馈。
+        let field = if r.supplement.is_some() { "supplement" } else { "report" };
+        body.text(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{}", serde_json::to_string(&r)?));
         let mut size = 0;
         let mut add = |key: &str, name: &str, n: u64, stream: Box<dyn Read>| -> Result<(), String> {
             size += n;
@@ -214,7 +226,9 @@ impl Upload {
             return Err(format!("HTTP {status}").into());
         }
         let receipt: Receipt = serde_json::from_str(&raw)?;
-        if receipt.number == 0 { return Err(tr("ui.feedback.invalid").into()); }
+        if receipt.number == 0 || r.supplement.is_some_and(|s| s.id != receipt.number) {
+            return Err(tr("ui.feedback.invalid").into());
+        }
         Ok(receipt.number)
     }
 }

@@ -596,6 +596,9 @@ impl GameWorld {
             PlayerCommand::LootItemsRect { a, b } => {
                 self.mark_loose_items(sender, Some((IVec2::from_array(a), IVec2::from_array(b))));
             }
+            PlayerCommand::PackRect { a, b, floor_y, plants } => {
+                self.pack_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y, plants);
+            }
             PlayerCommand::LootItem { id } => {
                 if let Some(i) = self.dropped_items.index_of(id) && self.can_loot_directly(sender, &self.dropped_items[i])
                     && self.terrain_explored_for(sender, self.dropped_items[i].pos) {

@@ -110,7 +110,8 @@ fn feed_route(world: &GameWorld, p: &PastureZone, start: IVec3, budget: &mut usi
     let area = areas.area(cell);
     if p.contains(start) && areas.area(start) == area { return Some(Vec::new()); }
     let goals: Vec<_> = (p.min_xz[1]..=p.max_xz[1]).flat_map(|z| (p.min_xz[0]..=p.max_xz[0])
-        .map(move |x| IVec3::new(x, cell.y, z))).filter(|&g| areas.area(g) == area).collect();
+        .map(move |x| IVec3::new(x, cell.y, z))).filter(|&g| areas.area(g) == area)
+        .map(|g| p.feed_surface(&world.terrain, g)).collect();
     *budget -= 1;
     //货源可能在屋内或楼层间，返程沿连通分块寻路。
     world.site_path(start, &goals)

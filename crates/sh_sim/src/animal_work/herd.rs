@@ -95,10 +95,11 @@ impl PastureZone {
         Some(self.animal_kind?.pasture_definition(resources))
     }
 
-    //检查围栏范围，原牧场在地面上只有一层。
+    //牧场地面和抬高一格的畜舍地板属于同一栏，实际通行仍由寻路检查。
     pub(crate) fn contains(&self, cell: IVec3) -> bool {
         cell.x >= self.min_xz[0] && cell.x <= self.max_xz[0]
-            && cell.z >= self.min_xz[1] && cell.z <= self.max_xz[1] && cell.y == self.center.y
+            && cell.z >= self.min_xz[1] && cell.z <= self.max_xz[1]
+            && (self.center.y..=self.center.y + 1).contains(&cell.y)
     }
 
     //归栏后才能取食。栏外个体由牧羊人先找回，避免送去一袋无人取用的饲料。

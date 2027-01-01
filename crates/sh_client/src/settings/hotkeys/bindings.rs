@@ -61,6 +61,7 @@ pub(crate) const MAP: &[Binding] = &[
     ("clear_node", "ui.settings.keys.clear_node", "Delete", ClearNode),
     ("move_selected", "ui.settings.keys.move_selected", "Shift+M", MoveSelected),
     ("pack_selected", "ui.settings.keys.pack_selected", "Shift+U", PackSelected),
+    ("uproot", "ui.dock.uproot", "", Map(ToolMode::Uproot)),
     ("pack_golem", "ui.settings.keys.pack_golem", "U", PackGolem),
     ("picker:undo", "ui.settings.keys.picker_undo", "Backspace", PickerUndo),
     ("picker:finish", "ui.settings.keys.picker_finish", "Enter", PickerFinish),

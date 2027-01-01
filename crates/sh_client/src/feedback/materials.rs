@@ -13,22 +13,7 @@ pub(crate) fn save_stress(text: &str) {
 
 //本机显示生成日期和时分。
 pub(super) fn stamp(time: SystemTime) -> String {
-    let secs = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::{Foundation::{FILETIME, SYSTEMTIME}, System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime}};
-        let tick = (secs + 11644473600) * 10000000;
-        let ft = FILETIME { dwLowDateTime: tick as u32, dwHighDateTime: (tick >> 32) as u32 };
-        //传入完整的时间结构，空时区指针表示玩家当前时区。
-        unsafe {
-            let mut utc: SYSTEMTIME = std::mem::zeroed();
-            let mut t: SYSTEMTIME = std::mem::zeroed();
-            if FileTimeToSystemTime(&ft, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut t) != 0 {
-                return format!("{}-{:02}-{:02} {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
-            }
-        }
-    }
-    format!("{secs} UTC")
+    crate::local_time::stamp(time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs())
 }
 
 //只把玩家选中的普通文件纳入材料，拒绝链接和目录。

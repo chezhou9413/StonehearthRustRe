@@ -2,7 +2,8 @@ use sh_assets::i18n as lang;
 use super::skin;
 use crate::{ui::UiActions, ui_assets::UiTextures, ui_game_skin::{SkinButtonStyle, VanillaBarStyle,
     WindowPosition, checkbox, game_window, skin_button_variant, skin_tab, vanilla_progress_bar}};
-use egui::{Align2, Color32, Context, Rect, Sense, Ui, pos2, vec2};
+use crate::ui_farm::{ChoiceRow, draw_choice_row, list_mode};
+use egui::{Color32, Context, pos2, vec2};
 use sh_assets::{AssetDatabase, defs::planters::{Planters, Pot, PottedCrop}, i18n::resolve_text};
 use sh_sim::{GameWorld, PlacedFurniture, PlayerCommand, planters::PlanterOrder};
 
@@ -15,7 +16,7 @@ pub(crate) fn label(world: &GameWorld, d: &PottedCrop) -> String {
 //选中栽培容器后显示当前植株与等待执行的改种指令。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-                   f: &PlacedFurniture, own: bool, defs: &Planters, pot: &Pot, actions: &mut UiActions) {
+                   f: &PlacedFurniture, own: bool, defs: &Planters, pot: &Pot, classic: &mut bool, actions: &mut UiActions) {
     let state = f.planter.as_deref();
     let selected = state.map_or(pot.initial, |s| s.selected);
     let planted = state.and_then(|s| s.plant.as_ref());
@@ -32,6 +33,9 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 ui.strong(lang::trf("ui.hud.every_time_grandpa", &[format_args!("{}", label(world, d)),
                     format_args!("{status}"),
                     format_args!("{}", pot.yield_count)]));
+                if let Some(tags) = &world.resources.get(d.item).meta.herb_properties {
+                    ui.colored_label(Color32::LIGHT_GREEN, tags.as_ref());
+                }
                 let pollination = if p.pollinated_until > world.tick_count { lang::tr("ui.hud.pollination") } else { "" };
                 let progress = lang::trf("ui.hud.phase_care", &[format_args!("{}", p.stage + 1),
                     format_args!("{}", d.stages.len()), format_args!("{:.1}", p.quality), format_args!("{pollination}")]);
@@ -90,17 +94,20 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                 });
                 choices.retain(|&(_, enabled)| filter == 0 || (filter == 1) == enabled);
                 choices.sort_by_key(|&(n, enabled)| (!enabled, defs.crops[n].level));
+                if list_mode(ui, classic) { actions.save_settings = true; }
                 let list = ui.available_rect_before_wrap();
                 skin::well(ui, tex, assets, list);
                 skin::region(ui, list.shrink(10.0), |ui| {
                     let level = sh_sim::JobId::by_alias(&world.resources, &defs.job)
                         .and_then(|job| world.available_crafter_level(f.owner, job));
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    egui::ScrollArea::vertical().id_salt((f.id, filter)).auto_shrink([false; 2])
-                        .show_rows(ui, 44.0, choices.len(), |ui, rows| {
-                            for &(n, enabled) in &choices[rows] {
+                    egui::ScrollArea::vertical().id_salt((f.id, filter, *classic)).auto_shrink([false; 2])
+                        .show(ui, |ui| {
+                            let scrolled = crate::ui_build_designer::scrolled_since_press(ui, ui.cursor().top());
+                            for (n, enabled) in choices {
                                 let d = &defs.crops[n];
-                                if crop_row(ui, tex, assets, world, d, enabled, selected == Some(n), level) && selected != Some(n) {
+                                if crop_row(ui, tex, assets, world, d, enabled, selected == Some(n), level, *classic, scrolled)
+                                    && selected != Some(n) {
                                     send(PlanterOrder::Select(Some(n)));
                                 }
                             }
@@ -111,38 +118,39 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
     if !open { actions.clear_selection = true; actions.closed_menu = true; }
 }
 
-//未学会的品种可查看解锁提示，需实物的品种另列种子名称。
-fn crop_row(ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
-            crop: &PottedCrop, enabled: bool, selected: bool, level: Option<u8>) -> bool {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), sense);
-    if selected || (enabled && response.hovered()) {
-        let fill = if selected { Color32::from_rgb(118, 87, 34) } else { Color32::from_rgb(66, 55, 47) };
-        ui.painter().rect_filled(row, 2.0, fill);
+//解锁状态决定能否改种，等级不足时保留品种并提示所需等级。
+fn crop_row(ui: &mut egui::Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld,
+    d: &PottedCrop, enabled: bool, selected: bool, level: Option<u8>, classic: bool, scrolled: bool) -> bool {
+    let item = world.resources.get(d.item);
+    let tags = item.meta.herb_properties.as_deref().unwrap_or_default();
+    let mut name = label(world, d);
+    let rank = lang::trf("ui.hud.planter_level", &[format_args!("{}", d.level)]);
+    let status = if !enabled { lang::tr("ui.hud.planter_unknown") }
+        else if d.seed.is_some() { lang::tr("ui.hud.planter_seed") }
+        else { lang::tr("ui.hud.planter_known") };
+    let detail = format!("{rank} · {status}");
+    let warn = !enabled || level.is_none_or(|v| v < d.level);
+    //经典行只画标题和限制，药性放进标题以便直接比较。
+    if classic {
+        if !tags.is_empty() { name.push_str(&format!(" · {tags}")); }
+        if !warn { name.push_str(&format!(" · {rank}")); }
+        if !warn && d.seed.is_some() { name.push_str(&format!(" · {status}")); }
     }
-    let icon = Rect::from_min_size(row.min + vec2(3.0, 2.0), vec2(40.0, 40.0));
-    if let Some(image) = world.resources.get(crop.item).icon_path.as_deref()
-        .and_then(|path| tex.get_or_load_icon(ui.ctx(), assets, path)) {
-        skin::icon(ui, &image, icon, Color32::from_white_alpha(if enabled { 255 } else { 130 }));
-    }
-    let text = label(world, crop);
-    let name = row.with_min_x(icon.right() + 7.0).with_max_x(row.right() - 166.0);
-    let color = if selected { Color32::GOLD } else if enabled { Color32::WHITE } else { Color32::GRAY };
-    skin::fitted_caption(ui, name, Align2::LEFT_CENTER, &text, 17.0, 12.0, color);
-    let rank = row.with_min_x(name.right()).with_max_x(row.right() - 102.0);
-    let color = if level.is_some_and(|n| n >= crop.level) { Color32::WHITE } else { Color32::LIGHT_RED };
-    let requirement = lang::trf("ui.hud.planter_level", &[format_args!("{}", crop.level)]);
-    skin::caption(ui, rank, Align2::CENTER_CENTER, &requirement, 15.0, color);
-    let (state, color) = if !enabled { (lang::tr("ui.hud.planter_unknown"), Color32::from_rgb(232, 184, 119)) }
-        else if crop.seed.is_some() { (lang::tr("ui.hud.planter_seed"), Color32::GOLD) }
-        else { (lang::tr("ui.hud.planter_known"), Color32::LIGHT_GREEN) };
-    skin::caption(ui, row.with_min_x(rank.right()).with_max_x(row.right() - 8.0), Align2::RIGHT_CENTER, state, 15.0, color);
-    response.on_hover_ui(|ui| {
-        ui.label(format!("{text} · {requirement} · {state}"));
+    let row = ChoiceRow {
+        id: egui::Id::new(("pot", &d.key)), classic, scrolled, name: &name,
+        desc: tags, lock_reason: warn.then_some(detail.as_str()),
+        detail: if warn { "" } else { &detail }, seasons_preferred: None,
+        enabled, selected, scroll_align: None,
+    };
+    let ctx = ui.ctx().clone();
+    draw_choice_row(ui, || tex.get_or_load_icon(&ctx, assets, item.icon_path.as_deref()?), row, |ui| {
+        ui.strong(&item.display_name);
+        if !tags.is_empty() { ui.colored_label(Color32::LIGHT_GREEN, tags); }
+        ui.label(&detail);
         if !enabled {
             ui.label(lang::tr("ui.hud.planter_research"));
-        } else if let Some(seed) = crop.seed {
+        } else if let Some(seed) = d.seed {
             ui.label(lang::trf("ui.hud.yes", &[format_args!("{}", world.resources.get(seed).display_name)]));
         }
-    }).clicked()
+    })
 }

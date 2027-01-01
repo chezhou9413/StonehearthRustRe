@@ -342,8 +342,9 @@ pub fn draw_esc_menu(
                         state.announcements.browse();
                         actions.opened_menu = true;
                     }
-                    if skin_button(ui, tex, assets, lang::tr("ui.feedback.title"), size, false).clicked() {
-                        state.feedback.open = true;
+                    let feedback = if state.feedback.needs_info() { "ui.feedback.reminder" } else { "ui.feedback.title" };
+                    if skin_button(ui, tex, assets, lang::tr(feedback), size, false).clicked() {
+                        state.feedback.open_center();
                         actions.opened_menu = true;
                     }
                     if skin_button(ui, tex, assets, &t("ui.esc.main_menu"), size, false).clicked() {

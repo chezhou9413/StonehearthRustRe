@@ -34,6 +34,7 @@ impl MapMarks {
             CreateTrappingRect { a, b } => (a, b, None, TRAP),
             MarkHarvestRect { a, b, floor_y } => (a, b, Some(floor_y), [0, 255, 0]),
             LootItemsRect { a, b } => (a, b, None, [255, 235, 0]),
+            PackRect { a, b, floor_y, .. } => (a, b, Some(floor_y), [82, 193, 255]),
             ClearItemsRect { a, b, floor_y, .. } => (a, b, Some(floor_y), [188, 52, 43]),
             CancelAllTasksRect { a, b } => (a, b, None, [180, 180, 180]),
             _ => return,

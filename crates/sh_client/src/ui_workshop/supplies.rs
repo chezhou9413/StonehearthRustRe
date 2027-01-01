@@ -289,12 +289,18 @@ impl RecipeView<'_> {
         source: Option<&CraftOrder>,
         index: usize,
         supplier_count: usize,
+        actions: &mut crate::ui::UiActions,
     ) -> Option<WorkshopTarget> {
         let ing = &rec.ingredients[index];
         let choices = ing.choices();
         let mut picked = None;
-        let menu_open = if supplier_count > 0 {
+        let menu_open = if supplier_count > 0 || choices.len() > 1 {
             resp.context_menu(|ui| {
+                if choices.len() > 1 {
+                    super::preferences::material(ui, self, rec, index, actions);
+                    if supplier_count == 0 { return; }
+                    ui.separator();
+                }
                 let (n, missing, extra) = self.shortage_estimate(rec, page, source, index, &resp);
                 let suppliers = self.suppliers(rec, choices);
                 picked = self.supplier_menu(ui, tex, assets, ing, choices, &suppliers, n, missing, extra);

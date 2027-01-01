@@ -1,21 +1,21 @@
-# Stonehearth Rust Playtest 0.1.29 for Windows x64 · Seven-mod edition
+# Stonehearth Rust Playtest 0.1.30 for Windows x64 · Seven-mod edition
 
-If you received a combined distribution ZIP, extract it to an empty folder first. Run the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-win64-Setup.exe) to install or update the client and dedicated server. The mod bundle is optional.
+If you received a combined distribution ZIP, extract it to an empty folder first. Run the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-win64-Setup.exe) to install or update the client and dedicated server. The optional seven-mod bundle is unchanged from 0.1.29. If you already have it, only the installer is needed.
 
-The [seven-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-7Mods-DragonRider-Orbital-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully, Dragon Rider with the Windroost Isles map, and Orbital Support (sh_orbital). To check the files, run `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe, .\*.md` in PowerShell and compare the hashes with the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.29) or the `SHA256SUMS.txt` included in the combined ZIP.
+The [seven-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully, Dragon Rider with the Windroost Isles map, and Orbital Support (sh_orbital). To check the files, run `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe, .\*.md` in PowerShell and compare the hashes with the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.30) or the `SHA256SUMS.txt` included in the combined ZIP.
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-To upgrade, run the 0.1.29 installer and choose **Update**. Update hosts, clients and dedicated servers together.
+To upgrade, run the 0.1.30 installer and choose **Update**. Update hosts, clients and dedicated servers together.
 
-1. Close the game and dedicated server and back up the entire `saves` folder. **0.1.29 restores the terrain generation rules from 0.1.27. Buildings in towns created with 0.1.28 may no longer line up with the terrain. Start a new town in 0.1.29 or keep playing the old town with [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) and its matching mods.** This build still uses save format 15. Start a new town when upgrading from 0.1.25 or earlier. To back up or share a town, copy its `.shsave` file and matching `.regions` folder together.
+1. Close the game and dedicated server and back up the entire `saves` folder. **Versions 0.1.29 and later use the terrain generation rules from 0.1.27. Buildings in towns created with 0.1.28 may no longer line up with the terrain. Start a new town in 0.1.30 or keep playing the old town with [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) and its matching mods.** This build still uses save format 15. Start a new town when upgrading from 0.1.25 or earlier. To back up or share a town, copy its `.shsave` file and matching `.regions` folder together.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.29/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.30/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
 The Windows installer includes [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
@@ -59,6 +59,10 @@ Choose **Feedback** on the main menu or click the scroll icon below the date in 
 
 Select a category and enter a description plus a QQ number or email address. After a successful submission, the game remembers your contact, category and related mod on this device. Choose **Forget** to clear these preferences. **My reports** shows the status and developer notes for the last 100 locally recorded report numbers.
 
+When a developer marks your report **Needs info**, choose **Reply** on the main menu or click the scroll marked with an exclamation point in town. Select the original report and choose **Add details**. You can add text or files. Saves and logs stay private. After a successful submission, the same report returns to **Pending review**.
+
+The game checks your locally recorded report numbers at startup and every five minutes. Private receipts stay on this device with the report numbers, even when you clear your preferences. Older reports require the original QQ number or email address the first time you add details.
+
 - **Public immediately** — Your description, game version, scene screenshot and media in the left column. Check these for private information. Each public PNG, JPEG or WebP can be up to 15 MiB. Each public MP4 or WebM can be up to 100 MiB.
 - **Private files** — Choose any file type or drag files into the right column. Only developers can access these files, including template JSON, archives and private videos or images. The two columns share a limit of 12 manually added files including the scene screenshot. All attachments including diagnostics must fit within 200 MiB.
 - **Developers only** — Your contact, system details, active mod versions and filtered log tail (up to 96 KiB). For crashes, select the previous session log. You can include one local save. Solo players and hosts can instead snapshot the world at submission time without overwriting saves. The scene may have changed since the screenshot.
@@ -79,6 +83,6 @@ Setup preserves installed mods. **If you have the six-mod bundle from 0.1.26 thr
 
 ## Multiplayer
 
-Use the same 0.1.29 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 51 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.30 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 52 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

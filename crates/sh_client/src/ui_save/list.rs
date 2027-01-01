@@ -70,6 +70,7 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
         .unwrap_or(Season::Spring);
     let slot_id = meta.slot_id.to_lowercase();
     let town_name = meta.town_name.to_lowercase();
+    let saved = crate::local_time::stamp(meta.saved_unix_secs);
     let details = lang::trf("ui.save.day_day_tier_tier_v", &[format_args!("{}", meta.kingdom_name.as_deref().unwrap_or(k.short_label())),
             format_args!("{}", meta.biome_label),
             format_args!("{}", s.label()),
@@ -86,6 +87,7 @@ fn matches_save_filter(meta: &SaveSlotMeta, kind: SaveFilterKind, query: &str) -
         slot_id.contains(token)
             || town_name.contains(token)
             || details.contains(token)
+            || saved.contains(token)
             || meta.world_seed.is_some_and(|seed| seed.to_string().contains(token))
             || meta
                 .mods
@@ -152,6 +154,7 @@ pub(super) fn draw_filter_bar<'a>(
 //绘制单个存档槽位行，保留原始槽位编号、版本兼容和模组差异提示。
 pub(super) fn draw_save_row(
     ui: &mut Ui,
+    tex: &mut UiTextures,
     assets: &AssetDatabase,
     meta: &SaveSlotMeta,
     row_width: f32,
@@ -160,7 +163,7 @@ pub(super) fn draw_save_row(
 ) {
     let is_sel = ui_state.selected_save_slot.as_deref() == Some(meta.slot_id.as_str());
     let row_r = ui
-        .allocate_exact_size(Vec2::new(row_width, if meta.world_seed.is_some() { 78.0 } else { 62.0 }), Sense::hover())
+        .allocate_exact_size(Vec2::new(row_width, 78.0), Sense::hover())
         .0;
     //写入成功后只定位一次，随后允许玩家自由滚动。
     if is_sel && ui_state.focus_saved_slot {
@@ -181,7 +184,7 @@ pub(super) fn draw_save_row(
             Color32::from_rgba_unmultiplied(44, 38, 32, 185)
         },
     );
-    let left = if let Some(texture) = super::thumbnail(ui.ctx(), meta) {
+    let left = if let Some(texture) = tex.save_thumbnail(ui.ctx(), meta) {
         let frame = Rect::from_min_size(row_r.left_center() + Vec2::new(4.0, -27.0), Vec2::new(96.0, 54.0));
         crate::ui_shell_kit::paint_icon_contain(ui.painter(), frame, &texture, Color32::WHITE);
         110.0
@@ -229,6 +232,11 @@ pub(super) fn draw_save_row(
                 format_args!("{}", meta.slot_id)]),
         FontId::proportional(12.0),
         Color32::from_rgb(206, 214, 198),
+    );
+    ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(
+        row_r.right_top() + Vec2::new(-12.0, 52.0), Align2::RIGHT_TOP,
+        lang::trf("ui.save.local_time", &[format_args!("{}", crate::local_time::stamp(meta.saved_unix_secs))]),
+        FontId::proportional(13.0), Color32::from_rgb(206, 214, 198),
     );
     if let Some(seed) = meta.world_seed {
         let area = ui.painter().with_clip_rect(row_r.intersect(ui.clip_rect())).text(

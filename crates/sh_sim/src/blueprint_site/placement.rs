@@ -42,6 +42,7 @@ impl TemplateFootprint {
         };
         for v in &bp.voxels {
             if v.mat.slot() >= slots { return Err(lang::tr("sim.blueprint_site.blueprint_refers_unregistered_building_materials")); }
+            if v.local.cmple(-size).any() || v.local.cmpge(size).any() { return Err(lang::tr("sim.blueprint_site.construction_beyond_map_boundaries")); }
             if !structure.insert(v.local) { return Err(lang::tr("sim.blueprint_site.repetitive_building_blocks_same_location")); }
             include(v.local);
         }
@@ -79,7 +80,9 @@ impl TemplateFootprint {
         let area = Area { min: IVec2::new(lo.x, lo.z), max: IVec2::new(hi.x, hi.z) };
         //下沉地基也不能挖走分区下方的地面。
         if !self.structure.is_empty() && let Some(reason) = world.zone_placement_error(area, true, Some(owner), |p| {
-            self.structure.contains(&(p - origin)) || self.structure.contains(&(p - origin - IVec3::Y))
+            let below = p - IVec3::Y;
+            self.structure.contains(&(p - origin)) || self.structure.contains(&(below - origin))
+                || self.removed.contains(&(below - origin)) && world.terrain.get(below.x, below.y, below.z).is_solid()
         }) { return Some(reason); }
         if !self.fixtures.is_empty() && let Some(reason) = world.zone_placement_error(area, false, Some(owner),
             |p| self.fixtures.contains(&(p - origin))) { return Some(reason); }

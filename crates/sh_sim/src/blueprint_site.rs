@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use glam::IVec3;
 use sh_assets::building_template::{BuildVoxelKind, CompiledBlueprint};
@@ -192,15 +192,24 @@ impl GameWorld {
     }
 }
 
-//保留每块地板上方两格净空，独立屋顶和立柱只挖掉实体部分。
+//地板上方至少留两格，楼板和屋面下的室内空间一起挖通。挑檐、院落和独立立柱不扩大开挖范围。
 fn excavation_cells(voxels: impl Iterator<Item = (IVec3, BuildVoxelKind)>) -> HashSet<IVec3> {
     let mut cells = HashSet::with_capacity(voxels.size_hint().0);
+    let mut rooms = HashMap::new();
     for (p, kind) in voxels {
         cells.insert(p);
-        if kind == BuildVoxelKind::Floor {
-            cells.insert(p + IVec3::Y);
-            cells.insert(p + IVec3::Y * 2);
+        if matches!(kind, BuildVoxelKind::Floor | BuildVoxelKind::Roof) {
+            let (floor, top) = rooms.entry((p.x, p.z)).or_insert((i32::MAX, p.y));
+            if kind == BuildVoxelKind::Floor {
+                *floor = (*floor).min(p.y);
+                *top = (*top).max(p.y + 2);
+            } else {
+                *top = (*top).max(p.y);
+            }
         }
+    }
+    for ((x, z), (floor, top)) in rooms {
+        cells.extend((floor..=top).map(|y| IVec3::new(x, y, z)));
     }
     cells
 }

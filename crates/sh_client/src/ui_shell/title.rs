@@ -180,7 +180,8 @@ pub fn draw_title_screen(
             state.announcements.browse();
             actions.opened_menu = true;
         }
-        for (idx, label) in [t("ui.title.about"), t("ui.title.settings"), t("ui.feedback.short"), t("ui.title.quit")].iter().enumerate() {
+        let feedback = if state.feedback.needs_info() { "ui.feedback.short_request" } else { "ui.feedback.short" };
+        for (idx, label) in [t("ui.title.about"), t("ui.title.settings"), t(feedback), t("ui.title.quit")].iter().enumerate() {
             if sh_flat_button(
                 ui,
                 ctx,
@@ -200,7 +201,7 @@ pub fn draw_title_screen(
                         state.about_tab = AboutTab::Version;
                     }
                     1 => state.show_settings_panel = true,
-                    2 => state.feedback.open = true,
+                    2 => state.feedback.open_center(),
                     _ => actions.exit_app = true,
                 }
                 actions.small_click = true;

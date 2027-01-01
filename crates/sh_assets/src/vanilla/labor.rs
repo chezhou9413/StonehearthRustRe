@@ -28,6 +28,7 @@ pub struct LaborGroup {
 pub struct LaborRules {
     pub equipment: NeedPriority,
     pub healing: NeedPriority,
+    pub feeding: NeedPriority,
     pub crafting: NeedPriority,
     pub patrolling: NeedPriority,
     pub farming: NeedPriority,

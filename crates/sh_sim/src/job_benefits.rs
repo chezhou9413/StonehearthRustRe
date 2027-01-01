@@ -26,6 +26,7 @@ pub(crate) struct JobWork {
     benefits: Arc<[JobBenefits]>,
     pub role_auras: Vec<Vec<(u8, sh_assets::vanilla::jobs::JobAura)>>,
     pub is_combat: bool,
+    pub can_kite: bool,
     pub training: Option<(sh_assets::abilities::Training, JobId)>,
     pub hunter: bool,
     pub panic: Option<sh_assets::vanilla::jobs::JobPanic>,
@@ -63,6 +64,11 @@ impl JobLevels {
             let level_cap = def.filter(|d| job != JobId::Worker && !d.no_levels).map(|d| d.max_level);
             let groups = def.map(|d| d.task_groups).unwrap_or_default();
             let is_combat = def.is_some_and(|d| d.is_combat);
+            let can_kite = if job == JobId::Archer {
+                resources.vanilla.as_ref().is_some_and(|v| v.constants.archery.can_kite)
+            } else {
+                def.is_some_and(|d| d.roles.iter().any(|role| role == "ranged_combat"))
+            };
             let hunter = def.is_some_and(|d| d.roles.iter().any(|role| role == "hunter"));
             let default_stance = def.map(|d| d.default_stance).unwrap_or_default();
             let mut craft_xp = Vec::new();
@@ -104,7 +110,7 @@ impl JobLevels {
             let role_auras = def.into_iter().flat_map(|d| &d.equipment_roles).map(|role| role.auras.clone()).collect();
             let training = def.and_then(|d| resources.abilities.training.get(&d.job_alias))
                 .map(|rule| (rule.clone(), JobId::by_alias(resources, &rule.support.0).unwrap()));
-            JobWork { benefits, role_auras, is_combat, training, hunter, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
+            JobWork { benefits, role_auras, is_combat, can_kite, training, hunter, panic: def.and_then(|d| d.panic), default_stance, groups, melee, default_equipment, gear,
                 default_slots, level_cap, craft_xp, harvest_xp, protection_xp }
         }).collect());
         let parents = std::array::from_fn(|kingdom| compile_parents(resources, kingdom as u8));

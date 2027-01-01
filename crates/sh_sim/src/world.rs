@@ -871,7 +871,9 @@ impl GameWorld {
     pub fn farm_cell(&self, cell: IVec3) -> Option<bool> {
         let IVec3 { x, y, z } = cell;
         if y <= 1 || !self.terrain.in_bounds(x, y, z) || !self.farm_soil_at(cell)
-            || !self.terrain.get(x, y, z).is_air() || self.terrain.is_blocked(x, y, z)
+            || !(self.terrain.get(x, y, z).is_air() || self.terrain.is_shallow_water_stand(x, y, z)
+                && self.resources.water.crops.values().any(|r| r.prefers_flooding()))
+            || self.terrain.is_blocked(x, y, z)
             || self.stockpile_lookup.contains_key(&cell) || self.farm_lookup.contains_key(&cell)
             || self.animal_zone_at(cell) { return None; }
         let underground = self.terrain.surface_y(x, z)? > y - 1;
@@ -967,7 +969,7 @@ impl GameWorld {
 
     //预览和主机都按同一标准筛选本城未占用的表土，保留石面、洞穴和已有草皮。
     pub fn can_lay_grass(&self, owner: u8, feet: IVec3) -> bool {
-        self.farm_cell(feet) == Some(false)
+        self.terrain.get(feet.x, feet.y, feet.z).is_air() && self.farm_cell(feet) == Some(false)
             && !is_grass_material(self.terrain.get(feet.x, feet.y - 1, feet.z))
             && !self.construction_at(feet) && !self.terrain.is_ladder(feet.x, feet.y, feet.z)
             && self.territory_at(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) == owner
@@ -1254,6 +1256,9 @@ impl GameWorld {
             crate::survival_tasks::evacuate_patient(self, i, &removed);
         }
         if removed.built {
+            //随建筑拆走桌子时一并退回桌上饮具，未送到的饮具撤销预约。
+            let drinks: Vec<_> = self.drinks_on(&removed).collect();
+            for id in drinks { self.remove_furniture(id); }
             //原件在取货前被收起或损毁时一并取消搬迁，不能凭空再掉落一个成品。
             if let Some(to) = self.furniture.iter().position(|f|
                 f.delivery == crate::installation::Delivery::Relocating(removed.id)) {

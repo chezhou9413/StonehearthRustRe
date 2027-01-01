@@ -64,6 +64,8 @@ pub struct Stage {
     pub net_worth: u32,
     pub animal: Option<AnimalStats>,
     #[serde(skip)]
+    pub icon: Option<String>,
+    #[serde(skip)]
     pub scale: f32,
     #[serde(skip)]
     models: Vec<Model>,
@@ -230,7 +232,8 @@ impl Stage {
         let net_worth = doc["entity_data"]["stonehearth:net_worth"]["value_in_gold"].as_u64()
             .and_then(|v| u32::try_from(v).ok()).ok_or_else(invalid)?;
         let animal = if egg { None } else { Some(AnimalStats::load(vfs, registry, uri, doc)?) };
-        Ok(Self { duration, net_worth, animal, scale, models, depleted })
+        let icon = items::extract_icon(vfs, registry, doc, &base);
+        Ok(Self { duration, net_worth, animal, scale, models, depleted, icon })
     }
 }
 

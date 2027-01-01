@@ -853,16 +853,20 @@ pub fn step_citizens_and_jobs(
         resolve_pending_jobs(world, pending, pathfind_budget, failed_this_frame);
         return;
     }
-    let has_open_input_bin = world
-        .furniture
-        .iter()
-        .any(|f| f.built && !f.should_restock && f.storage.as_ref()
-            .is_some_and(|st| st.is_input_bin && st.free_slots() > 0 && st.receiving()));
+    let mut has_open_input_bin = false;
+    let mut needs_fuel = false;
+    for f in &world.furniture {
+        if f.built && !f.should_restock && let Some(st) = &f.storage
+            && st.is_input_bin && st.free_slots() > 0 && st.receiving() {
+            has_open_input_bin = true;
+            if st.fuel.is_some() { needs_fuel = true; break; }
+        }
+    }
     //收起任务本身就是货源，地面没有散货时也要派人。
     let has_furniture_items = world.furniture.iter().any(|f| {
         if !f.built { return false; }
         if f.should_restock { return f.reserved_by.is_none(); }
-        f.storage.as_ref().is_some_and(|st| st.can_supply_haul(world, has_open_input_bin))
+        f.storage.as_ref().is_some_and(|st| st.can_supply_haul(world, has_open_input_bin, needs_fuel))
     });
     let has_haul_items = has_furniture_items || world.has_ground_cargo(has_open_input_bin);
     let has_free_slots = world.stockpile_slots.iter().any(|s| s.is_available())
@@ -1923,8 +1927,10 @@ fn pick_harvest_node(
         let (group, band) = if n.clear_permanently { (clear, rules.clear_item) } else { (gather, rules.harvest_resource) };
         let score = if farm_clear { 0.0 } else { group.priority.score(band.score(f32::from(score) / demand)) };
         let d = n.pos.distance_squared(citizen_pos);
-        if score < 0.0 || d >= limit { continue; }
-        ironvoxel::ai::Task::offer(&mut best, score, d, order, || {
+        if score < 0.0 || (!n.uproot && d >= limit) { continue; }
+        //手动伐木和清障优先于反复再生的自动采摘，跨工种比较仍用原分数。
+        let priority = if n.auto_harvest { score - 1.0 } else { score };
+        ironvoxel::ai::Task::offer(&mut best, priority, d, order, || {
             if world.harvest_cooling_down(n.id) { return None; }
             let goals = collect_adjacent_cells_for_node(&world.terrain, n);
             world.topology.any_connected(start, &goals).then_some((idx, goals, score))

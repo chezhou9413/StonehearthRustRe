@@ -122,9 +122,9 @@ impl OpenStockpile {
 }
 
 impl crate::storage::ContainerStorage {
-    //输出箱和不符合当前筛选的货物可以直接搬走，普通库存只为输入箱补货。
-    pub(crate) fn can_supply_haul(&self, world: &GameWorld, input: bool) -> bool {
-        !self.items.is_empty() && (self.is_output_box || input && !self.is_input_bin
+    //工位缺燃料时也要检查输入箱内的库存。
+    pub(crate) fn can_supply_haul(&self, world: &GameWorld, input: bool, fuel: bool) -> bool {
+        !self.items.is_empty() && (self.is_output_box || input && !self.is_input_bin || fuel
             || self.categories.is_some() && self.items.iter().any(|it| !self.accepts(it.resource_id(), &world.resources)))
     }
 }
@@ -163,19 +163,26 @@ fn open_stockpiles(world: &GameWorld, loose: &[u8], receiving: &[bool]) -> Vec<O
 }
 
 
-//返回是否只能给输入箱补货。私有仓库和已匹配的输入箱不能作为普通货源。
-fn restock_source(public: bool, output: bool, input: bool, matches: bool) -> Option<bool> {
-    if output {
-        Some(false)
-    } else if !public {
-        None
-    } else if !matches {
-        Some(false)
-    } else if input {
-        None
-    } else {
-        Some(true)
+//普通库可给输入箱补货，已匹配的输入箱只向消耗燃料的工位送料，避免在两个货架间来回搬运。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Destination {
+    Storage,
+    Input,
+    Fuel,
+}
+
+impl Destination {
+    //派工、顺路取件和到场复核使用相同的仓位用途。
+    fn of(st: &crate::storage::ContainerStorage) -> Self {
+        if st.fuel.is_some() { Self::Fuel } else if st.is_input_bin { Self::Input } else { Self::Storage }
     }
+}
+
+//输出箱和筛选已变更的货物可退回普通仓库，私有箱不参与补给。
+fn restock_source(public: bool, st: &crate::storage::ContainerStorage, matches: bool) -> Option<Destination> {
+    if st.is_output_box { return Some(Destination::Storage); }
+    if !public || st.fuel.is_some() { return None; }
+    Some(if !matches { Destination::Storage } else if st.is_input_bin { Destination::Fuel } else { Destination::Input })
 }
 
 //可接收物资的已建成箱柜和输入箱。

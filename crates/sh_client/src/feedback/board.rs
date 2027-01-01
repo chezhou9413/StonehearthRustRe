@@ -5,7 +5,7 @@ use egui::{Align2, Color32, ComboBox, CursorIcon, FontId, ScrollArea, Sense, Ui,
 use serde::Deserialize;
 use sh_assets::{AssetDatabase, i18n::{tr, trf}};
 use crate::{ui_assets::UiTextures, ui_game_skin::{skin_button, tools}, ui_hud::skin};
-use super::{Kind, Worker, completed, materials, report::{SITE, agent}, window::message};
+use super::{Kind, Worker, completed, materials, report::{SITE, agent}, supplement::Supplement, window::message};
 
 //媒体按钮按报告中的顺序编号，真实文件编号只供请求使用。
 #[derive(Deserialize)]
@@ -15,7 +15,7 @@ struct Media { id: u64, kind: String }
 #[derive(Deserialize)]
 struct Issue {
     id: u64, kind: Kind, version: String, description: String, status: String,
-    note: String, files: Vec<Media>,
+    note: String, files: Vec<Media>, revision: u64,
     #[serde(deserialize_with = "submitted")]
     created: String,
 }
@@ -36,7 +36,7 @@ struct Listing { items: Vec<Issue>, more: bool }
 pub(super) struct Board {
     query: String,
     kind: Option<Kind>,
-    status: usize,
+    status: &'static str,
     page: usize,
     data: Listing,
     pub(super) notice: String,
@@ -45,12 +45,13 @@ pub(super) struct Board {
     photo: detail::Photo,
 }
 
-const STATES: [&str; 6] = ["", "pending", "reviewed", "working", "done", "rejected"];
+const STATES: [&str; 7] = ["", "pending", "needs_info", "reviewed", "working", "done", "rejected"];
 
-//客户端和管理页用相同的五个状态。
+//客户端和管理页共用审核状态。
 fn label(code: &str) -> &'static str {
     tr(match code {
         "pending" => "ui.feedback.pending",
+        "needs_info" => "ui.feedback.needs_info",
         "reviewed" => "ui.feedback.reviewed",
         "working" => "ui.feedback.working",
         "done" => "ui.feedback.resolved",
@@ -62,6 +63,7 @@ fn label(code: &str) -> &'static str {
 //列表和详情使用相同的状态色。
 fn status_color(status: &str) -> Color32 {
     match status {
+        "needs_info" => Color32::from_rgb(255, 180, 117),
         "working" => Color32::from_rgb(255, 208, 96),
         "done" => Color32::from_rgb(161, 223, 127),
         "rejected" => Color32::from_rgb(253, 151, 132),
@@ -71,12 +73,12 @@ fn status_color(status: &str) -> Color32 {
 }
 
 //后台拉取一页，按需要筛选本机提交过的编号。
-fn load(query: String, kind: Option<Kind>, status: usize, page: usize, mine: Option<Vec<u64>>)
+fn load(query: String, kind: Option<Kind>, status: &str, page: usize, mine: Option<Vec<u64>>)
     -> Result<Listing, Box<dyn std::error::Error>> {
     if mine.as_ref().is_some_and(Vec::is_empty) { return Ok(Listing::default()); }
     let ids = mine.unwrap_or_default().iter().map(u64::to_string).collect::<Vec<_>>().join(",");
     let mut res = agent().get(format!("{SITE}/api/issues"))
-        .query("q", query).query("page", page.to_string()).query("status", STATES[status])
+        .query("q", query).query("page", page.to_string()).query("status", status)
         .query("kind", kind.map_or("", Kind::key)).query("ids", ids)
         .config().timeout_global(Some(Duration::from_secs(18))).build().call()?;
     if !res.status().is_success() { return Err(format!("HTTP {}", res.status()).into()); }
@@ -84,7 +86,21 @@ fn load(query: String, kind: Option<Kind>, status: usize, page: usize, mine: Opt
     Ok(serde_json::from_str(&raw)?)
 }
 
+//提醒只查询本机编号，不发送联系方式和私有回执。
+pub(super) fn needs_info(ids: Vec<u64>) -> Result<bool, String> {
+    load(String::new(), None, "needs_info", 0, Some(ids))
+        .map(|page| !page.items.is_empty()).map_err(|e| e.to_string())
+}
+
 impl Board {
+    //清除上一次搜索条件，避免待补充的反馈被隐藏。
+    pub fn show_requests(&mut self, ids: &Vec<u64>) {
+        self.query.clear();
+        self.kind = None;
+        self.status = "needs_info";
+        self.refresh(Some(ids), 0);
+    }
+
     //切页时丢弃旧图及其后台结果。
     pub fn refresh(&mut self, mine: Option<&Vec<u64>>, page: usize) {
         self.page = page;
@@ -97,7 +113,7 @@ impl Board {
     }
 
     //左栏固定检索与翻页，右栏保留整页空间阅读正文和图片。
-    pub fn draw(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, mine: Option<&Vec<u64>>) {
+    pub fn draw(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, mine: Option<&Vec<u64>>) -> Option<Supplement> {
         if let Some(result) = completed(&mut self.request) {
             match result {
                 Ok(page) => self.data = page,
@@ -115,7 +131,7 @@ impl Board {
             if refresh { self.refresh(mine, 0); }
             self.list(ui, tex, assets, mine);
         });
-        self.detail(ui, tex, assets, paper);
+        self.detail(ui, tex, assets, paper, mine.is_some())
     }
 
     //搜索可按回车提交，分类和状态改变时直接刷新。
@@ -139,9 +155,9 @@ impl Board {
                     for k in Kind::ALL { refresh |= ui.selectable_value(&mut self.kind, Some(k), k.label()).changed(); }
                 });
             ComboBox::from_id_salt("filter_status").width(width).truncate()
-                .selected_text(label(STATES[self.status])).show_ui(ui, |ui| {
-                    for (i, s) in STATES.iter().enumerate() {
-                        refresh |= ui.selectable_value(&mut self.status, i, label(s)).changed();
+                .selected_text(label(self.status)).show_ui(ui, |ui| {
+                    for &s in &STATES {
+                        refresh |= ui.selectable_value(&mut self.status, s, label(s)).changed();
                     }
                 });
         });

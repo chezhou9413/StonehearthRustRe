@@ -75,6 +75,29 @@ impl BgmTrack {
     }
 }
 
+//启动和切换模组时都从当前资源表读取节庆、天气与演奏配置。
+pub(super) fn load_constants(assets: &AssetDatabase) -> Value {
+    let load = |uri| assets.registry.load_merged_json(&assets.vfs, uri).unwrap_or_else(|err| {
+        log::error!("{}", lang::trf("client.audio.could_load_original_sound_configuration", &[format_args!("{err}")]));
+        Value::Null
+    });
+    let mut data = load("stonehearth:data:sound_constants");
+    if assets.registry.summaries().iter().any(|m| m.namespace == "stonehearth_ace") {
+        //节庆由清单合并，扩展天气的昼夜环境声单独登记在 ACE 声音表。
+        let mut ace = load("stonehearth_ace:data:sound_constants");
+        if let Some(ambient) = ace.get_mut("ambient") {
+            sh_assets::manifest::merge_json(&mut data["ambient"], ambient.take());
+        }
+    }
+    let options = &assets.resources.encounters.alterations.options;
+    if options.iter().any(|a| a.music.is_some()) {
+        data["music"]["instruments"] = Value::Array(options.iter().map(|a| {
+            a.music.as_ref().map_or(Value::Null, |m| serde_json::json!({"track":m.tracks, "volume":m.volume}))
+        }).collect());
+    }
+    data
+}
+
 //日出、日落和战斗结束音来自同一张合并后的声音表，各采样保留自己的音量。
 struct Stinger {
     bytes: Arc<[u8]>,

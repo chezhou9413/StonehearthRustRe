@@ -20,6 +20,16 @@ pub enum WindowPosition {
 const PAIR_GAP: f32 = 12.0;
 
 impl WindowPosition {
+    //居中面板和拖动尺寸的边界都要避开底栏上方突出的命令按钮。
+    pub(crate) fn available_rect(&self, ctx: &Context) -> Rect {
+        let mut screen = ctx.available_rect();
+        if matches!(self, Self::CenteredDrag) {
+            let (_, _, dock_scale) = crate::ui_menu::dock_geometry(ctx);
+            screen.max.y = screen.bottom().min(ctx.screen_rect().bottom() - crate::ui_menu::DOCK_HEIGHT * dock_scale);
+        }
+        screen
+    }
+
     //可拖动窗口仅在玩家主动移动后记住位置。
     fn draggable(&self) -> bool {
         matches!(self, Self::TitleDrag(_) | Self::CenteredDrag | Self::RightOfDrag(_))
@@ -133,13 +143,7 @@ pub(crate) fn fitted_area<R>(
     position: WindowPosition,
     contents: impl FnOnce(&mut Ui, Rect) -> R,
 ) -> Option<R> {
-    let mut screen = ctx.available_rect();
-    if matches!(position, WindowPosition::CenteredDrag) {
-        //底纹只占用部分高度，居中和缩放时还要避开上方突出的命令按钮。
-        let viewport = ctx.screen_rect();
-        let (_, _, dock_scale) = crate::ui_menu::dock_geometry(ctx);
-        screen.max.y = screen.bottom().min(viewport.bottom() - crate::ui_menu::DOCK_HEIGHT * dock_scale);
-    }
+    let screen = position.available_rect(ctx);
     if !screen.is_positive() {
         return None;
     }

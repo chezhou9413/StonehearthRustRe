@@ -1,0 +1,6 @@
+{
+  "mixins": [
+    "stonehearth_ace:mixins:weapons:cleric_tome",
+    "/stonehearth_ace/port/equipment/weapons/cleric_tome_2.json"
+  ]
+}

@@ -13,8 +13,8 @@ use sh_sim::{
     PlayerId, PlayerTradeOffer, TownProgression, TraderVisit, WildCritter,
 };
 
-//联机双方按种子重建底图，地形生成规则不同的版本不能进入同一世界。
-pub const NET_PROTOCOL_VERSION: u32 = 51;
+//进入同一世界前核对指令编码和底图生成规则，避免不同版本误读玩家操作。
+pub const NET_PROTOCOL_VERSION: u32 = 52;
 pub mod terrain;
 //常规姿态快照的发送间隔，以实际时间计。
 pub const SNAPSHOT_SECS: f32 = 0.10;

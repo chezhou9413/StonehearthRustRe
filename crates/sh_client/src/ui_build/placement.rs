@@ -65,13 +65,11 @@ fn craft_links(world: &GameWorld, owner: u8) -> Vec<Option<&ResolvedRecipe>> {
 fn categories<'a>(
     world: &'a GameWorld, assets: &'a AssetDatabase, owner: u8, stock: &[[u32; 4]],
     query: &str, god: bool, filter: CatalogFilter, teach: bool, fences_only: bool,
-    favorites: Option<&std::collections::BTreeSet<String>>,
+    favorites: Option<&std::collections::BTreeSet<String>>, links: &[Option<&'a ResolvedRecipe>],
 ) -> Vec<(&'a str, String, Vec<Slot<'a>>)> {
     let bench = world.tutorial_bench();
     let craft = world.ace_enabled() && filter == CatalogFilter::Craftable;
-    let need_links = !god && (filter == CatalogFilter::Craftable || (filter == CatalogFilter::Stock && !query.is_empty()));
     let recipes = world.resources.vanilla.as_ref().map(|v| &v.recipes);
-    let links = need_links.then(|| craft_links(world, owner));
     let mut groups: Vec<(&'a str, String, Vec<Slot<'a>>)> = Vec::new();
     let mut golems = None;
     let mut siege = None;
@@ -88,7 +86,7 @@ fn categories<'a>(
             continue;
         }
         let on_site = world.resources.get(id).meta.furniture.as_ref().is_some_and(|f| f.build_on_site);
-        let recipe = links.as_ref().filter(|_| !on_site).and_then(|by_id| by_id[id.0 as usize]);
+        let recipe = if on_site { None } else { links.get(id.0 as usize).copied().flatten() };
         if !god {
             match filter {
                 CatalogFilter::Stock if empty && recipe.is_none() && !on_site => continue,
@@ -166,7 +164,7 @@ fn sync_selection(
         if god { return quality.is_none(); }
         if furn.hide_placement_ui { return false; }
         if state.placing_fence && furn.fence.is_some() && quality.is_none() {
-            return stock[id.0 as usize].iter().any(|&count| count > 0);
+            return state.fence_crafts.contains_key(uri) || stock[id.0 as usize].iter().any(|&count| count > 0);
         }
         let Some(q) = quality else { return furn.build_on_site && world.placement_limit(owner, id).is_none(); };
         let idx = q as usize - 1;
@@ -299,8 +297,12 @@ pub fn draw_furniture_catalog_window(
                 });
             }
             let query = state.furniture_search.trim().to_lowercase();
+            let need_links = !god && (catalog_filter == CatalogFilter::Craftable
+                || catalog_filter == CatalogFilter::Stock && !query.is_empty()
+                || state.editing_fence);
+            let links = if need_links { craft_links(world, owner) } else { Vec::new() };
             if !teach {
-                fences::draw(ui, tex, world, &stock, state, tool, actions, settings);
+                fences::draw(ui, tex, world, &stock, &links, state, tool, actions, settings);
             }
             let can_star = catalog_filter == CatalogFilter::Craftable && !teach;
             let favorites_id = ui.id().with("placement_favorites");
@@ -314,7 +316,7 @@ pub fn draw_furniture_catalog_window(
                 });
             }
             let groups = categories(world, assets, owner, &stock, &query, god, catalog_filter, teach,
-                state.editing_fence || state.placing_fence, only_favorites.then_some(&settings.placement_favorites));
+                state.editing_fence || state.placing_fence, only_favorites.then_some(&settings.placement_favorites), &links);
             let has_bench = groups.iter().flat_map(|(_, _, list)| list)
                 .any(|s| s.entry.uri == world.tutorial_bench() && s.count > 0);
             if teach && !has_bench {
@@ -565,7 +567,9 @@ impl Slot<'_> {
                 ui.colored_label(Color32::LIGHT_RED, hint);
                 return;
             }
-            if let Some(recipe) = self.recipe {
+            if state.editing_fence {
+                ui.label(lang::tr("ace_pick_fence"));
+            } else if let Some(recipe) = self.recipe {
                 let key = if world.ace_enabled() { "ui.build.craft_place_recipe" } else { "ui.build.s_inventory_click_open_s" };
                 ui.label(lang::trf(key, &[format_args!("{}", recipe.job.localized_label()), format_args!("{}", recipe.name)]));
             } else if state.dev_god_mode {
@@ -585,7 +589,7 @@ impl Slot<'_> {
         ui.memory_mut(|m| m.surrender_focus(placement_search_id()));
         actions.clear_selection = true;
         state.placement_notice = None;
-        if state.editing_fence && self.recipe.is_none()
+        if state.editing_fence
             && world.resources.find(&entry.uri).is_some_and(|id| world.resources.get(id).meta.furniture.as_ref().is_some_and(|s| s.fence.is_some())) {
             state.fence_pattern.push(entry.uri.clone());
             return;

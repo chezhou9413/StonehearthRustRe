@@ -88,6 +88,13 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
             } else if let Some(sh_sim::activities::Activity::Recover { ready, .. }) = f.activity.as_deref() {
                 ui.label(lang::trf("ui.hud.recovery_under_way_projected_surplus", &[format_args!("{:.1}", left(*ready))]));
             } else if let Some(rows) = d.refits.get(&f.uri) {
+                let materials = |opt: &sh_assets::activities::Refit| opt.materials.iter()
+                    .map(|&k| w.resources.get(k).display_name.as_str()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
+                let workers = |opt: &sh_assets::activities::Refit| {
+                    if opt.jobs.is_empty() { return lang::tr("ui.hud.worker").to_owned(); }
+                    opt.jobs.iter().filter_map(|key| sh_sim::JobId::by_alias(&w.resources, key))
+                        .map(|j| j.localized_label()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"))
+                };
                 if let Some(sh_sim::activities::Activity::Variant(n)) = f.activity.as_deref() {
                     ui.label(resolve_text(&rows[*n].label));
                     return;
@@ -98,22 +105,23 @@ pub(super) fn draw(ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, 
                     ui.label(lang::trf("ui.hud.current_task", &[format_args!("{name}")]));
                     if let Some(c) = f.reserved_by.and_then(|id| w.citizens.by_id(id)) {
                         ui.label(lang::trf("ui.hud.processing", &[format_args!("{}", c.name)]));
+                    } else if !opt.materials.is_empty() && opt.materials.iter().all(|&k| w.physical_units(f.owner, k) == 0) {
+                        ui.colored_label(egui::Color32::from_rgb(255, 207, 103),
+                            lang::trf("ui.hud.missing_refit_material", &[format_args!("{}", materials(opt))]));
                     } else {
-                        ui.label(lang::tr("ui.hud.waiting_workers_materials"));
+                        ui.label(lang::trf("ui.hud.waiting_refit_worker", &[format_args!("{}", workers(opt))]));
                     }
                     if ui.add_enabled(own, egui::Button::new(lang::tr("ui.hud.cancel_tasks"))).clicked() { send(Order::Refit(None)); }
                 }
                 egui::ScrollArea::vertical().id_salt(f.id).show(ui, |ui| {
                     for (n, opt) in rows.iter().enumerate() {
-                        if opt.door.is_some() && opt.door == f.gate_closed { continue; }
+                        if f.refit() == Some(n) || opt.door.is_some() && opt.door == f.gate_closed { continue; }
                         let label = resolve_text(&opt.label);
-                        let inputs = opt.materials.iter().map(|&k| w.resources.get(k).display_name.as_str())
-                            .collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
-                        let roles = opt.jobs.iter().filter_map(|key| sh_sim::JobId::by_alias(&w.resources, key))
-                            .map(|j| j.localized_label()).collect::<Vec<_>>().join(lang::tr("ui.common.list_separator"));
-                        let role = if roles.is_empty() { lang::tr("ui.hud.worker") } else { &roles };
-                        let text = if inputs.is_empty() { role.to_owned() } else { lang::trf("ui.hud.we_need_piece_material", &[format_args!("{role}"), format_args!("{inputs}")]) };
-                        if ui.add_enabled(own && f.refit() != Some(n), egui::Button::new(label)).on_hover_text(text).clicked() {
+                        let role = workers(opt);
+                        let text = if opt.materials.is_empty() { role } else {
+                            lang::trf("ui.hud.we_need_piece_material", &[format_args!("{role}"), format_args!("{}", materials(opt))])
+                        };
+                        if ui.add_enabled(own, egui::Button::new(label)).on_hover_text(text).clicked() {
                             send(Order::Refit(Some(n)));
                         }
                     }

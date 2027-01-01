@@ -460,7 +460,8 @@ fn parse_job_def(
                     super::items::equipment_bonuses(vfs, registry, &item["components"]["stonehearth:equipment_piece"])?.0
                 } else { Default::default() };
                 //职业直接引用的装备文件也能声明弹道，不要求它同时登记为库存物品。
-                let projectile = if slot == "mainhand" && roles.iter().any(|r| r == "ranged_combat")
+                let projectile = if slot == "mainhand"
+                    && (roles.iter().any(|r| r == "ranged_combat") || item["entity_data"].get("sh_core:ranged_attack").is_some())
                     && item.pointer("/entity_data/stonehearth:combat:weapon_data/projectile_speed").is_some() {
                     Some(FlightSpec::read(&item, uri)?)
                 } else { None };

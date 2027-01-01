@@ -10,7 +10,7 @@ mod validate;
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Town, Citizens, Build, Place, Harvest, Zone, Crafter, Fight, Multiplayer, Bulletins, Assignments,
-    Furniture, Ladder, Fence, Loot, Cancel, Gather, MineTunnel, MineCustom, Clear, Forage, Hunt,
+    Furniture, Ladder, Fence, Loot, PackFurniture, Uproot, Cancel, Gather, MineTunnel, MineCustom, Clear, Forage, Hunt,
     Stockpile, Farm, Trapping, Pasture, LayGrass, Carpenter, Weaver, Mason, Blacksmith, Cook, Potter,
     Herbalist, Engineer, Geomancer, Alert, Red, Blue, Green, Yellow,
 }

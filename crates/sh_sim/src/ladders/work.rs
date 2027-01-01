@@ -91,12 +91,17 @@ impl GameWorld {
             && self.segment_build_anchored(ladder, segment)
     }
 
-    //只在梯脚和梯顶同层的相邻格施工。拆除时工位不能依赖即将消失的梯子。
-    fn ladder_stand(&self, stand: IVec3, end: IVec3, teardown: bool) -> bool {
-        let delta = (stand - end).abs();
-        delta.y == 0 && delta.x + delta.z <= 1
-            && self.terrain.is_walkable(stand.x, stand.y, stand.z)
-            && (!teardown || self.terrain.walkable_after_teardown(stand, false))
+    //搭梯仍须贴近端点。地板或家具盖住梯脚时，可从旁边够到露出的梯段，落脚处不能依赖梯子。
+    fn ladder_stands(&self, ladder: &StandaloneLadder, from_top: bool) -> impl Iterator<Item = IVec3> + '_ {
+        let end = ladder.work_end(from_top);
+        let raised = ladder.teardown && !from_top && ladder.height > 1;
+        let teardown = ladder.teardown;
+        std::iter::once(end).chain(raised.then_some(end + IVec3::Y * 2))
+            .flat_map(|p| crate::build_scheduler::work_stations(&self.terrain, p))
+            .filter(move |&p| {
+                if teardown { return self.terrain.walkable_after_teardown(p, false); }
+                p.y == end.y && (p - end).length_squared() <= 1
+            })
     }
 
     //整根木梯只预约一次，选取距离工人最近且可到达的一端。
@@ -113,9 +118,8 @@ impl GameWorld {
                 let target = end.as_vec3() + Vec3::splat(0.5);
                 let distance = feet.distance_squared(target);
                 if distance >= nearest || !ladder.teardown && !self.can_add_rung(ladder, segment) { continue; }
-                let goals: Vec<_> = [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
-                    .into_iter().map(|side| end + side)
-                    .filter(|&p| self.ladder_stand(p, end, ladder.teardown) && self.topology.are_connected(start, p))
+                let goals: Vec<_> = self.ladder_stands(ladder, from_top)
+                    .filter(|&p| self.topology.are_connected(start, p))
                     .collect();
                 if !goals.is_empty() {
                     nearest = distance;
@@ -137,13 +141,13 @@ impl GameWorld {
         let Some(idx) = self.standalone_ladders.iter().position(|l| l.id == id && l.reserved_by == Some(who)) else {
             return false;
         };
-        let ladder = &mut self.standalone_ladders[idx];
-        ladder.reserved_by = None;
-        let from_top = stand.y > ladder.base.y;
+        self.standalone_ladders[idx].reserved_by = None;
+        let ladder = &self.standalone_ladders[idx];
+        if ladder.owner != c.work_player() || ladder.teardown != teardown { return false; }
+        let Some(from_top) = [false, true].into_iter().find(|&top| ladder.next_rung(top) == Some(segment)
+            && self.ladder_stands(ladder, top).any(|p| p == stand)) else { return false; };
         let end = ladder.work_end(from_top);
-        if ladder.owner != c.work_player() || ladder.teardown != teardown || ladder.next_rung(from_top) != Some(segment)
-            || !self.ladder_stand(stand, end, teardown) { return false; }
-        if teardown && self.ladder_in_use(&self.standalone_ladders[idx], who) { return false; }
+        if teardown && self.ladder_in_use(ladder, who) { return false; }
 
         let count = self.ladder_batch(worker, self.standalone_ladders[idx].built.len());
         let duration = self.resources.construction_rules().duration;

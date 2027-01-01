@@ -34,7 +34,9 @@ impl PortraitRenderer {
         let view = projection(min, max);
         self.rgba_buf.fill(0);
         self.z_buf.fill(f32::NEG_INFINITY);
-        if !bp.voxels.is_empty() { self.blueprint_faces(&build_template_mesh(bp), view); }
+        if !bp.voxels.is_empty() {
+            self.blueprint_faces(&build_template_mesh(bp, crate::terrain_vision::BuildingVision::Normal), view);
+        }
         for (uri, (entry, instances)) in placements {
             match crate::model_cache::preview_mesh(assets, entry) {
                 Ok(mesh) => {

@@ -3,10 +3,10 @@ use egui::{Align2, Color32, CursorIcon, Rect, RichText, ScrollArea, Sense, Textu
 use sh_assets::{AssetDatabase, i18n::tr};
 use crate::{
     feedback::{ICON, Worker, completed, report::{SITE, agent}, window::web_link},
-    ui_assets::UiTextures, ui_game_skin::{SkinButtonStyle, control_font, drawing_font, skin_button, skin_button_variant},
+    ui_assets::UiTextures, ui_game_skin::{SkinButtonStyle, control_font, skin_button, skin_button_variant},
     ui_hud::skin, ui_shell_kit::paint_parchment_bg,
 };
-use super::{Board, Issue, label, status_color};
+use super::{Board, Issue, Supplement, label, status_color};
 
 const INK: Color32 = Color32::from_rgb(50, 31, 19);
 const RULE: Color32 = Color32::from_rgb(148, 111, 66);
@@ -37,7 +37,8 @@ fn preview(id: u64) -> Result<egui::ColorImage, Box<dyn std::error::Error>> {
 
 impl Board {
     //卷轴页固定标题和网页入口，长描述及附件在中间滚动。
-    pub(super) fn detail(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, paper: Rect) {
+    pub(super) fn detail(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase,
+                         paper: Rect, mine: bool) -> Option<Supplement> {
         let p = ui.painter();
         paint_parchment_bg(p, ui.ctx(), tex, assets, paper);
         p.rect_filled(paper.shrink(2.), 0., Color32::from_rgba_unmultiplied(255, 231, 176, 115));
@@ -56,7 +57,7 @@ impl Board {
                     });
                 });
             }
-            return;
+            return None;
         };
         let head = page.with_max_y(page.top() + 46.);
         skin::picture(ui, tex, assets, ICON, Rect::from_center_size(head.left_center() + vec2(21., 0.), Vec2::splat(42.)));
@@ -67,7 +68,10 @@ impl Board {
         skin::fitted_caption(ui, badge.shrink(3.), Align2::CENTER_CENTER, label(&issue.status), 15., 12., status_color(&issue.status));
 
         let foot = page.with_min_y(page.bottom() - 36.);
-        p.text(foot.left_center(), Align2::LEFT_CENTER, format!("v{}    ·    {}", issue.version, issue.created), drawing_font(16.), INK);
+        let requested = issue.status == "needs_info";
+        let can_send = mine && requested;
+        let stamp = foot.with_max_x(foot.right() - if can_send { 332. } else { 176. });
+        skin::fitted_caption(ui, stamp, Align2::LEFT_CENTER, &format!("v{}  ·  {}", issue.version, issue.created), 16., 12., INK);
         for y in [head.bottom() + 10., foot.top() - 12.] {
             p.hline(page.x_range(), y, egui::Stroke::new(1.0_f32, RULE));
         }
@@ -76,25 +80,40 @@ impl Board {
             let link = skin_button_variant(ui, tex, assets, tr("ui.feedback.view"), action.size(), SkinButtonStyle::Blue);
             web_link(link, format_args!("/#{}", issue.id), &mut self.notice);
         });
+        let mut send = false;
+        if can_send {
+            let area = foot.with_min_x(foot.right() - 321.).with_max_x(action.left() - 8.);
+            skin::region(ui, area, |ui| {
+                send = skin_button_variant(ui, tex, assets, tr("ui.feedback.supplement"),
+                    area.size(), SkinButtonStyle::Green).clicked();
+            });
+        }
         let body = page.with_min_y(head.bottom() + 26.).with_max_y(foot.top() - 26.);
         skin::region(ui, body, |ui| {
             ui.visuals_mut().override_text_color = Some(INK);
             ui.spacing_mut().item_spacing = vec2(8., 14.);
             ScrollArea::vertical().id_salt(("report_detail", issue.id)).auto_shrink([false, false]).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&issue.description).size(18.)).wrap().selectable(true));
+                let description = |ui: &mut Ui| {
+                    ui.add(egui::Label::new(RichText::new(&issue.description).size(18.)).wrap().selectable(true));
+                };
+                if !requested { description(ui); }
                 if !issue.note.is_empty() {
                     egui::Frame::new().fill(Color32::from_white_alpha(55)).inner_margin(12).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 6.;
-                        ui.label(RichText::new(tr("ui.feedback.note")).strong().color(INK));
+                        let title = if requested { "ui.feedback.request" } else { "ui.feedback.note" };
+                        ui.label(RichText::new(tr(title)).strong().color(INK));
                         ui.add(egui::Label::new(&issue.note).wrap().selectable(true));
                     });
                 }
+                if requested { description(ui); }
                 if !issue.files.is_empty() {
                     self.photo.attachments(ui, tex, assets, issue, &mut self.notice);
                 }
             });
         });
+        send.then(|| Supplement { id:issue.id, revision:issue.revision, kind:issue.kind,
+            note:issue.note.clone(), contact:String::new(), original:Default::default() })
     }
 }
 

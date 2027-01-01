@@ -66,14 +66,16 @@ impl Feedback {
                 for (style, size) in [(TextStyle::Body, 16.), (TextStyle::Button, 16.), (TextStyle::Small, 14.)] {
                     ui.style_mut().text_styles.insert(style, FontId::proportional(size));
                 }
-                if let Some(number) = self.issue {
-                    close = self.receipt(ui, tex, assets, number);
+                if let Some((number, appended)) = self.issue {
+                    close = self.receipt(ui, tex, assets, number, appended);
                     return;
                 }
                 let busy = self.upload.is_some() || self.encode.is_some() || self.capture || self.picker.is_some();
                 ui.add_enabled_ui(!busy, |ui| self.tabs(ui, tex, assets));
                 if self.tab != Tab::Form {
-                    self.board.draw(ui, tex, assets, (self.tab == Tab::Mine).then_some(&self.preset.ids));
+                    if let Some(request) = self.board.draw(ui, tex, assets, (self.tab == Tab::Mine).then_some(&self.preset.ids)) {
+                        self.begin_supplement(request);
+                    }
                     return;
                 }
                 ui.add_enabled_ui(!busy, |ui| {
@@ -115,11 +117,19 @@ impl Feedback {
     fn tabs(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
-            for (tab, key) in [(Tab::Form, "ui.feedback.compose"), (Tab::Public, "ui.feedback.board"), (Tab::Mine, "ui.feedback.mine")] {
-                if skin_button(ui, tex, assets, tr(key), vec2(160., 42.), self.tab == tab).clicked() && self.tab != tab {
-                    self.tab = tab;
-                    if tab != Tab::Form {
-                        self.board.refresh((tab == Tab::Mine).then_some(&self.preset.ids), 0);
+            if let Some(s) = &self.supplement {
+                ui.heading(format!("{}  #{}", tr("ui.feedback.supplement"), s.id));
+                if skin_button(ui, tex, assets, tr("ui.feedback.cancel_supplement"), vec2(168., 42.), false).clicked() {
+                    self.cancel_supplement();
+                }
+            } else {
+                for (tab, key) in [(Tab::Form, "ui.feedback.compose"), (Tab::Public, "ui.feedback.board"), (Tab::Mine, "ui.feedback.mine")] {
+                    let text = if tab == Tab::Mine && self.needs_info() { tr("ui.feedback.mine_request") } else { tr(key) };
+                    if skin_button(ui, tex, assets, text, vec2(160., 42.), self.tab == tab).clicked() && self.tab != tab {
+                        self.tab = tab;
+                        if tab != Tab::Form {
+                            self.board.refresh((tab == Tab::Mine).then_some(&self.preset.ids), 0);
+                        }
                     }
                 }
             }
@@ -151,18 +161,20 @@ impl Feedback {
                 };
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if skin_button_variant(ui, tex, assets, tr("ui.feedback.send"), vec2(200., 46.), SkinButtonStyle::Green).clicked()
+                let text = if self.supplement.is_some() { "ui.feedback.send_supplement" } else { "ui.feedback.send" };
+                if skin_button_variant(ui, tex, assets, tr(text), vec2(200., 46.), SkinButtonStyle::Green).clicked()
                     && let Err(e) = self.submit(assets, source) { self.notice = e; }
             });
         });
     }
 
     //回执可以直接跳到对应网页或本机的提交记录。
-    fn receipt(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, number: u64) -> bool {
+    fn receipt(&mut self, ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, number: u64, appended: bool) -> bool {
         let mut done = false;
         ui.vertical_centered(|ui| {
             ui.add_space(10.);
-            ui.heading(format!("{}  #{number}", tr("ui.feedback.sent")));
+            let key = if appended { "ui.feedback.supplement_sent" } else { "ui.feedback.sent" };
+            ui.heading(format!("{}  #{number}", tr(key)));
             let view = skin_button_variant(ui, tex, assets, tr("ui.feedback.view"), vec2(178., 40.), SkinButtonStyle::Blue);
             web_link(view, format_args!("/#{number}"), &mut self.notice);
             ui.horizontal(|ui| {

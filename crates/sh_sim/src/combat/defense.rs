@@ -102,9 +102,9 @@ impl GameWorld {
     //预约与实际开始防御之间，居民可能已离开或进入不能中断的动作。
     fn can_defend(&self, c: &Citizen) -> bool {
         c.golem.is_none() && !self.on_expedition(c) && !self.campaigns.titan.snared(c.id)
-            && !c.buffs.has(crate::buffs::BuffKind::Lightning)
+            && !c.buffs.has(crate::buffs::BuffKind::Lightning) && !c.casting_heal()
             && !matches!(c.task, CitizenTask::Sleep { .. } | CitizenTask::Promoting { .. } | CitizenTask::Panic { .. }
-                | CitizenTask::AwaitExit { .. } | CitizenTask::ClericCare { casting: true, .. })
+                | CitizenTask::AwaitExit { .. })
     }
 
     //每次来袭只选一次动作，中途换装仍需核对资格。

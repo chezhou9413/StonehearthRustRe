@@ -411,6 +411,10 @@ impl RunningState {
         if self.tool != ToolMode::Select { return false; }
         let owner = self.world.viewer;
         match self.selected {
+            None if matches(Command::PackSelected) => {
+                self.map_tool(ToolMode::PackFurniture);
+                return true;
+            }
             Some(crate::ui::SelectedTarget::Hostile(id)) => {
                 let Some(party) = (0..sh_sim::PARTY_COUNT as u8).find(|&p| matches(Command::AttackSelected(p)))
                     else { return false };

@@ -3,7 +3,7 @@ use crate::entity::HaulSource;
 use crate::scheduler::{drop_carried_for, drop_cells};
 use crate::storage::CarriedItem;
 use crate::{CitizenTask, GameWorld, ResourceId};
-use glam::{IVec3, Vec3};
+use glam::{IVec2, IVec3, Vec3};
 
 impl PlacedFurniture {
     //连续自动加工的中间状态不能独立摆放，拆下时回收最终供餐定义指定的空容器。
@@ -43,11 +43,35 @@ impl PlacedFurniture {
 }
 
 impl GameWorld {
+    //家具按落地楼层筛选，植株按采集层筛选，重复框选不会撤销已有任务。
+    pub(crate) fn pack_rect(&mut self, owner: u8, a: IVec2, b: IVec2, floor_y: i32, plants: bool) {
+        if !(0..self.terrain.size_y()).contains(&floor_y) { return; }
+        let (min, max) = (a.min(b), a.max(b));
+        let inside = |cell: IVec3| (min.x..=max.x).contains(&cell.x) && (min.y..=max.y).contains(&cell.z);
+        if plants {
+            let layer = self.harvest_layer(floor_y);
+            for i in 0..self.harvest_nodes.len() {
+                let n = &self.harvest_nodes[i];
+                if inside(n.cell) && layer.contains(&n.cell.y) && self.terrain_explored_for(owner, n.pos) {
+                    self.request_uproot(owner, n.id, None);
+                }
+            }
+        } else {
+            for i in 0..self.furniture.len() {
+                let f = &self.furniture[i];
+                if f.cell.y == floor_y && inside(f.cell) && !f.should_restock && self.can_undeploy(owner, f) {
+                    self.set_undeploy(i, true);
+                }
+            }
+        }
+    }
+
     //收起命令可在取走前随时撤回。使用中的座位、宝箱、旅客床和正在搬迁的家具不能重复预约。
     pub fn can_undeploy(&self, owner: u8, f: &PlacedFurniture) -> bool {
         if !f.built || f.owner != owner || f.treasure.is_some() || f.open_servings(&self.resources) || f.opening_pile() { return false; }
         if f.should_restock { return true; }
         !f.gizmo_in_action() && f.reserved_by.is_none() && f.occupant_citizen.is_none() && !self.traveler_has_bed(f.id)
+            && self.drinks_on(f).next().is_none()
             && !self.device_locked(f) && !self.nest_locked(f.id) && !self.ceremony_monument(f.id) && !self.summoner_locked(f.id) && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
             && !self.furniture.iter().any(|g| !g.built && g.delivery == super::Delivery::Relocating(f.id))
             && self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
@@ -60,6 +84,13 @@ impl GameWorld {
             return false;
         };
         let mark = !self.furniture[idx].should_restock;
+        self.set_undeploy(idx, mark);
+        true
+    }
+
+    //单件和框选共用工位释放、货物转运与撤销预约。
+    fn set_undeploy(&mut self, idx: usize, mark: bool) {
+        let (owner, id) = (self.furniture[idx].owner, self.furniture[idx].id);
         if mark && self.furniture[idx].fishery().is_some() { self.furniture[idx].activity = None; }
         self.furniture[idx].should_restock = mark;
         if mark {
@@ -79,7 +110,6 @@ impl GameWorld {
         if !mark { self.cabinet_opened(idx); }
         self.spatial.layout.furniture += 1;
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
-        true
     }
 
     //挂件拆下后先落到本层支撑面，正下方被占用时沿地面找空位。

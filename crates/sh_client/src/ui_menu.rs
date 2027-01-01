@@ -113,7 +113,7 @@ pub fn draw_command_bar(
                     )
             );
         let badge = match item.command {
-            Command::Panel(ManagementPanel::Citizens) => Some(world.citizens.iter().filter(|c| c.owner == owner).count()),
+            Command::Panel(ManagementPanel::Citizens) => Some(world.immigration_capacity(owner).0),
             Command::Panel(ManagementPanel::Multiplayer) if world.players.len() > 1 => Some(world.online_player_count()),
             Command::Menu(StartSubMenu::Bulletins) if bulletin_total > 0 => Some(bulletin_total),
             Command::Menu(StartSubMenu::Assignments) if assignments > 0 => Some(assignments),
@@ -182,6 +182,7 @@ fn menu_key(settings: &crate::settings::GameSettings, command: Command) -> &str 
     use crate::settings::hotkeys::{Command as Key, GLOBAL, MAP};
     let key = match command {
         Command::Panel(panel) => Key::Panel(panel),
+        Command::Tool(ToolMode::PackFurniture) => Key::PackSelected,
         Command::Tool(tool) => Key::Map(tool),
         Command::Menu(menu) => Key::Menu(menu),
         Command::Extension | Command::Fence => return "",
@@ -248,12 +249,13 @@ fn root_active(command: Command, state: &UiState, tool: ToolMode, world: &GameWo
                         state.show_furniture_panel
                             || matches!(
                                 tool,
-                                ToolMode::PlaceFurniture | ToolMode::BuildLadder
+                                ToolMode::PlaceFurniture | ToolMode::PackFurniture | ToolMode::BuildLadder
                             )
                     }
                     StartSubMenu::Harvest => matches!(
                         tool,
                         ToolMode::Harvest
+                            | ToolMode::Uproot
                             | ToolMode::Forage
                             | ToolMode::Hunt
                             | ToolMode::MineTunnel

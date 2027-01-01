@@ -104,12 +104,12 @@ impl QuestStorage {
         self.items.len() as u32 + self.reserve.iter().map(|(_, _, n)| *n).sum::<u32>()
     }
 
-    //放弃、到期、关闭仓库或主动清空时原样退回物资。
-    fn unload(&mut self, world: &mut GameWorld) {
-        for (_, item) in self.items.drain(..) {
+    //按交付行原样退回实物和账本货物，不动其他行的库存。
+    fn unload(&mut self, world: &mut GameWorld, release: impl Fn(usize) -> bool) {
+        for (_, item) in self.items.extract_if(.., |(row, _)| release(*row)) {
             crate::scheduler::drop_carried_for(world, self.cell, item, Some(self.owner));
         }
-        for (_, key, n) in self.reserve.drain(..) {
+        for (_, key, n) in self.reserve.extract_if(.., |(row, _, _)| release(*row)) {
             world.add_reserve(self.owner, key, n);
         }
     }
@@ -139,7 +139,7 @@ impl GameWorld {
     //卸货后解除任务对这批物资的独占。
     pub(super) fn release_quest_storage(&mut self, id: u32) {
         if let Some(mut depot) = self.campaigns.quest_storage.remove(&id) {
-            depot.unload(self);
+            depot.unload(self, |_| true);
             self.rev_world_state = self.rev_world_state.wrapping_add(1);
         }
     }
@@ -149,7 +149,7 @@ impl GameWorld {
         if self.campaigns.quest_storage.get(&id).is_none_or(|d| d.owner != owner) { return; }
         let mut depot = self.campaigns.quest_storage.remove(&id).unwrap();
         depot.enabled = enabled && !empty;
-        if empty { depot.unload(self); }
+        if empty { depot.unload(self, |_| true); }
         self.campaigns.quest_storage.insert(id, depot);
         self.rev_world_state = self.rev_world_state.wrapping_add(1);
     }
@@ -192,6 +192,19 @@ impl GameWorld {
         self.resources.vanilla.as_ref().is_some_and(|v| v.constants.heatmaps.is_some())
     }
 
+    //归还自带作物的种植箱之前，先让玩家用它种齐同一委托要求的收成。
+    fn needed_planters(&self, requirements: &[super::QuestRequirement], rows: &[super::RequirementProgress]) -> Vec<usize> {
+        let Some(defs) = &self.crops.planters else { return Vec::new() };
+        requirements.iter().enumerate().filter_map(|(i, r)| {
+            let Need::CraftedItem { key, .. } = &r.kind else { return None };
+            let pot = defs.pots.get(key)?;
+            let product = defs.crops[pot.initial?].item;
+            (pot.harvest && requirements.iter().zip(rows).any(|(other, row)| {
+                !row.met && matches!(&other.kind, Need::CraftedItem { key, .. } if self.resources.find(key) == Some(product))
+            })).then_some(i)
+        }).collect()
+    }
+
     //逐仓从未被占用的本城库存补货，同一拍的其他委托只能看到余货。
     pub(super) fn step_quest_storage(&mut self) {
         if self.campaigns.quest_storage.is_empty() || self.tick_count % 9 != 0 { return; }
@@ -212,12 +225,17 @@ impl GameWorld {
             if !enabled || !self.players.iter().any(|p| p.player_id == owner && p.online) { continue; }
             //各行已备齐时无需再遍历全城库存和所有物品定义。
             let depot = &self.campaigns.quest_storage[&id];
-            if let QuestObjective::Deliver { requirements, .. } = &self.campaigns.active_quests[index].objective
-                && requirements.iter().enumerate().all(|(row, r)| r.keep_items ||
+            let quest = &self.campaigns.active_quests[index];
+            let QuestObjective::Deliver { requirements, .. } = &quest.objective else { continue };
+            if requirements.iter().enumerate().all(|(row, r)| r.keep_items ||
                     r.kind.delivery_units().is_none_or(|n| depot.count(row) >= n)) { continue; }
-            let plan = self.plan_delivery(owner, &self.campaigns.active_quests[index]);
-            if plan.items.is_empty() && plan.reserve.is_empty() { continue; }
+            let mut plan = self.plan_delivery(owner, quest);
+            let held = self.needed_planters(requirements, &plan.rows);
+            plan.items.retain(|(row, _, _)| !held.contains(row));
+            plan.reserve.retain(|(row, _, _)| !held.contains(row));
+            if plan.items.is_empty() && plan.reserve.is_empty() && held.iter().all(|&row| depot.count(row) == 0) { continue; }
             let mut depot = self.campaigns.quest_storage.remove(&id).unwrap();
+            if !held.is_empty() { depot.unload(self, |row| held.contains(&row)); }
             for (row, kind, n) in plan.items {
                 for _ in 0..n {
                     let Some(item) = self.take_owned_item(owner, kind) else { break };

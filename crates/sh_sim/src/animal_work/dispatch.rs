@@ -130,10 +130,11 @@ pub(super) fn feed(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool 
     false
 }
 
-//牧场工作按喂食与屠宰、寻回、剪毛与补栏三档参与居民派工。
+//送料单独参与派工，避免提高饥饿牲畜的优先级时连带提前屠宰。
 #[derive(Clone, Copy)]
 pub(crate) enum HerdWork {
-    FeedAndButcher,
+    Feed,
+    Butcher,
     ReturnStrays,
     ShearAndStock,
 }
@@ -142,8 +143,8 @@ pub(crate) enum HerdWork {
 pub(crate) fn dispatch(world: &mut GameWorld, i: usize, kind: HerdWork, budget: &mut usize) -> bool {
     if world.citizens[i].carrying.is_some() || world.citizens[i].carrying_reserve.is_some() { return false; }
     match kind {
-        HerdWork::FeedAndButcher => feed(world, i, budget)
-            || visit_stock(world, i, budget, |a, r| (a.slaughter_marked && !a.malnourished(r)).then_some(Action::Butcher(a.id))),
+        HerdWork::Feed => feed(world, i, budget),
+        HerdWork::Butcher => visit_stock(world, i, budget, |a, r| (a.slaughter_marked && !a.malnourished(r)).then_some(Action::Butcher(a.id))),
         HerdWork::ReturnStrays => world.town(world.citizens[i].work_player()).preferences.default_pasture_collect_strays
             && visit_stock(world, i, budget, |a, _| a.stray.then_some(Action::Approach(a.id))),
         HerdWork::ShearAndStock => visit_stock(world, i, budget, |a, r| a.wool_ready(r).then_some(Action::Shear(a.id)))

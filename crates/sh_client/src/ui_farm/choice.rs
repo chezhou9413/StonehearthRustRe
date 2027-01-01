@@ -9,7 +9,7 @@ use crate::ui_game_skin::{control_font, selection_frame};
 use crate::ui_hud::skin;
 
 //单行选择项的排版与交互参数。
-pub(super) struct ChoiceRow<'a> {
+pub(crate) struct ChoiceRow<'a> {
     pub id: egui::Id,
     pub scrolled: bool,
     pub classic: bool,
@@ -24,7 +24,7 @@ pub(super) struct ChoiceRow<'a> {
 }
 
 //绘制农田作物、牧场畜种或猎场目标行，支持长名/锁定原因自动换行、选中高亮和一次性定位。
-pub(super) fn draw_choice_row(
+pub(crate) fn draw_choice_row(
     ui: &mut Ui,
     texture: impl FnOnce() -> Option<egui::TextureHandle>,
     row: ChoiceRow<'_>,

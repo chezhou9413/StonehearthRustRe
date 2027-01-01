@@ -39,6 +39,13 @@ pub struct Irrigation {
     pub flooded: u16,
 }
 
+impl Irrigation {
+    //只有积水比旱地和沟灌都适宜的作物才按水田作物处理。
+    pub fn prefers_flooding(&self) -> bool {
+        self.flooded > self.irrigated.max(self.dry)
+    }
+}
+
 //设备归属由声明它的包决定，即使该家具来自其他包也能区分操作权限。
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Catalog {

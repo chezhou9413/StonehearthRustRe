@@ -4,6 +4,7 @@ use sh_assets::{AssetDatabase, building_template::CompiledBlueprint};
 use sh_sim::{GameWorld, TemplateFootprint, VoxelRayHit};
 
 use super::{RunningState, blueprints::{self, Submission}};
+use crate::terrain_vision::BuildingVision;
 use crate::{audio::SfxKind, renderer::{GpuMesh, TemplateGhost}, ui::{ScreenState, ToolMode}};
 
 //鼠标未跨格时也要留意其他玩家改图、搬家、划区或撤销工地。
@@ -32,7 +33,7 @@ impl Target {
 
 //保留上一次可放置的表面格，转向时重新计算它在局部坐标中的偏移。
 pub(super) struct TemplatePreview {
-    key: (bool, usize, i32, bool),
+    key: (bool, usize, i32, bool, BuildingVision),
     bp: CompiledBlueprint,
     footprint: Result<TemplateFootprint, &'static str>,
     mesh: Option<GpuMesh>,
@@ -52,7 +53,9 @@ impl TemplatePreview {
 
     //渲染与提交共用同一个落点，包含贴边移动后的偏移。
     pub(super) fn drawing(&self) -> Option<TemplateGhost<'_>> {
-        Some(TemplateGhost { bp: &self.bp, mesh: self.mesh.as_ref(), origin: self.origin?, valid: self.valid })
+        let flat = self.has_foundation() && self.key.4 == BuildingVision::Flat;
+        Some(TemplateGhost { bp: &self.bp, fixtures: if flat { &[] } else { &self.bp.fixtures },
+            mesh: self.mesh.as_ref(), origin: self.origin?, valid: self.valid })
     }
 
     //壁挂件只向墙面贴合，水平模板从上一次有效位置沿主轴回找。
@@ -97,7 +100,7 @@ pub(super) fn update_preview(state: &mut RunningState, assets: &AssetDatabase) {
         return;
     };
     let skip = state.ui_state.skip_template_conflicts && !raw.meta.fixture_conflicts.is_empty();
-    let key = (custom, index, state.ui_state.placement_rot_steps.rem_euclid(4), skip);
+    let key = (custom, index, state.ui_state.placement_rot_steps.rem_euclid(4), skip, state.ui_state.vision.building);
     if state.template_preview.as_ref().is_none_or(|p| p.key != key) {
         let mut bp = raw.rotated(key.2, &assets.resources);
         //旋转保留原图配件顺序，预览、占地和提交使用同一份过滤后的副本。
@@ -112,7 +115,7 @@ pub(super) fn update_preview(state: &mut RunningState, assets: &AssetDatabase) {
         }
         let wall_only = !bp.fixtures.is_empty() && bp.voxels.is_empty() && bp.fixtures.iter().all(|f| f.wall_mounted);
         let mesh = (!bp.voxels.is_empty()).then(||
-            GpuMesh::upload(&state.renderer.device, &crate::mesh::build_template_mesh(&bp), "template_preview"));
+            GpuMesh::upload(&state.renderer.device, &crate::mesh::build_template_mesh(&bp, key.4), "template_preview"));
         let last_surface = state.template_preview.as_ref().filter(|p| (p.key.0, p.key.1) == (custom, index))
             .and_then(|p| p.last_surface);
         state.template_preview = Some(TemplatePreview {

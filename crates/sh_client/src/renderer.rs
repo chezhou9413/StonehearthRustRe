@@ -61,6 +61,7 @@ pub enum CampPreview {
 //模板中的结构与配件分开绘制，仅含配件的蓝图没有结构网格。
 pub struct TemplateGhost<'a> {
     pub bp: &'a sh_assets::building_template::CompiledBlueprint,
+    pub fixtures: &'a [sh_assets::building_template::BlueprintFixture],
     pub mesh: Option<&'a GpuMesh>,
     pub origin: IVec3,
     pub valid: bool,
@@ -1107,7 +1108,7 @@ impl VulkanRenderer {
             if let Some(mesh) = template.mesh {
                 blueprint = Some((mesh, Mat4::from_translation(template.origin.as_vec3()), tint));
             }
-            for fx in &template.bp.fixtures {
+            for fx in template.fixtures {
                 let pos = (template.origin + fx.local_pos).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                 if let Some(mesh) = models.entity_mesh(&fx.uri) {
                     let mat = planned_transform(&fx.uri, pos, (fx.rotation_deg as f32).to_radians());

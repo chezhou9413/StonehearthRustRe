@@ -256,7 +256,7 @@ impl VulkanRenderer {
             for (uri, _) in &p.variants { if !request(models, uri) { break; } }
         }
         if let Some(t) = template {
-            for fx in &t.bp.fixtures {
+            for fx in t.fixtures {
                 if !request(models, &fx.uri) { break; }
             }
         }
@@ -415,7 +415,7 @@ impl MovingObjects {
                 .map(|pose| (CreatureRef::Removed(i), m, pose))
         });
         for (slot, m, pose) in active_hostiles.chain(removed_hostiles) {
-            if !world.hostile_in_view(m) { continue; }
+            if !world.hostile_on_map(m) { continue; }
             if m.kind.is_tentacle() && world.campaigns.titan.tentacles.iter().any(|t| t.unit == m.id) { continue; }
             if m.kind != sh_sim::MonsterKind::TitanGary && !cut.entity_visible(pose.pos.floor().as_ivec3()) { continue; }
             let radius = if m.kind == sh_sim::MonsterKind::TitanGary { 120.0 } else if m.kind.is_boss() { 5.0 } else { 2.5 };

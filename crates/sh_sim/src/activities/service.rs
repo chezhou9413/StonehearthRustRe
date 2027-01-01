@@ -1,3 +1,4 @@
+use glam::IVec3;
 use crate::{CitizenTask, GameWorld, PlacedFurniture, ResourceCatalog, ResourceId, storage::{FoodState, ItemQuality}};
 use super::{Activity, TICKS_PER_HOUR};
 
@@ -22,6 +23,30 @@ impl PlacedFurniture {
 }
 
 impl GameWorld {
+    //只有可自动分杯的单格饮具能摆上桌，桶和其他大型供饮设施仍需地面支撑。
+    pub fn tabletop_drink(&self, uri: &str) -> bool {
+        self.resources.activities.service.get(uri).is_some_and(|s| s.cup.is_some())
+            && self.resources.find(uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
+                .is_some_and(|s| s.footprint.x == 1 && s.footprint.z == 1)
+    }
+
+    //鼠标拾取和房主安装校验都只接受稳固且尚未安排搬走的桌面。
+    pub fn serving_table(&self, surface: IVec3) -> Option<&PlacedFurniture> {
+        self.furniture.iter().find(|f| f.built && !f.should_restock && f.cell.y <= surface.y
+            && f.shape(&self.resources).is_some_and(|s| s.is_table)
+            && f.covers_cell(&self.resources, surface) && !f.covers_cell(&self.resources, surface + IVec3::Y)
+            && !self.fixture_relocating(f.id) && !self.dismantling_fixture(f))
+    }
+
+    //包括已下单但尚未送到的饮具，移走饮具后才可搬动或收起桌子。
+    pub(crate) fn drinks_on<'a>(&'a self, table: &'a PlacedFurniture) -> impl Iterator<Item = u32> + 'a {
+        let items = if table.built && table.shape(&self.resources).is_some_and(|s| s.is_table) {
+            &self.furniture[..]
+        } else { &[] };
+        items.iter().filter(move |f| f.cell.y > table.cell.y && self.tabletop_drink(&f.uri)
+            && table.covers_cell(&self.resources, f.cell - IVec3::Y)).map(|f| f.id)
+    }
+
     //按配置初始化供餐，检查过期和耗尽。搬迁中保留余量和期限。
     pub(crate) fn step_servings(&mut self) {
         if self.resources.activities.service.is_empty() || !self.tick_count.is_multiple_of(TICKS_PER_HOUR / 6) { return; }

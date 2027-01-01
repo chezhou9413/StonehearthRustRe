@@ -55,7 +55,7 @@ impl GameWorld {
             let f = &self.furniture[i];
             if f.owner != p.owner || f.should_restock || f.reserved_by.is_some()
                 || !p.contains(f.cell.with_y(p.center.y)) || self.dismantling_fixture(f)
-                || f.cell.y > p.center.y && self.terrain.fixture_support_at(f.cell - IVec3::Y) { continue; }
+                || f.cell.y > p.center.y + 1 && self.terrain.fixture_support_at(f.cell - IVec3::Y) { continue; }
             let Some(spec) = f.shape(&self.resources) else { continue };
             let Some(bed) = &spec.pasture_bed else { continue };
             let rotate = spec.work_cell_transform(f.yaw);

@@ -37,7 +37,7 @@ fn visible_cells(ui: &mut Ui, count: usize) -> impl Iterator<Item = (usize, Rect
 //筛选和总量固定显示。滚动只影响物品格，单次汇总本城库存并支持定位货源。
 pub(super) fn draw(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, world: &GameWorld, state: &mut UiState,
-    owner: u8, actions: &mut UiActions,
+    owner: u8, actions: &mut UiActions, favorites: &mut std::collections::BTreeSet<String>,
 ) {
     let area = ui.available_rect_before_wrap();
     let avail_w = area.width().max(1.0);
@@ -66,7 +66,7 @@ pub(super) fn draw(
     let filter = state.town_inv_filter;
     let food_sort = filter == 3 && sort_expiring;
     let lines = world.inventory_lines(owner);
-    let mut groups = [Vec::new(), Vec::new()];
+    let mut groups = [Vec::new(), Vec::new(), Vec::new()];
     for (&(id, quality), stock) in &lines {
         let def = world.resources.get(id);
         let placeable = def.meta.furniture.is_some();
@@ -74,7 +74,8 @@ pub(super) fn draw(
             || filter == 3 && def.meta.food.is_none() || filter == 4 && def.meta.equipment.is_none()
             || !q.is_empty() && !def.display_name.to_lowercase().contains(&q) && !def.key.to_lowercase().contains(&q)
         { continue; }
-        groups[usize::from(placeable)].push((id, quality, stock));
+        let group = if favorites.contains(&def.uri) { 0 } else if placeable { 2 } else { 1 };
+        groups[group].push((id, quality, stock));
     }
     skin::region(ui, body, |ui| {
         let inner_w = ui.available_width().max(1.0);
@@ -88,16 +89,19 @@ pub(super) fn draw(
             ui.set_max_width(ui.available_width());
             ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
             let mut any = false;
-            for (placeable, mut entries) in [false, true].into_iter().zip(groups) {
+            let titles = ["ui.hud.stock_favorites", "ui.hud.material", "ui.hud.s_finished_product"];
+            for (title, mut entries) in titles.into_iter().zip(groups) {
                 if entries.is_empty() { continue; }
                 if food_sort {
                     entries.sort_unstable_by_key(|&(id, quality, stock)| (stock.expires_first.unwrap_or(u64::MAX), id, quality));
                 }
                 any = true;
-                ui.strong(if placeable { lang::tr("ui.hud.s_finished_product") } else { lang::tr("ui.hud.material") });
-                ui.scope(|ui| {
+                egui::CollapsingHeader::new(egui::RichText::new(lang::tr(title)).strong())
+                    .id_salt(("town_stock", title)).default_open(true).show_unindented(ui, |ui| {
                     for (i, r) in visible_cells(ui, entries.len()) {
                         let (id, quality, stock) = entries[i];
+                        let def = world.resources.get(id);
+                        let placeable = def.meta.furniture.is_some();
                         let seed = stock.physical_available > 0 && world.can_use_seed(owner, id);
                         let scroll = stock.physical_available > 0 && world.resources.encounters.scrolls.contains_key(&id);
                         let tonic = world.resources.tonics().find(id).filter(|_| stock.physical_available > 0);
@@ -106,7 +110,6 @@ pub(super) fn draw(
                         let interactive = seed || scroll || tonic.is_some() || can_place || can_locate;
                         let sense = if interactive { Sense::click() } else { Sense::hover() };
                         let mut response = ui.interact(r, base_id.with(("inv_item", owner, id, quality)), sense);
-                        let def = world.resources.get(id);
                         skin::border(ui, tex, assets, "stonehearth/ui/root/css/images/gui/well2.png", r, [7.0, 11.0, 7.0, 14.0]);
                         if response.hovered() { ui.painter().rect_filled(r.shrink(4.0), 0.0, Color32::from_white_alpha(38)); }
                         let tint = if placeable && !can_place && !seed { Color32::from_gray(150) } else { Color32::WHITE };
@@ -125,6 +128,22 @@ pub(super) fn draw(
                             skin::caption(ui, r.shrink(4.0), Align2::RIGHT_BOTTOM, &stock.count.to_string(), 16.0, Color32::WHITE);
                         }
 
+                        let starred = favorites.contains(&def.uri);
+                        if starred || ui.rect_contains_pointer(r) {
+                            let center = r.left_bottom() + vec2(14.0, -14.0);
+                            let button = ui.interact(Rect::from_center_size(center, Vec2::splat(25.0)),
+                                response.id.with("star"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(lang::tr(if starred { "ui.hud.stock_unstar" } else { "ui.hud.stock_star" }));
+                            ui.painter().circle_filled(center, 11.0, Color32::from_black_alpha(190));
+                            let color = if starred || button.hovered() { GOLD } else { Color32::LIGHT_GRAY };
+                            ui.painter().text(center, Align2::CENTER_CENTER, "★", egui::FontId::proportional(16.0), color);
+                            if button.clicked() {
+                                if !favorites.remove(&def.uri) { favorites.insert(def.uri.clone()); }
+                                actions.save_settings = true;
+                                actions.small_click = true;
+                            }
+                            if button.hovered() || button.clicked() { continue; }
+                        }
                         let primary = response.clicked();
                         let secondary = response.secondary_clicked();
                         if !response.hovered() && !primary && !secondary { continue; }

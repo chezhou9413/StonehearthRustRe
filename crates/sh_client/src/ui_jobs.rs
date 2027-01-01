@@ -4,6 +4,7 @@ mod promotion;
 mod warrant;
 pub use promotion::draw_promotion_tree_modal;
 mod roster;
+mod golems;
 pub(crate) use roster::personal_orders;
 
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2};
@@ -57,6 +58,7 @@ pub fn draw_original_citizens_window(
         WindowPosition::CenteredDrag,
         &mut open,
         |ui, tex| {
+            if !teach && golems::draw(ui, tex, assets, world, owner, selected, state, actions) { return; }
             let body = ui.available_rect_before_wrap();
             let info = Rect::from_min_size(body.min, egui::vec2(252.0, body.height()));
             let table = Rect::from_min_max(info.right_top() + egui::vec2(10.0, 0.0), body.max);

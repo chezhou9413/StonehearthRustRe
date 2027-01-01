@@ -232,9 +232,16 @@ pub fn build_site_mesh(site: &ConstructionSite, hidden: &std::collections::HashS
     build_colored_voxel_mesh(&cells, rows)
 }
 
-//模板的完整外表面只在选中模板或旋转时上传，移动光标只改变实例位置。
-pub fn build_template_mesh(bp: &sh_assets::building_template::CompiledBlueprint) -> MeshData {
-    let cells: Vec<_> = bp.voxels.iter().map(|v| (v.local, v.color)).collect();
+//平面预览只画底层，便于对齐地基。剖视只去掉屋面，整栋的碰撞校验和下单仍使用原图。
+pub fn build_template_mesh(bp: &sh_assets::building_template::CompiledBlueprint, view: crate::terrain_vision::BuildingVision) -> MeshData {
+    use crate::terrain_vision::BuildingVision;
+    use sh_assets::building_template::BuildVoxelKind;
+    let bottom = bp.voxels.iter().map(|v| v.local.y).min();
+    let hide_roof = view == BuildingVision::Xray && bp.voxels.iter().any(|v| v.kind != BuildVoxelKind::Roof);
+    let cells: Vec<_> = bp.voxels.iter().filter(|v| {
+        if view == BuildingVision::Flat { Some(v.local.y) == bottom }
+        else { !hide_roof || v.kind != BuildVoxelKind::Roof }
+    }).map(|v| (v.local, v.color)).collect();
     build_colored_voxel_mesh(&cells, ..)
 }
 

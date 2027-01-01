@@ -54,14 +54,19 @@ impl Citizen {
         Some((amount * scale).min(missing).max(0.0))
     }
 
+    //只保护已起手的战场和床旁法术，赶路时仍可改派。
+    pub(crate) fn casting_heal(&self) -> bool {
+        self.anim_state == AnimState::ClericCast && matches!(self.task,
+            CitizenTask::ClericCare { casting: true, .. } | CitizenTask::HealPatient { magic: true, .. })
+    }
+
     //救援与包扎进度按实际任务剩余量计算，移动时不播放进度。
     pub fn care_progress(&self, world: &GameWorld) -> Option<f32> {
         if self.picking_supply() && matches!(self.task, CitizenTask::HealPatient { .. }) {
             return Some(self.anim_time / crate::work_supplies::TRANSFER_TIME);
         }
         if !self.path.is_empty() { return None; }
-        if matches!(self.task, CitizenTask::ClericCare { casting: true, .. } | CitizenTask::HealPatient { magic: true, .. })
-            && self.anim_state == AnimState::ClericCast {
+        if self.casting_heal() {
             let active = world.resources.vanilla.as_ref()?.constants.cleric_spell.active;
             return (self.anim_time < active).then_some((self.anim_time / active).clamp(0.0, 1.0));
         }

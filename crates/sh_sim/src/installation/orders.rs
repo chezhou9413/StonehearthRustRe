@@ -170,6 +170,9 @@ impl GameWorld {
         if self.resources.get(rid).meta.open_loot { return Err(PlacementError::Unavailable); }
         let spec = self.resources.get(rid).meta.furniture.as_ref().ok_or(PlacementError::Unavailable)?;
         if !instant && spec.hide_placement_ui { return Err(PlacementError::Unavailable); }
+        if self.tabletop_drink(&uri) && self.serving_table(cell - IVec3::Y).is_some_and(|t| t.owner != owner) {
+            return Err(PlacementError::InvalidLocation);
+        }
         let blocks = spec.blocks_walk;
         if instant {
             if selected.is_some() || (owner != 0 && !self.mp_settings.game_speed_anarchy) {
@@ -203,7 +206,7 @@ impl GameWorld {
         }
         if let Some(error) = self.placement_limit(owner, rid) { return Err(error); }
         if let Some(StockSelection::Craft { job_idx, recipe }) = selected {
-            if spec.build_on_site || !self.ace_enabled() { return Err(PlacementError::Unavailable); }
+            if spec.build_on_site || (spec.fence.is_none() && !self.ace_enabled()) { return Err(PlacementError::Unavailable); }
             if !self.installation_cell_allowed(rid, cell, yaw, None, None) {
                 return Err(PlacementError::InvalidLocation);
             }

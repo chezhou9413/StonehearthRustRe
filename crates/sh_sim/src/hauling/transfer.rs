@@ -46,22 +46,22 @@ fn in_delivery_reach(world: &GameWorld, i: usize, slot: usize) -> bool {
 fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Option<(Vec3, Vec<IVec3>)> {
     let c = &world.citizens[i];
     let owner = c.work_player();
-    let input = if is_container_slot(slot) {
+    let destination = if is_container_slot(slot) {
         let f = world.furniture.get(decode_container_idx(slot))?;
         let st = f.storage.as_ref()?;
         if f.owner != owner || st.is_output_box { return None; }
         if !matches!(source, HaulSource::Ground(_)) && f.id == source.id() { return None; }
-        st.is_input_bin
+        super::Destination::of(st)
     } else {
         let s = world.stockpile_slots.get(slot)?;
         if !world.stockpile_zones.iter().any(|z| z.id == s.zone_id && z.owner == owner) { return None; }
-        false
+        super::Destination::Storage
     };
     let (kind, pos, goals) = match source {
         HaulSource::Ground(id) => {
             let d = world.dropped_items.by_id(id).filter(|d| d.reserved_by == Some(c.id))?;
             if world.haul_owner(d) != Some(owner) || d.food.expired(world.tick_count)
-                || !input && d.stored_slot.is_some_and(|s| world.stockpile_accepts(world.stockpile_slots[s].zone_id, d.kind)) {
+                || destination == super::Destination::Storage && d.stored_slot.is_some_and(|s| world.stockpile_accepts(world.stockpile_slots[s].zone_id, d.kind)) {
                 return None;
             }
             (d.kind, d.pos, adjacent_or_self_cells(&world.terrain, d.cell))
@@ -76,9 +76,7 @@ fn pickup(world: &GameWorld, i: usize, source: HaulSource, slot: usize) -> Optio
             let f = world.furniture.iter().find(|f| f.id == id && f.owner == owner && f.built && !f.should_restock)?;
             if world.dismantling_fixture(f) || world.fixture_relocating(id) { return None; }
             let st = f.storage.as_ref()?;
-            let input_only = super::restock_source(world.public_cabinet(f), st.is_output_box, st.is_input_bin,
-                st.accepts(kind, &world.resources))?;
-            if input_only && !input { return None; }
+            if super::restock_source(world.public_cabinet(f), st, st.accepts(kind, &world.resources))? > destination { return None; }
             let meta = &world.resources.get(kind).meta;
             if !st.items.iter().any(|it| it.resource_id() == kind && it.stacks_left > 0 && it.quality == quality
                 && it.build_voxels == voxels && !it.food.expired(world.tick_count)

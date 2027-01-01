@@ -932,7 +932,7 @@ pub(crate) fn fixed_support(terrain: &VoxelWorld, cell: IVec3, kind: BuildVoxelK
 }
 
 //先枚举能站立并且锤路畅通的工作面，断开的楼层也能据此找到接梯位置。
-fn work_stations(terrain: &VoxelWorld, target: IVec3) -> impl Iterator<Item = IVec3> + '_ {
+pub(crate) fn work_stations(terrain: &VoxelWorld, target: IVec3) -> impl Iterator<Item = IVec3> + '_ {
     hammer::stands(target, hammer::TOOL).filter(move |&p| terrain.is_walkable(p.x, p.y, p.z) && hammer_path(terrain, p, target))
 }
 

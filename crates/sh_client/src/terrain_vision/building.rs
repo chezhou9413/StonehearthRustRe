@@ -13,8 +13,9 @@ impl BuildingVision {
     pub(crate) fn visible(self, camera: IVec2, cell: IVec3, kind: BuildVoxelKind, wall: WallView) -> bool {
         match (self, kind) {
             (Self::Normal, _) => true,
+            //独立墙块和墙上装饰也可能标为各自构件的底层，平面视图只保留楼面和通道。
+            (Self::Flat, _) => matches!(kind, BuildVoxelKind::Floor | BuildVoxelKind::Road | BuildVoxelKind::Stairs),
             (_, BuildVoxelKind::Roof) => false,
-            (Self::Flat, BuildVoxelKind::Wall | BuildVoxelKind::Column) => wall.base,
             (Self::Xray, BuildVoxelKind::Wall | BuildVoxelKind::Column) => {
                 let [nx, nz] = wall.normal;
                 let delta = camera - IVec2::new(cell.x, cell.z);

@@ -160,7 +160,7 @@ pub(super) fn install(state: &mut RunningState, assets: &mut AssetDatabase, load
     state.map_cache = Default::default();
     state.ui_state.settlement_pinned = false;
     *assets = db;
-    state.audio.reload_work_sounds(assets);
+    state.audio.reload_sounds(assets);
     state.renderer.activity_overlays = activity_overlays;
     state.models = models;
     state.particles = particles;

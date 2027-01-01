@@ -20,6 +20,19 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 局内按 **F8** 可附上无界面的场景截图，主菜单和 Esc 菜单也有反馈入口。填写描述及 QQ 号或邮箱，检查图片、视频后提交。在「我的反馈」中查看处理状态和开发者备注。公开内容和私有诊断材料的范围见[反馈说明](docs/Install-zh-CN.md#问题反馈)。
 
+### 试玩版 0.1.30 · 批量收起与移栽、工坊分工和库存收藏
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-win64-Setup.exe) · [七模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip)
+
+- 在「放置」里框选同层家具收回仓库，未选中物品时也可按 **Shift+U**。用「采集与挖掘 → 框选移栽」可整株搬回植物。
+- 放置蓝图时按 **V** 可隐藏屋顶或只看底层。开工时先按品质抵扣可用家具，山体施工从上往下逐层开挖。
+- 工坊配方用绿勾标出可立即制作的项目。点击分类旁的工匠头像分配工作，右键材料格选择首选原料。
+- 拖动城镇窗口右下角调整大小，点击库存物品的星标收藏。居民窗口增加魔像名册，底栏居民数不再计入魔像。
+- 修正地毯挡路、稻田积水后无法播种、畜舍投喂和工作台补柴问题，处理界面贴图资源耗尽及魔像动作计时引起的闪退。
+- 反馈标为「证据不足」时，可从「我的反馈」补充说明和附件。提交后原编号自动回到「未审阅」。
+
+**联机协议已升至 52，房主、客户端和独立服务端请一起更新。** 七模组整合包与 0.1.29 相同，已有该包的玩家只需更新程序。升级前请备份整个 `saves` 文件夹。存档格式仍为 15，0.1.28 创建的城镇可能出现地形错位。
+
 ### 试玩版 0.1.29 · 恢复原版地形生成，加入轨道战备模组
 
 [Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-win64-Setup.exe) · [七模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.29/StonehearthRustRe-0.1.29-7Mods-DragonRider-Orbital-win64.zip)

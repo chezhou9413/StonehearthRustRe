@@ -60,7 +60,7 @@ pub fn draw_original_unit_frame(
     world: &GameWorld,
     owner: u8,
     target: SelectedTarget,
-    settings: &crate::settings::GameSettings,
+    settings: &mut crate::settings::GameSettings,
     actions: &mut UiActions,
 ) {
     let mut quality = sh_sim::storage::ItemQuality::Normal;
@@ -251,7 +251,7 @@ pub fn draw_original_unit_frame(
             )
         }
         SelectedTarget::Hostile(id) => {
-            let Some(m) = world.hostiles.by_id(id).filter(|h| h.hp > 0.0 && world.hostile_in_view(h)) else {
+            let Some(m) = world.hostiles.by_id(id).filter(|h| h.hp > 0.0 && world.hostile_on_map(h)) else {
                 return;
             };
             let mut camp_info = m
@@ -707,7 +707,8 @@ pub fn draw_original_unit_frame(
                 && rule.kind != sh_assets::fixtures::ExtensionKind::Pipe {
                 extensions::draw(ctx, tex, assets, world, b, owner, rule, actions);
             } else if b.built && let Some(defs) = &world.crops.planters && let Some(pot) = defs.pots.get(&b.uri) {
-                planters::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, defs, pot, actions);
+                planters::draw(ctx, tex, assets, world, b, !remote && b.owner == owner, defs, pot,
+                    &mut settings.classic_planter, actions);
             } else if !remote && b.built && !is_bed && let Some(st) = &b.storage
                 && st.fuel.as_ref().is_none_or(|bin| world.resources.fuel_filters.contains_key(&bin.station)) {
                 stockpile::draw_window(ctx, tex, assets, state, world, owner, stockpile::Store::Box(b, st), actions);

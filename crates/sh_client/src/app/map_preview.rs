@@ -45,7 +45,7 @@ impl RunningState {
             marks.door_facing(p.as_vec3() + lo, p.as_vec3() + hi, f.rotation_deg, false);
         };
         if self.tool == ToolMode::PlaceTemplate && let Some(t) = self.template_preview.as_ref().and_then(|p| p.drawing()) {
-            for f in &t.bp.fixtures { mark_door(marks, f, t.origin); }
+            for f in t.fixtures { mark_door(marks, f, t.origin); }
             return;
         }
         if !self.ui_state.editing_draft(self.tool, self.selected) { return; }
@@ -373,6 +373,8 @@ impl RunningState {
             | ToolMode::Hunt
             | ToolMode::ClearItem
             | ToolMode::LootItem
+            | ToolMode::PackFurniture
+            | ToolMode::Uproot
             | ToolMode::Cancel
             | ToolMode::BuildCustomRoom
             | ToolMode::BuildCustomWall
@@ -389,7 +391,7 @@ impl RunningState {
                     ToolMode::Cancel => [180, 180, 180],
                     _ => [82, 193, 255],
                 };
-                if self.tool == ToolMode::Harvest && self.drag_start_cell.is_some() {
+                if matches!(self.tool, ToolMode::Harvest | ToolMode::Uproot) && self.drag_start_cell.is_some() {
                     let layer = self.world.harvest_layer(area.min.y + 1);
                     let top = (layer.end - 1).min(clip.unwrap_or(i32::MAX));
                     if top >= layer.start {

@@ -160,7 +160,7 @@ pub(super) fn draw(
                     let batches = super::supplies::batches(view, rec, page, source);
                     let title = lang::trf("ui.workshop.batch_inputs", &[format_args!("{batches}")]);
                     ui.label(RichText::new(title).size(19.0).color(INK));
-                    target = ingredients(ui, tex, assets, view, rec, page, source, batches);
+                    target = ingredients(ui, tex, assets, view, rec, page, source, batches, actions);
                     if let Some(issue) = view.world.workshop_pickup_issue(rec, batch.or(source), view.sources)
                         && let Some(link) = pickup::notice(ui, &issue) {
                         target = Some(link);
@@ -187,7 +187,7 @@ pub(super) fn draw(
 //按剩余批数列出用量，整张订单已领取、已预订的原料只抵扣一次。
 fn ingredients(
     ui: &mut Ui, tex: &mut UiTextures, assets: &AssetDatabase, view: &RecipeView<'_>, rec: &ResolvedRecipe,
-    page: &WorkshopPage, source: Option<&CraftOrder>, batches: u32,
+    page: &WorkshopPage, source: Option<&CraftOrder>, batches: u32, actions: &mut crate::ui::UiActions,
 ) -> Option<RequirementLink> {
     let missing = view.world.batch_shortages(view.owner, &rec.ingredients, source, view.stock, batches);
     let immediate = view.world.batch_shortages(view.owner, &rec.ingredients, source, &view.sources.totals, batches);
@@ -211,7 +211,7 @@ fn ingredients(
                 else if immediate[index] > 0 { waiting } else { Color32::from_rgb(3, 98, 3) };
             let choices = ing.choices();
             let sources = view.supplier_count(rec, choices);
-            has_multiple |= sources > 1;
+            has_multiple |= sources > 1 || choices.len() > 1;
             let path = ing.material_icon.as_deref().or_else(|| choices.iter().min_by_key(|id| std::cmp::Reverse(view.stock[id.0 as usize]))
                 .and_then(|&id| view.world.resources.get(id).icon_path.as_deref()));
             let icon = Rect::from_center_size(slot.center_top() + vec2(0.0, 25.0), Vec2::splat(50.0));
@@ -270,7 +270,7 @@ fn ingredients(
                 continue;
             }
             let resp = if !choices.is_empty() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
-            if let Some(next) = view.ingredient_link(tex, assets, resp, rec, page, source, index, sources) {
+            if let Some(next) = view.ingredient_link(tex, assets, resp, rec, page, source, index, sources, actions) {
                 target = Some(RequirementLink::Craft(next));
             }
         }

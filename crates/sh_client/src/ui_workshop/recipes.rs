@@ -91,7 +91,8 @@ pub(super) fn grid(
     for group in recipes.chunk_by(|a, b| a.category_ordinal == b.category_ordinal && a.category_name == b.category_name) {
         ui.add_space(10.0);
         let (header, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
-        skin::fitted_caption(ui, header, Align2::LEFT_CENTER, &group[0].category_name,
+        let title = super::preferences::category(ui, header, tex, assets, view, group[0], actions);
+        skin::fitted_caption(ui, title, Align2::LEFT_CENTER, &group[0].category_name,
             16.0, 13.0, Color32::from_rgb(210, 172, 90));
         for row in group.chunks(columns) {
             let (_, strip) = ui.allocate_space(egui::vec2(ui.available_width(), 69.0));
@@ -109,7 +110,7 @@ pub(super) fn grid(
                 hover_sound(&resp, actions);
                 let missing = view.world.ingredient_shortages(view.owner, &rec.ingredients, None, view.stock);
                 let blocked = view.blocker(rec, &missing);
-                //等级锁定影响整块的色彩，缺材料和工位只影响透明度。
+                //等级锁定只灰化底板，保留金属锭等同形物品的识别色。
                 let gray = if rec.min_level > view.level { 75 } else { 0 };
                 let tint = if blocked.is_some() { Color32::from_white_alpha(128) } else { Color32::WHITE };
                 if let Some(atlas) = tex.load_icon_variant(ui.ctx(), assets, atlas_path, gray) {
@@ -118,12 +119,18 @@ pub(super) fn grid(
                     ui.painter().image(atlas.id(), r, uv, tint);
                 }
                 if !rec.icon_path.is_empty()
-                    && let Some(ic) = tex.load_icon_variant(ui.ctx(), assets, &rec.icon_path, gray)
+                    && let Some(ic) = tex.get_or_load_icon(ui.ctx(), assets, &rec.icon_path)
                 {
                     skin::icon(ui, &ic, Rect::from_center_size(r.center(), Vec2::splat(46.0)), tint);
                 }
                 if selected {
                     crate::ui_game_skin::selection_frame(ui, r, true);
+                }
+                //右下角的勾表示可立即制作，右上角圆点只标记当前工位。
+                if blocked.is_none() {
+                    let mark = Rect::from_min_size(r.right_bottom() - Vec2::splat(22.0), Vec2::splat(17.0));
+                    ui.painter().rect_filled(mark, 0.0, Color32::from_rgb(11, 37, 35));
+                    ToolIcon::Check.paint(ui, tex, mark, Color32::LIGHT_GREEN);
                 }
                 if view.station.is_some_and(|bench| match (bench, rec.workshop_uri.as_deref()) {
                     (None, None) => true,

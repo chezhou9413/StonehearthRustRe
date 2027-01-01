@@ -50,7 +50,7 @@ impl super::RunningState {
                 return;
             }
             Some(SelectedTarget::Hostile(id)) => {
-                if !self.world.hostiles.by_id(id).is_some_and(|m| m.hp > 0.0 && self.world.hostile_in_view(m)) {
+                if !self.world.hostiles.by_id(id).is_some_and(|m| m.hp > 0.0 && self.world.hostile_on_map(m)) {
                     self.selected = None;
                 }
                 return;
@@ -120,7 +120,7 @@ pub(super) fn pick_hostile(
     let mut best = (f32::INFINITY, limit);
     let mut picked = None;
     for m in &world.hostiles {
-        if m.hp <= 0.0 || m.kind == sh_sim::MonsterKind::TitanGary || !world.hostile_in_view(m) { continue; }
+        if m.hp <= 0.0 || m.kind == sh_sim::MonsterKind::TitanGary || !world.hostile_on_map(m) { continue; }
         let p = state.motion.sample(m.id, crate::motion::Pose::hostile(m)).pos;
         if !state.renderer.mining_cut.entity_visible(p.floor().as_ivec3()) { continue; }
         let (miss, distance) = if m.kind.is_tentacle()

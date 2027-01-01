@@ -386,12 +386,23 @@ fn load_build_sounds(assets: &AssetDatabase, media: &mut HashMap<String, Arc<[u8
 }
 
 impl AudioEngine {
-    //施工和工坊共用新的媒体缓存，保留正在播放的音乐和环境声道。
-    pub fn reload_work_sounds(&mut self, assets: &AssetDatabase) {
+    //切换模组时丢弃旧曲表的异步请求和索引，保留设备及音量设置。
+    pub fn reload_sounds(&mut self, assets: &AssetDatabase) {
         let mut media = HashMap::new();
         load_build_sounds(assets, &mut media, &mut self.clips);
         orbital::load(assets, &mut media, &mut self.clips);
         self.scene.reload_work_tracks(assets, &mut media, &mut self.clips);
+        self.sound_constants = score::load_constants(assets);
+        self.stingers = score::Stingers::load(assets, &mut media, &self.sound_constants);
+        self.media = media;
+        let title = self.current_bgm == Some(BgmTrack::Title);
+        self.current_bgm = None;
+        self.pending_bgm = None;
+        self.pending_ambient = None;
+        if self.current_ambient.take().is_some() && let Some(tx) = &self.tx {
+            let _ = tx.send(MixerCmd::SetAmbient(music::Playlist::silence(0)));
+        }
+        if title { self.set_bgm_track(BgmTrack::Title, assets); }
         if let Some(tx) = &self.tx { let _ = tx.send(MixerCmd::ReloadWorkSounds); }
     }
     //启动声音设备并建立本地资源索引。
@@ -616,17 +627,7 @@ impl AudioEngine {
                 }
             }
         }
-        let mut sound_constants = assets.registry.load_merged_json(&assets.vfs, "stonehearth:data:sound_constants")
-            .unwrap_or_else(|err| {
-                log::error!("{}", lang::trf("client.audio.could_load_original_sound_configuration", &[format_args!("{err}")]));
-                serde_json::Value::Null
-            });
-        let options = &assets.resources.encounters.alterations.options;
-        if options.iter().any(|a| a.music.is_some()) {
-            sound_constants["music"]["instruments"] = serde_json::Value::Array(options.iter().map(|a| {
-                a.music.as_ref().map_or(serde_json::Value::Null, |m| serde_json::json!({"track":m.tracks, "volume":m.volume}))
-            }).collect());
-        }
+        let sound_constants = score::load_constants(assets);
         let stingers = score::Stingers::load(assets, &mut media, &sound_constants);
         let scene = scene::Scene::new(assets, &mut media, &mut clips);
 

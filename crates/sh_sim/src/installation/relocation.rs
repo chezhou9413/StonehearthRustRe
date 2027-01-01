@@ -32,7 +32,7 @@ impl GameWorld {
     //使用中、已预约或绑定事件的家具不能搬迁。
     pub fn can_move_furniture(&self, owner: u8, f: &PlacedFurniture) -> bool {
         f.owner == owner && f.built && !f.should_restock && !f.gizmo_in_action() && !f.opening_pile() && f.reserved_by.is_none()
-            && f.occupant_citizen.is_none() && f.treasure.is_none() && !self.traveler_has_bed(f.id)
+            && f.occupant_citizen.is_none() && f.treasure.is_none() && !self.traveler_has_bed(f.id) && self.drinks_on(f).next().is_none()
             && !self.device_locked(f) && !self.nest_locked(f.id) && !self.ceremony_monument(f.id) && !self.summoner_locked(f.id) && !f.is_patch_stone(&self.resources) && !self.dismantling_fixture(f)
             && self.resources.find(&f.uri).and_then(|id| self.resources.get(id).meta.furniture.as_ref())
                 .is_some_and(|spec| !spec.hide_placement_ui && !spec.hide_move_ui)
@@ -44,7 +44,8 @@ impl GameWorld {
         let f = self.furniture.iter().find(|f| f.id == furn_id && self.can_move_furniture(owner, f))
             .ok_or(PlacementError::MoveUnavailable)?;
         let rid = self.resources.find(&f.uri).ok_or(PlacementError::MoveUnavailable)?;
-        if !self.installation_cell_allowed(rid, dest_cell, yaw, Some(furn_id), None) {
+        if !self.installation_cell_allowed(rid, dest_cell, yaw, Some(furn_id), None)
+            || self.tabletop_drink(&f.uri) && self.serving_table(dest_cell - IVec3::Y).is_some_and(|t| t.owner != owner) {
             return Err(PlacementError::InvalidLocation);
         }
         let (quality, maker) = (f.quality, f.maker);

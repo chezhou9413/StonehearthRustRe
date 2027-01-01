@@ -1,5 +1,11 @@
 [
   {
+    "id": "sh_core:cleric_tome",
+    "target": "definition",
+    "subject": "stonehearth:weapons:tome",
+    "method": "cleric_tome"
+  },
+  {
     "id": "sh_core:strength_mining",
     "target": "mining_yield",
     "phase": "postfix",

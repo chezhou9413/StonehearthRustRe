@@ -210,10 +210,17 @@ pub fn draw_status_bar(
         .fade_in(false)
         .order(Order::Background)
         .show(ctx, |ui| {
+            let pending = state.feedback.needs_info();
+            let hint = if pending { "ui.feedback.reminder" } else { "ui.feedback.center" };
             let button = skin_icon_button(ui, tex, assets, crate::feedback::ICON, size, SkinButtonStyle::Blue,
-                true, lang::tr("ui.feedback.center"));
+                true, lang::tr(hint));
+            if pending {
+                let mark = button.rect.right_top() + Vec2::new(-9., 9.);
+                ui.painter().circle_filled(mark, 9., Color32::from_rgb(255, 193, 70));
+                ui.painter().text(mark, Align2::CENTER_CENTER, "!", control_font(15.), Color32::BLACK);
+            }
             if button.clicked() {
-                state.feedback.open = true;
+                state.feedback.open_center();
                 actions.opened_menu = true;
             }
         });

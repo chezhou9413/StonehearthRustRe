@@ -320,13 +320,12 @@ impl GameWorld {
             }
         });
         for (score, worth) in scores.iter_mut().zip(self.spatial.buildings.worth) { score.buildings = worth; }
-        //取整块田当前选择的作物单价，换种时留在地里的植株仍计入数量。
+        //有种植计划的田垄按已耕面积计价，收获后等待补种时仍计入，休耕和水沟不计。
         let mut fields: HashMap<_, _> = self.farm_zones.iter().filter_map(|z| {
             Some((z.id, (z.owner, self.crops.get(z.crop?).field_worth, 0u32)))
         }).collect();
         for plot in &self.farm_plots {
-            if matches!(plot.state, FarmPlotState::Growing { .. } | FarmPlotState::Mature { .. }
-                | FarmPlotState::Renewing { .. } | FarmPlotState::Withered { .. })
+            if !plot.is_furrow && !matches!(plot.state, FarmPlotState::Untilled | FarmPlotState::TilledFurrow)
                 && let Some((_, _, count)) = fields.get_mut(&plot.zone_id)
             {
                 *count += 1;

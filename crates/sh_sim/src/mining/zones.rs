@@ -74,7 +74,14 @@ impl GameWorld {
             }
             (min, max) = (lo, hi);
         }
+        let id = survivor.unwrap_or_else(|| self.alloc_entity_id());
         if !absorbed.is_empty() {
+            //临时梯跟随合并后的矿区，完工时仍由原城镇安排拆除。
+            for ladder in &mut self.standalone_ladders {
+                if ladder.mining_zone.is_some_and(|old| absorbed.contains(&old)) {
+                    ladder.mining_zone = Some(id);
+                }
+            }
             //被合并的矿区不再接单，先归还旧预约，避免同一列出现两个工人。
             for i in 0..self.citizens.len() {
                 if let CitizenTask::MineWork { zone_id, .. } = self.citizens[i].task
@@ -88,14 +95,13 @@ impl GameWorld {
                 false
             });
         }
-        if let Some(id) = survivor {
+        if survivor.is_some() {
             let zone = self.mining_zones.iter_mut().find(|z| z.id == id).unwrap();
             (zone.min, zone.max) = (min, max);
             zone.cells.extend(cells);
             zone.refresh_frontier(&self.terrain);
             return Some(id);
         }
-        let id = self.alloc_entity_id();
         let mut zone = MiningZone {
             owner, id, min, max, is_tunnel, paused: false, cells,
             exposed_indices: Vec::new(), index: Default::default(), remaining: 0, frontier_slots: Vec::new(),

@@ -567,6 +567,10 @@ impl GameWorld {
         count += self.cancel_loot_requests(owner, |cell| {
             (min_x..=max_x).contains(&cell.x) && (min_z..=max_z).contains(&cell.z)
         });
+        let packed: Vec<_> = self.furniture.iter().filter(|f| f.should_restock && owner.is_none_or(|o| f.owner == o)
+            && (min_x..=max_x).contains(&f.cell.x) && (min_z..=max_z).contains(&f.cell.z))
+            .map(|f| (f.owner, f.id)).collect();
+        for (town, id) in packed { count += usize::from(self.undeploy_furniture(town, id)); }
 
         count += self.subtract_mining_volume_owned(
             owner,

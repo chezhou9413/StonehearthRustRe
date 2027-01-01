@@ -33,6 +33,7 @@
       "kind": "menu",
       "widgets": [
         {"id":"place_item","command":"furniture","icon":"stonehearth/ui/game/start_menu/images/place_item.png"},
+        {"id":"pack_furniture","command":"pack_furniture","icon":"stonehearth/data/commands/undeploy_item/undeploy_item.png"},
         {"id":"build_ladder","command":"ladder","icon":"stonehearth/ui/game/start_menu/images/build_ladder.png"},
         {"id":"build_fence","command":"fence","icon":"stonehearth/ui/game/start_menu/images/build_fence.png"},
         {"id":"loot","command":"loot","icon":"stonehearth/ui/game/start_menu/images/loot.png"},
@@ -44,6 +45,7 @@
       "kind": "menu",
       "widgets": [
         {"id":"harvest_cmd","command":"gather","icon":"stonehearth/ui/game/start_menu/images/harvest_cmd.png"},
+        {"id":"uproot","command":"uproot","icon":"stonehearth/data/commands/undeploy_item/undeploy_item.png"},
         {"id":"mine","command":"mine_tunnel","icon":"stonehearth/ui/game/start_menu/images/mine.png"},
         {"id":"mine_block","command":"mine_custom","icon":"stonehearth/ui/game/start_menu/images/mine_block.png"},
         {"id":"cancel","command":"cancel","icon":"stonehearth/ui/game/start_menu/images/cancel.png"},

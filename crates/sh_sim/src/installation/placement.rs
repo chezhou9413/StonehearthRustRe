@@ -71,7 +71,7 @@ impl PlacedFurniture {
             }
         } else if spec.is_some_and(|s| s.is_portal) {
             self.sync_door(terrain, catalog, present);
-        } else if self.blocks_walk && spec.is_none_or(|s| s.pasture_bed.is_none()) {
+        } else if self.blocks_walk && spec.is_none_or(|s| s.blocks_walk) {
             let step = spec.and_then(|s| s.workshop.as_ref()).is_some_and(|w| w.step_over_rim);
             let mut apply = |lo, hi| terrain.update_collision_box(self.cell + lo, self.cell + hi, present, false, step);
             if let Some(s) = spec {
@@ -84,7 +84,7 @@ impl PlacedFurniture {
 
     //原位转向或短距离搬迁只扣除该实体已登记的阻挡次数。
     fn occupied_count(&self, spec: &FurnitureSpec, p: IVec3) -> usize {
-        if !self.built || !(if spec.is_portal { spec.door.is_some() && self.locked } else { self.blocks_walk && spec.pasture_bed.is_none() }) {
+        if !self.built || !(if spec.is_portal { spec.door.is_some() && self.locked } else { self.blocks_walk && spec.blocks_walk }) {
             return 0;
         }
         let q = p - self.cell;
@@ -189,7 +189,9 @@ impl GameWorld {
             //地标以中心地格为锚点，允许跨越坑洼，地下画刷不参与地面碰撞。
             if !spec.placeable_on_ground || face.is_some_and(|n| n != IVec3::Y)
                 || !self.terrain.get(cell.x, cell.y - 1, cell.z).is_solid() { return Some(lang::tr("sim.installation.please_direct_coordinates_solid_ground")); }
-        } else if !(floating || spec.placeable_on_ground && supported(IVec3::Y)
+        } else if !(floating || spec.placeable_on_ground && (supported(IVec3::Y)
+            || face.is_none_or(|n| n == IVec3::Y) && self.tabletop_drink(&self.resources.get(kind).uri)
+                && self.serving_table(cell - IVec3::Y).is_some())
             || spec.portal_cut.is_some() && pending.is_some_and(|id| self.furniture.iter().any(|f| f.id == id && self.mounted_portal(f)))
             || spec.placeable_on_walls && supported(wall_normal(angle))) {
             return Some(if spec.placeable_on_walls && (!spec.placeable_on_ground || face.is_some_and(|n| n.y == 0)) {
@@ -200,9 +202,11 @@ impl GameWorld {
         for d in spec.fixture_cells(angle) {
             let p = cell + d;
             if planting && self.is_plot_blocked_by_obstacle(p) { return Some(lang::tr("sim.installation.s_plant_here_please_select")); }
-            let blocked = if spec.floor_decor && self.terrain.is_blocked(p.x, p.y, p.z) {
-                let furniture = self.furniture.iter().filter(|f| f.built && f.blocks_walk && f.cell.y == cell.y)
-                    .filter_map(|f| f.shape(&self.resources).filter(|other| spec.shares_floor(other))
+            //横栏和门柱可以在同一格相接。扣掉栏件的整格阻挡后，仍由下方的精确碰撞盒判定重叠。
+            let blocked = if (spec.floor_decor || spec.fence.is_some()) && self.terrain.is_blocked(p.x, p.y, p.z) {
+                let furniture = self.furniture.iter().filter(|f| f.built && f.cell.y == cell.y)
+                    .filter_map(|f| f.shape(&self.resources).filter(|other| spec.floor_decor && spec.shares_floor(other)
+                        || spec.fence.is_some() && other.fence.is_some())
                         .map(|other| f.occupied_count(other, p))).sum();
                 self.terrain.blocked_for_move(p, furniture)
             } else if let Some((f, previous)) = source {
@@ -300,8 +304,8 @@ impl GameWorld {
         };
         for x in lo.x..hi.x { add(x, lo.z - 1); add(x, hi.z); }
         for z in lo.z..hi.z { add(lo.x - 1, z); add(hi.x, z); }
-        //箱柜允许从露出的角落交接，手臂两侧都被墙体挡住时不能隔墙取货。
-        if landmark || meta.is_some_and(|m| m.storage.is_some()) {
+        //箱柜和桌上饮具可从露出的角落交接，手臂两侧都被挡住时不能隔墙取货。
+        if landmark || meta.is_some_and(|m| m.storage.is_some()) || self.tabletop_drink(&f.uri) {
             for (x, edge_x) in [(lo.x - 1, lo.x), (hi.x, hi.x - 1)] {
                 for (z, edge_z) in [(lo.z - 1, lo.z), (hi.z, hi.z - 1)] {
                     if landmark || !self.terrain.is_blocked(edge_x, lo.y + 1, z)

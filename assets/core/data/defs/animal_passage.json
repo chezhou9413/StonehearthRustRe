@@ -1,0 +1,6 @@
+{
+  "components": {
+    "mixintypes": { "effect_list": "remove" },
+    "render_info": { "mixintypes": { "animation_table": "remove" } }
+  }
+}

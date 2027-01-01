@@ -234,15 +234,32 @@ impl GameWorld {
             })
     }
 
-    //开工按整张图纸的需求登记定量工单，库存与已有工单不减少本次订购量，返回各工坊未能排入的批数。
+    //只订购本次开工增加的配件缺口，避免多座在建房屋重复抵扣同一件库存。
+    fn fixture_shortages(&self, site: &crate::ConstructionSite) -> Vec<(ResourceId, u32)> {
+        if site.fixtures.is_empty() { return Vec::new(); }
+        let stock = FixtureSupply::for_town(self, site.owner);
+        let mut previous = BTreeMap::new();
+        for other in self.unfinished_buildings().filter(|s| s.owner == site.owner && s.id != site.id
+            && s.phase != ConstructionPhase::Paused && s.can_restock()) {
+            self.pending_fixtures(other, Some(&mut previous));
+        }
+        let mut current = BTreeMap::new();
+        self.pending_fixtures(site, Some(&mut current));
+        current.into_iter().filter_map(|(uri, needs)| {
+            let id = self.resources.find(uri)?;
+            let old = previous.get(uri).copied().unwrap_or_default();
+            let total = std::array::from_fn(|i| old[i] + needs[i]);
+            let count = stock.design_shortage(id, &total) - stock.design_shortage(id, &old);
+            (count > 0).then_some((id, count))
+        }).collect()
+    }
+
+    //开工时建材按图纸订购，门窗和家具先按品质分配已有实物。
     pub(crate) fn order_blueprint_fixtures(&mut self, index: usize) -> Vec<(crate::JobId, u32)> {
         let site = &self.buildings[index];
         let owner = site.owner;
         let units = self.resources.building_costs(&site.remaining_voxels(&self.resources));
-        let mut items = BTreeMap::<(ResourceId, Option<ItemQuality>), u32>::new();
-        for f in &site.fixtures {
-            if let Some(id) = self.resources.find(&f.uri) { *items.entry((id, f.requested_quality())).or_default() += 1; }
-        }
+        let items = self.fixture_shortages(site);
         //按工坊累计未能排入的批数，供上层缺单提示。
         let mut skipped = vec![0u32; self.workshops.len()];
         //先按建材每件能铺的格数向上取整，只有原料定义指定了职业才向该工坊下单。
@@ -263,8 +280,8 @@ impl GameWorld {
                 skipped[job.index()] += batches - queued;
             }
         }
-        //同一物品按图纸品质分单。配方每完成一次扣一批，产出品质由工匠决定。
-        for ((id, _), n) in items {
+        //同一配方合并缺件数后按批量取整，产出品质由工匠决定。
+        for (id, n) in items {
             if let Some((job, recipe_id, batches)) = self.blueprint_recipe(owner, id, None)
                 .map(|r| (r.job, r.id.clone(), r.batches_for(id, n)))
             {

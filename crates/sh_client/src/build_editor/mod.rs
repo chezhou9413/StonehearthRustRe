@@ -268,7 +268,9 @@ pub fn load_saved_templates(project_root: &Path, resources: &ResourceCatalog) ->
                 fixture_conflicts: Vec::new(),
             },
         };
-        if stem.starts_with("vanilla_") { bp.align_imported_fixtures(resources); }
+        if doc.id.starts_with("vanilla_") || stem.starts_with("vanilla_") {
+            bp.align_imported_fixtures(resources);
+        }
         out.push(bp);
     }
     out.sort_by(|a, b| a.display_name.cmp(&b.display_name).then_with(|| a.id.cmp(&b.id)));

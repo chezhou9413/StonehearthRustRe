@@ -53,7 +53,7 @@ pub fn active_task_band(task: &CitizenTask) -> f32 {
 
 //只有需求评分明显高于正在做的工作时，才允许中途切换任务。
 pub fn should_preempt_task(c: &Citizen, need_score: f32) -> bool {
-    if c.is_incapacitated() {
+    if c.is_incapacitated() || c.casting_heal() {
         return false;
     }
     if matches!(c.task, CitizenTask::HealPatient { patient_id, .. } if patient_id == c.id) {

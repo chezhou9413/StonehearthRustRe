@@ -1069,7 +1069,7 @@ fn parse_furniture_spec(
     let floor_decor = root_doc.pointer("/entity_data/stonehearth:floor_decor").is_some()
         || ghost_doc.is_some_and(|g| g.pointer("/entity_data/stonehearth:floor_decor").is_some());
     let blocks_walk = !is_portal && !placeable_on_walls && !floor_decor && !is_pet_bed && pasture_bed.is_none()
-        && root_doc.pointer("/components/region_collision_shape").is_some();
+        && root_doc.pointer("/components/region_collision_shape").is_some_and(|s| s["region_collision_type"] != "none");
     let raw_regions = root_doc.pointer("/components/region_collision_shape/region")
         .or_else(|| ghost_doc.and_then(|g| g.pointer("/components/region_collision_shape/region")));
     let portal_cut = root_doc.pointer("/components/stonehearth:portal/cutter").and_then(portal_cut_bounds);

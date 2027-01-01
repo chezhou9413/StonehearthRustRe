@@ -1,4 +1,4 @@
-use super::{HaulOffers, Pickup};
+use super::{Destination, HaulOffers, Pickup};
 use crate::nav::FailureCooldowns;
 use crate::pathfinder::FastMap;
 use crate::GameWorld;
@@ -40,7 +40,7 @@ impl PickupGrid {
             area.rating = area.rating.max(p.rating);
             area.entries.push(i);
             grid.counts[p.owner as usize] += 1;
-            grid.eligible[p.owner as usize][0] |= !p.input_only;
+            grid.eligible[p.owner as usize][0] |= p.destination == Destination::Storage;
             grid.eligible[p.owner as usize][1] |= p.accepts_input;
         }
         grid

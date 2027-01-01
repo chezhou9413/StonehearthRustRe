@@ -17,19 +17,34 @@ pub(super) struct Pending {
     uri: String,
     source: Option<StockSelection>,
     instant: bool,
+    pattern: bool,
 }
 
 impl Pending {
     //组合围栏中的每个款式独立扣除待回执的库存。
     pub(super) fn for_uri(&self, uri: &str) -> usize {
-        if self.uri == uri && self.tool == ToolMode::PlaceFurniture { self.count() } else { 0 }
+        if !self.instant && self.uri == uri && self.tool == ToolMode::PlaceFurniture && !matches!(self.source, Some(StockSelection::Craft { .. })) {
+            self.count()
+        } else { 0 }
     }
 
     //一条放置请求可包含一整列家具。
     pub(super) fn count(&self) -> usize { 1 + self.extra.len() }
 
+    //组合中的短横栏和立柱可共用锚点，实际占地相交时才算重复下单。
+    fn overlaps(&self, world: &sh_sim::GameWorld, target: &FurniturePreview, pattern: bool) -> bool {
+        if !target.cells().any(|c| self.cell == c || self.extra.contains(&c)) { return false; }
+        if !pattern || !self.pattern { return true; }
+        let spec = |uri: &str| world.resources.find(uri).and_then(|id| world.resources.get(id).meta.furniture.as_ref());
+        let (Some(prev), Some(next)) = (spec(&self.uri), spec(&target.uri)) else { return true };
+        let angle = target.yaw.to_degrees().round() as i32;
+        prev.exact_regions(self.angle).any(|(a, b)| next.exact_regions(angle)
+            .any(|(lo, hi)| a.cmplt(hi).all() && b.cmpgt(lo).all()))
+    }
+
     //工具切换后旧回执仍需出队，但不能关闭玩家后来选择的工具。
     fn active(&self, state: &RunningState) -> bool {
+        if self.pattern { return state.tool == self.tool && state.ui_state.placing_fence; }
         state.tool == self.tool && (matches!(self.tool, ToolMode::MoveFurniture(_) | ToolMode::MovePlant(_))
             || (state.ui_state.selected_furniture_uri.as_ref() == Some(&self.uri)
                 && state.ui_state.selected_furniture_source == self.source
@@ -53,28 +68,37 @@ pub(super) fn pending_count(state: &RunningState) -> usize {
 
 //由房主预约货源，单机也走同一条路径。
 pub(super) fn submit(state: &mut RunningState, target: FurniturePreview) {
-    if !target.variants.is_empty() {
-        //沿用单件的房主校验和回执，混合排列不能当作同款首尾连线。
+    if state.tool == ToolMode::PlaceFurniture && state.ui_state.placing_fence
+        && state.ui_state.fence_pattern.first() == Some(&target.uri) {
+        //每种部件只盘点一次，优先用未预约的库存，缺件才提交制作并安装的订单。
+        let mut stock = std::collections::HashMap::new();
         for (uri, cell, yaw) in target.pieces() {
+            let left = stock.entry(uri).or_insert_with(|| state.fence_stock(uri));
+            let source = if *left == 0 {
+                state.ui_state.fence_crafts.get(uri).copied()
+            } else {
+                *left -= 1;
+                None
+            };
             let piece = FurniturePreview { model: crate::ui_mods::placement::Model::Fixture, uri: uri.to_owned(), cell, yaw, extra: Vec::new(), variants: Vec::new(), problem: None };
-            if !submit_piece(state, piece, true) { break; }
+            if !submit_piece(state, piece, source, true) { break; }
         }
     } else {
-        submit_piece(state, target, false);
+        let source = if state.tool == ToolMode::PlaceFurniture { state.ui_state.selected_furniture_source } else { None };
+        submit_piece(state, target, source, false);
     }
 }
 
 //单机和联机均按预览顺序提交，任一已知失败都停止后续订单。
-fn submit_piece(state: &mut RunningState, target: FurniturePreview, pattern: bool) -> bool {
+fn submit_piece(state: &mut RunningState, target: FurniturePreview, source: Option<StockSelection>, pattern: bool) -> bool {
     let (cell, yaw) = (target.cell, target.yaw);
     let end = target.extra.last().copied().unwrap_or(cell);
     let tool = state.tool;
-    let source = if tool == ToolMode::PlaceFurniture { state.ui_state.selected_furniture_source } else { None };
     let instant = tool == ToolMode::PlaceFurniture && state.ui_state.dev_god_mode && source.is_none();
     state.ui_state.placement_notice = None;
     if let Some(remote) = state.remote_client.as_mut() {
         //一件指定实物只能使用一次，同格连点也只发一次。
-        if state.pending_placements.iter().any(|p| target.cells().any(|c| p.cell == c || p.extra.contains(&c))
+        if state.pending_placements.iter().any(|p| p.overlaps(&state.world, &target, pattern)
             || (tool != ToolMode::PlaceFurniture && p.tool == tool)
             || (matches!(source, Some(StockSelection::Exact(_))) && p.source == source)) {
             show_error(state, lang::tr("client.app.location_item_awaiting_confirmation_owner"));
@@ -89,7 +113,7 @@ fn submit_piece(state: &mut RunningState, target: FurniturePreview, pattern: boo
         };
         match remote.send_command(command) {
             Ok(seq) => state.pending_placements.push_back(Pending {
-                seq, cell, extra: target.extra, angle: (yaw.to_degrees().round() as i32).rem_euclid(360), tool, uri: target.uri, source, instant,
+                seq, cell, extra: target.extra, angle: (yaw.to_degrees().round() as i32).rem_euclid(360), tool, uri: target.uri, source, instant, pattern,
             }),
             Err(reason) => { show_error(state, &reason); return false; },
         }
@@ -121,7 +145,7 @@ pub(super) fn receive_confirmation(state: &mut RunningState) {
     if remote.furniture_results.is_empty() { return; }
     for (seq, result) in std::mem::take(&mut remote.furniture_results) {
         if let Some(request) = state.pending_placements.pop_front_if(|p| p.seq == seq)
-            && request.active(state) {
+            && request.active(state) && (!request.pattern || result.is_err()) {
             finish(state, result);
         }
     }
@@ -181,16 +205,28 @@ impl RunningState {
         let hit = if spec.placeable_on_windows {
             let (origin, dir) = self.cursor_ray()?;
             self.window_hit(origin, dir).or(self.hover_hit)?
+        } else if self.world.tabletop_drink(uri) {
+            let (origin, dir) = self.cursor_ray()?;
+            let limit = self.hover_hit.map_or(self.camera.far, |h| h.distance);
+            sh_sim::VoxelWorld::trace_cells(origin, dir, limit, |p| {
+                self.world.terrain.in_bounds(p.x, p.y, p.z) && self.world.terrain.is_blocked(p.x, p.y, p.z)
+                    && self.renderer.mining_cut.entity_visible(p)
+                    && !self.renderer.building_cut.hidden(&self.world, p)
+                    && self.world.serving_table(p).is_some_and(|t| t.owner == self.world.viewer)
+            }).filter(|hit| hit.normal == IVec3::Y).or(self.hover_hit)?
         } else { self.hover_hit? };
         let backing = if spec.placeable_on_windows && let Some(frame) = self.world.terrain.window_at(hit.cell) {
             frame.align(hit.cell, hit.normal, spec)
         } else { hit.cell };
-        let cell = backing + hit.normal;
         let yaw = if spec.placeable_on_walls && hit.normal.y == 0 {
             (wall_rotation(hit.normal)? as f32).to_radians()
         } else {
             self.ui_state.placement_rot_steps.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2
         };
+        let mut cell = backing + hit.normal;
+        if hit.normal == IVec3::Y && spec.fence.is_some() && spec.door.is_some() {
+            cell = self.snap_fence_gate(spec, cell, yaw, moving);
+        }
         let owner = self.remote_client.as_ref().map_or(0, |r| r.local_player_id);
         let instant = self.tool == ToolMode::PlaceFurniture && self.ui_state.dev_god_mode && self.ui_state.selected_furniture_source.is_none();
         let problem = if meta.open_loot || (!instant && moving.is_none() && spec.hide_placement_ui) {

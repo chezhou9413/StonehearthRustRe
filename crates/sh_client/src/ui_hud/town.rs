@@ -9,7 +9,7 @@ mod titan;
 use super::skin;
 use crate::ui::{UiActions, UiState};
 use crate::ui_assets::UiTextures;
-use crate::ui_game_skin::{WindowPosition, game_window, skin_tab};
+use crate::ui_game_skin::{WindowPosition, fitted_area, skin_tab, window_content};
 use egui::{Align2, Color32, Context, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sh_assets::AssetDatabase;
 use sh_sim::{CitizenRace, GameWorld, MoodBand, PlayerCommand};
@@ -35,6 +35,43 @@ fn food_outlook(ui: &Ui, world: &GameWorld, owner: u8) -> sh_sim::survival::Food
     food
 }
 
+//各页共用窗口尺寸，拖动右下角时固定左上角，双击恢复默认布局。
+fn town_window(
+    ctx: &Context, tex: &mut UiTextures, assets: &AssetDatabase, minimum: Vec2,
+    position: WindowPosition, content: impl FnOnce(&mut Ui, &mut UiTextures),
+) -> bool {
+    const NAME: &str = "stonehearth_town_overview";
+    let id = egui::Id::new(NAME);
+    let key = id.with("size");
+    let bounds = position.available_rect(ctx);
+    let size = ctx.data(|d| d.get_temp::<Vec2>(key)).unwrap_or(minimum).min(bounds.size()).max(minimum);
+    fitted_area(ctx, NAME, size, position, |ui, outer| {
+        let closed = window_content(ui, tex, assets, lang::tr("ui.hud.town_overview_2"), size, true, content);
+        let corner = outer.right_bottom() - vec2(6.0, 6.0);
+        let handle = Rect::from_min_max(corner - Vec2::splat(22.0), corner);
+        let drag = ui.interact(handle, key, Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe)
+            .on_hover_text(lang::tr("ui.hud.town_resize"));
+        let color = if drag.hovered() || drag.dragged() { GOLD } else { Color32::LIGHT_GRAY };
+        for n in [6.0, 12.0, 18.0] {
+            ui.painter().line_segment([corner - vec2(n, 0.0), corner - vec2(0.0, n)], (2.0, color));
+        }
+        if drag.double_clicked() {
+            ctx.data_mut(|d| {
+                d.remove::<Vec2>(key);
+                d.remove::<egui::Pos2>(id.with("position"));
+            });
+        } else if drag.dragged_by(egui::PointerButton::Primary) {
+            let next = (size + drag.drag_delta()).min(bounds.max - outer.min).max(minimum);
+            ctx.data_mut(|d| {
+                d.insert_temp(key, next);
+                d.insert_temp(id.with("position"), outer.min);
+            });
+        }
+        closed
+    }) == Some(true)
+}
+
 //城镇信息和页签固定在顶部，各页的内容独立滚动。
 pub fn draw_original_town_window(
     ctx: &Context,
@@ -44,6 +81,7 @@ pub fn draw_original_town_window(
     state: &mut UiState,
     owner: u8,
     actions: &mut UiActions,
+    favorites: &mut std::collections::BTreeSet<String>,
 ) {
     if !state.show_town_panel { return; }
     use crate::ui_mods::panels;
@@ -52,11 +90,10 @@ pub fn draw_original_town_window(
         state.show_town_panel = open;
         return;
     }
-    let mut open = true;
-    game_window(
-        ctx, tex, assets, "stonehearth_town_overview", lang::tr("ui.hud.town_overview_2"),
+    let closed = town_window(
+        ctx, tex, assets,
         panel.style.size.map_or(vec2(750.0, 650.0), Into::into),
-        panel.style.position.map_or(WindowPosition::CenteredDrag, |p| WindowPosition::TitleDrag(p.into())), &mut open,
+        panel.style.position.map_or(WindowPosition::CenteredDrag, |p| WindowPosition::TitleDrag(p.into())),
         |ui, tex| {
             let available = panels::tabs(panel, "", if world.resources.encounters.market.is_some() { 6 } else { 5 });
             let Some((first, _)) = available.clone().next() else { return };
@@ -99,7 +136,7 @@ pub fn draw_original_town_window(
                     return;
                 }
                 match state.town_tab {
-                    1 => inventory::draw(ui, tex, assets, world, state, owner, actions),
+                    1 => inventory::draw(ui, tex, assets, world, state, owner, actions, favorites),
                     2 => journal::draw(ui, tex, assets, world, state, owner, actions),
                     tab => {
                         egui::ScrollArea::vertical().id_salt(("town", tab)).auto_shrink([false, false]).show(ui, |ui| {
@@ -115,7 +152,7 @@ pub fn draw_original_town_window(
             });
         },
     );
-    if !open {
+    if closed {
         state.show_town_panel = false;
         state.journal_day = None;
         actions.closed_menu = true;

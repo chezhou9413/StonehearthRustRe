@@ -6,7 +6,8 @@ use crate::{GameWorld, ResourceId};
 //同类采集点共用产物和评分，节点仍保留玩家标记时的顺序。
 #[derive(Default)]
 pub(crate) struct HarvestChoices {
-    nodes: ironvoxel::stream::RegionIndex<(usize, usize)>,
+    nodes: ironvoxel::stream::RegionIndex<(usize, usize, usize)>,
+    uproots: Vec<(usize, usize, usize)>,
     products: Vec<(Vec<ResourceId>, u8)>,
 }
 
@@ -15,7 +16,7 @@ impl HarvestChoices {
     pub(crate) fn collect(world: &GameWorld, owner: u8, marked: &[usize]) -> Self {
         let mut groups = HashMap::new();
         let mut choices = Self::default();
-        for &idx in marked {
+        for (order, &idx) in marked.iter().enumerate() {
             let node = &world.harvest_nodes[idx];
             if node.harvest_owner != Some(owner) { continue; }
             let unavailable = node.depleted || node.transplant_target().is_some();
@@ -30,7 +31,11 @@ impl HarvestChoices {
                 choices.products.push((ids, 0));
                 choices.products.len() - 1
             });
-            choices.nodes.insert(node.pos, (idx, group));
+            if node.uproot {
+                choices.uproots.push((order, idx, group));
+            } else {
+                choices.nodes.insert(node.pos, (order, idx, group));
+            }
         }
         choices
     }
@@ -48,11 +53,12 @@ impl HarvestChoices {
         }
     }
 
-    //筛掉半径之外的区域，再返回全城原始标记次序。
+    //普通采集按半径筛选，玩家指定的移栽只检查道路是否连通。
     pub(crate) fn nearby(&self, pos: glam::Vec3, limit: f32) -> impl Iterator<Item = (usize, usize, u8)> + '_ {
-        self.nodes.candidates(pos, limit).map(|(order, &(idx, group))| (order, idx, self.products[group].1))
+        self.nodes.candidates(pos, limit).map(|(_, entry)| entry).chain(&self.uproots)
+            .map(|&(order, idx, group)| (order, idx, self.products[group].1))
     }
 
     //本轮没有本城待分配的采集点。
-    pub(crate) fn is_empty(&self) -> bool { self.nodes.is_empty() }
+    pub(crate) fn is_empty(&self) -> bool { self.nodes.is_empty() && self.uproots.is_empty() }
 }
