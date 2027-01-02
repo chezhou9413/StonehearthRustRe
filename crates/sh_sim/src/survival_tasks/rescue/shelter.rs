@@ -14,7 +14,7 @@ pub(super) fn find(world: &GameWorld, start: IVec3, carrier: usize, patient: usi
     let centers = [Some(safety), (camp != safety).then_some(camp)];
     let mut visited = HashSet::new();
     let try_path = |goals: &[IVec3]| {
-        world.site_path(start, goals)
+        world.site_path(world.citizens[carrier].owner, start, goals)
             .map(|path| (path.last().copied().unwrap_or(start), path))
     };
     let in_range = |c: IVec3| {

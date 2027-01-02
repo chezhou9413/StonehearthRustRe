@@ -164,6 +164,11 @@ pub(super) fn save_template(state: &mut RunningState, site_id: Option<u32>, name
 
 //保留草图原有世界标高，提交失败时仍可继续编辑。
 pub(super) fn place_draft(state: &mut RunningState, start: bool) {
+    state.ui_state.active_draft.refresh_conflicts(&state.world);
+    if state.ui_state.active_draft.has_fixture_conflicts() {
+        state.audio.play_ui(SfxKind::BuildError);
+        return;
+    }
     let draft = &state.ui_state.active_draft;
     if let Some((origin, bp)) = draft.compile(&state.world) {
         let unsupported = state.world.unsupported_cells(&bp, origin);

@@ -70,6 +70,9 @@ pub(super) fn draw(
     let needs_crew = if !zone.harvest_disabled && stats.mature_cells + stats.withered_cells > 0 { stats.harvesters == 0 }
         else { stats.waiting_cells > 0 && stats.tillers == 0 };
     let mut notes = Vec::new();
+    if stats.dormant_cells > 0 {
+        notes.push(lang::trf("ui.farm.dormant", &[format_args!("{}", stats.dormant_cells)]));
+    }
     if zone.winter_exposed(world) && stats.exposed_cells > 0 {
         notes.push(lang::trf("ui.farm.winter_pause", &[format_args!("{}", stats.exposed_cells)]));
     }

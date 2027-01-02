@@ -109,7 +109,7 @@ pub(crate) fn advance_pickup(world: &mut GameWorld, i: usize, source: HaulSource
     if !goals.contains(&stand) {
         if *budget == 0 { return; }
         *budget -= 1;
-        if let Some(path) = crate::pathfinder::work_path(world, stand, &goals)
+        if let Some(path) = crate::pathfinder::work_path(world, Some(world.citizens[i].owner), stand, &goals)
             && (world.citizens[i].backpack.is_empty() || path.len() <= world.resources.hauling.next_pickup_steps)
         {
             world.citizens[i].path = path.into();

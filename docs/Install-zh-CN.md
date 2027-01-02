@@ -1,26 +1,26 @@
-# Stonehearth Rust 试玩版 0.1.30 安装指南 · 七模组分发包
+# Stonehearth Rust 试玩版 0.1.31 安装指南 · 七模组分发包
 
 适用于 Windows x64。请先在本机安装正版《石炉》（Stonehearth），试玩版会从原版目录读取美术、音频、词典和建筑蓝图。原版和试玩版各自保留独立目录。
 
 ## 安装包与七模组整合包
 
-运行安装包即可试玩。七模组整合包与 0.1.29 相同，已经安装的玩家无需重复下载。如果拿到的是完整分发包，请先将外层 ZIP 解压到空文件夹。
+运行安装包即可试玩。七模组整合包与 0.1.29、0.1.30 相同，已经安装的玩家无需重复下载。如果拿到的是完整分发包，请先将外层 ZIP 解压到空文件夹。
 
 | 下载 | 用途 |
 | --- | --- |
-| [`StonehearthRustRe-0.1.30-win64-Setup.exe`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-win64-Setup.exe) | 安装或更新客户端和独立服务端 |
-| [`StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip) | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、精心准备、龙骑士（含风栖群岛）和轨道战备 · 高空舰队 |
+| [`StonehearthRustRe-0.1.31-win64-Setup.exe`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.31/StonehearthRustRe-0.1.31-win64-Setup.exe) | 安装或更新客户端和独立服务端 |
+| [`StonehearthRustRe-0.1.31-7Mods-DragonRider-Orbital-win64.zip`](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.31/StonehearthRustRe-0.1.31-7Mods-DragonRider-Orbital-win64.zip) | ACE 社区扩展、自定义地图、萤火虫氏族、穗灯谷鼠族、精心准备、龙骑士（含风栖群岛）和轨道战备 · 高空舰队 |
 
 ## 安装或更新试玩版
 
-从旧版升级时，运行 0.1.30 安装包并选择「覆盖更新」。联机时请一起更新房主、客户端和独立服务端。
+从旧版升级时，运行 0.1.31 安装包并选择「覆盖更新」。联机时请一起更新房主、客户端和独立服务端。
 
-1. 关闭客户端和独立服务端，备份整个 `saves` 文件夹。**自 0.1.29 起，地形生成沿用 0.1.27 的规则。0.1.28 创建的城镇读档时可能出现地形与建筑错位，建议在 0.1.30 新建城镇。** 如需保留旧地貌，请使用 [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) 和配套模组继续游玩。0.1.30 仍使用存档格式 15。从 0.1.25 或更早版本升级时请新建城镇。备份或分享城镇时，请同时复制 `.shsave` 文件和同名 `.regions` 目录。
+1. 关闭客户端和独立服务端，备份整个 `saves` 文件夹。**自 0.1.29 起，地形生成沿用 0.1.27 的规则。0.1.28 创建的城镇读档时可能出现地形与建筑错位，建议在 0.1.31 新建城镇。** 如需保留旧地貌，请使用 [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) 和配套模组继续游玩。0.1.31 仍使用存档格式 15。从 0.1.25 或更早版本升级时请新建城镇。备份或分享城镇时，请同时复制 `.shsave` 文件和同名 `.regions` 目录。
 2. 运行上表中的安装程序。在「定位原版资源」这一步，选择含有 `mods\stonehearth.smod` 的原版目录。可以在 Steam 库中右键 Stonehearth，选择「管理 → 浏览本地文件」找到它。
 3. 首次安装时，给试玩版选一个单独的文件夹。升级时核对原来的试玩版位置，选择「覆盖更新」。安装程序会保留已有的语言偏好。进入游戏后，可在「设置 → 系统 → 界面语言」切换简体中文和英文。
 4. 记下安装目录。下文的「试玩版目录」就是放有 `StonehearthRustRe.exe` 和 `sh_server.exe` 的文件夹。安装程序会保留存档、设置和玩家模组。如需更新模组，请继续下一步。
 
-若没有自动识别原版，在 `StonehearthRustRe.exe` 旁检查 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.30/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
+若没有自动识别原版，在 `StonehearthRustRe.exe` 旁检查 `asset_paths.json`，参照[配置示例](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.31/asset_paths.example.json)将 `game_assets` 设为含有 `mods/stonehearth.smod` 的原版目录。
 
 安装包附带的 [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) 由 law 制作。游戏只使用包内的简体中文词典，无需单独启用。个人词典仍可放在 `locales` 目录。
 
@@ -40,7 +40,7 @@
 - 选中已完工的建筑，点「设为军营」。和平时最多三名空闲士兵在室内值守。选中士兵或小队，点战术栏中的城镇图标即可撤回主旗。希望士兵长期留在远处时，请下达驻防令。
 - 农田选种界面可使用种子包和能制成种子包的散籽。启用 ACE 后，金葫芦可用 10 份散籽直接解锁。也可在城镇库存或箱柜中按住 Shift 点击散籽。解锁后仍需满足农夫等级和田型要求。
 - 启用 ACE 等提供野生菌菇的模组后，每天清晨会在营地周围 18 至 64 格内已探索、采集者能抵达的野地补充当地菌菇。每天最多补充 3 株，附近已有 9 株时停止补充。
-- 铁匠每级提高 8% 锻造速度。普通搬运按实物重量计算，手中物品和背包共用负重。查看炉民的属性和背包页可分别确认加成和负重。
+- 铁匠每级提高 8% 锻造速度。普通搬运按实物重量计算，手中物品和背包共用负重。可在炉民的属性页查看加成，在装备页查看背包和负重。
 - 点交货清单中可制作的缺项，工坊会在左侧打开，清单留在右侧。拖动清单标题栏可以移动窗口，直接点下一件物品即可切换配方。
 - 选中地上待搬运的物品，点左下角物品面板中带红叉的拾取按钮，可取消这一件的搬运。需要时点拾取按钮或用「拾取物品」框选即可恢复。
 
@@ -121,4 +121,4 @@ Windows 默认使用 Vulkan。要直接用 DirectX 12 启动，可在开始菜�
 - **联机人数**可在客户端建房时设为 2 至 16 人，包含房主。独立服默认不限同时在线人数，等同于 `--max-players 0`。需要限制为 16 位真人时使用 `--max-players 16`。除系统城镇外，每个独立服世界可分配 255 个玩家城镇编号。离线城镇保留编号，使用原名即可重连。
 - **找不到模组**时，检查是否解压到了原版目录，或多套了一层带版本号的文件夹。以 ACE 为例，正确位置是 `mods\stonehearth_ace\manifest.json`。将 ZIP 留在 `mods` 中不会自动安装。
 - **提示清单损坏或版本不符**时，在「关于 → 版本声明」核对存档格式 15、联机协议 52 和模组接口等级 14。即便版本号相同，也请确保联机各方使用同一批次的客户端、服务端和模组整合包。
-- **核对文件完整性**时，在文件所在目录用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe`，与[发布页](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.30)的附件摘要或分发包中的 `SHA256SUMS.txt` 比对。
+- **核对文件完整性**时，在文件所在目录用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe`，与[发布页](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.31)的附件摘要或分发包中的 `SHA256SUMS.txt` 比对。

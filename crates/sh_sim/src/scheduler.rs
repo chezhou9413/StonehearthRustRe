@@ -257,7 +257,7 @@ pub fn step_citizens_and_jobs(
                 if world.terrain.is_shallow_water_stand(cur_cell.x, cur_cell.y, cur_cell.z) { 0.6 } else { 0.35 }
             } else if world.terrain.is_road(cur_cell.x, cur_cell.y, cur_cell.z) {
                 //道路提速 +20%，巧思之旗将道路加成放大 3 倍（+60%）
-                1.0 + 0.20 * world.town(world.citizens[i].owner).road_speed_bonus_mult()
+                world.town(world.citizens[i].owner).road_speed()
             } else {
                 1.0
             };

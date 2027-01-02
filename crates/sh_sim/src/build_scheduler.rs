@@ -124,7 +124,7 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
             } else {
                 if *budget == 0 { return; }
                 *budget -= 1;
-                let Some((stand, path)) = stations::route(world, site, kind, feet) else {
+                let Some((stand, path)) = stations::route(world, world.citizens[c_idx].owner, site, kind, feet) else {
                     crate::scheduler::interrupt_citizen_task(world, c_idx, true);
                     return;
                 };
@@ -140,7 +140,7 @@ pub fn step_citizen_build_work(world: &mut GameWorld, c_idx: usize, dt: f32, bud
         | BuildWorkKind::TeardownScaffold { .. }) && feet != stand {
         if *budget == 0 { return; }
         *budget -= 1;
-        if let Some(path) = world.site_path(feet, &[stand]) {
+        if let Some(path) = world.site_path(world.citizens[c_idx].owner, feet, &[stand]) {
             world.citizens[c_idx].path = path.into();
         } else { crate::scheduler::interrupt_citizen_task(world, c_idx, true); }
         return;

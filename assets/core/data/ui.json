@@ -99,7 +99,6 @@
         {"id":"morale","type":"tab","native":0},
         {"id":"attributes","type":"tab","native":1},
         {"id":"equipment","type":"tab","native":2},
-        {"id":"backpack","type":"tab","native":3},
         {"id":"abilities","type":"tab","native":4},
         {"id":"appeal","type":"tab","native":5},
         {"id":"titles","type":"tab","native":6}

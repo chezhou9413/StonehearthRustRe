@@ -20,6 +20,19 @@ An unofficial Rust reimplementation for Windows x64. Building the game requires 
 2. 从开始菜单打开「Stonehearth Rust 试玩版」，新建城镇。联机时让所有参与者使用同一安装包，并核对模组及加载顺序。
 3. 局内按 **F8** 可附上无界面的场景截图，主菜单和 Esc 菜单也有反馈入口。填写描述及 QQ 号或邮箱，检查图片、视频后提交。在「我的反馈」中查看处理状态和开发者备注。公开内容和私有诊断材料的范围见[反馈说明](docs/Install-zh-CN.md#问题反馈)。
 
+### 试玩版 0.1.31 · 读档修复、蓝图冲突标记与道路寻路
+
+[Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.31/StonehearthRustRe-0.1.31-win64-Setup.exe) · [七模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.31/StonehearthRustRe-0.1.31-7Mods-DragonRider-Orbital-win64.zip)
+
+- 修正新增模组工作后部分存档无法加载的问题。原有工作定义和顺序未变时，炉民可以接着完成手头的任务。
+- 带冲突的可编辑蓝图可以先放入草图。移动或删除标红的配件后即可开工。按 **V** 可剖开方块砌成的屋顶，水平切层也能看清已框选但尚未挖出的矿脉。
+- 炉民派工、运货和行军时会按所属城镇的道路加速选择路线。机灵旗帜将道路加速从 20% 提高到 60%。
+- 「精心准备」方案默认保存属性和特性，也可勾选「只存属性，开局随机特性」。旧方案要重新保存一次才能固定特性。
+- 背包和负重移到装备页，小队指令分成两排。启用 ACE 后，可从捕猎者的技能页放置鱼笼。
+- 农田显示当季休眠株数，每批旅客抵达时都会通知。修正缺燃料提示和荣誉之石炉的滴水位置，烤鹿肉基础价值从 45 金调至 27 金。
+
+升级前请备份整个 `saves` 文件夹。存档格式仍为 15，联机协议仍为 52，房主、客户端和独立服务端请一起更新。已安装 0.1.29 或 0.1.30 七模组整合包的玩家只需更新程序。
+
 ### 试玩版 0.1.30 · 批量收起与移栽、工坊分工和库存收藏
 
 [Windows x64 安装包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-win64-Setup.exe) · [七模组整合包](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip)

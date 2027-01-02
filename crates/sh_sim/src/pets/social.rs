@@ -112,7 +112,7 @@ impl GameWorld {
         }
         if w.path.back().is_some_and(|end| goals.contains(end)) { return true; }
         //远途沿连通分块寻路，矿道和上下楼不能按地表高度选路标。
-        if !goals.is_empty() && let Some(path) = crate::pathfinder::work_path(self, start, &goals)
+        if !goals.is_empty() && let Some(path) = crate::pathfinder::work_path(self, None, start, &goals)
             && path.last() != Some(&start) {
             self.wild_critters[wi].path = path.into();
             return true;

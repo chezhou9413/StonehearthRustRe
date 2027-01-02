@@ -455,12 +455,21 @@ impl CatalogKeys {
 
     //只为第一个差异拼接说明，目录一致时不分配字符串。
     pub fn check(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<(), String> {
+        if self.work.iter().map(|(id, job, ticks, level, plan)| (id.as_str(), job.as_str(), *ticks, *level, plan)).ne(work_keys(resources)) {
+            return Err(lang::tr("assets.defs.please_restore_same_job_definition").to_owned());
+        }
         self.compare(resources, crops, false)
     }
 
-    //只有本地新格式存档允许在末尾追加项目，联机和热重载继续严格匹配。
-    pub fn check_save(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<(), String> {
-        self.compare(resources, crops, self.resources.len() < resources.len())
+    //读档允许插入工作，原有工作必须保持相对顺序、职业、工时和完整领料计划。
+    pub fn check_save(&self, resources: &ResourceCatalog, crops: &CropCatalog) -> Result<Vec<usize>, String> {
+        self.compare(resources, crops, self.resources.len() < resources.len())?;
+        let mut current = work_keys(resources).enumerate();
+        self.work.iter().map(|(id, job, ticks, level, plan)| {
+            let expected = (id.as_str(), job.as_str(), *ticks, *level, plan);
+            current.find(|(_, row)| *row == expected).map(|(slot, _)| slot)
+                .ok_or_else(|| format!("{}（{id}）", lang::tr("assets.defs.please_restore_same_job_definition")))
+        }).collect()
     }
 
     fn compare(&self, resources: &ResourceCatalog, crops: &CropCatalog, append: bool) -> Result<(), String> {
@@ -527,9 +536,6 @@ impl CatalogKeys {
                 || old.defaults.texts.keys().any(|key| !new.defaults.texts.contains_key(key)) {
                 return Err(lang::trf("assets.defs.entity_component_restore_corresponding_component", &[format_args!("{id}")]));
             }
-        }
-        if self.work.iter().map(|(id, job, ticks, level, plan)| (id.as_str(), job.as_str(), *ticks, *level, plan)).ne(work_keys(resources)) {
-            return Err(lang::tr("assets.defs.please_restore_same_job_definition").to_owned());
         }
         if self.occupations.iter().ne(resources.vanilla.iter().flat_map(|v| &v.jobs.extensions)) {
             return Err(lang::tr("assets.defs.please_restore_same_definition_occupation").to_owned());

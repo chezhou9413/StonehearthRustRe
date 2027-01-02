@@ -341,7 +341,7 @@ pub fn load_world_with_catalog(
     if meta.slot_id != slot_id {
         return Err(lang::tr("sim.save.save_header_slot_name_does").into());
     }
-    let (blob, regions): (SavedWorldBlob, Vec<ironvoxel_io::regions::Revision>) =
+    let (mut blob, regions): (SavedWorldBlob, Vec<ironvoxel_io::regions::Revision>) =
         FORMAT.read_payload(file, expected_crc).map_err(archive_error)?;
     if blob.meta.slot_id != slot_id || blob.meta.version != SAVE_FORMAT_VERSION {
         return Err(lang::tr("sim.save.archiving_main_metadata_failed").into());
@@ -350,9 +350,24 @@ pub fn load_world_with_catalog(
     if let Some(order) = blob.catalog.saved_item_order(&resources) {
         (resources, crops) = recompile(&order)?;
     }
-    blob.catalog
+    let work_slots = blob.catalog
         .check_save(&resources, &crops)
         .map_err(|e| lang::trf("sim.save.compared_archive_please_check_archived", &[format_args!("{}", e.trim_end_matches('。'))]))?;
+    //在途任务与尚未派发的完成事件共用存档中的工作编号。
+    let restore_slot = |slot: &mut usize| -> Result<(), String> {
+        *slot = *work_slots.get(*slot).ok_or_else(|| format!("存档中的工作编号 {slot} 超出工作目录范围"))?;
+        Ok(())
+    };
+    for citizen in blob.citizens.iter_mut() {
+        if let crate::entity::CitizenTask::ModWork { slot, .. } = &mut citizen.task {
+            restore_slot(slot)?;
+        }
+    }
+    for event in &mut blob.pending_mod_events {
+        if let crate::SimEvent::ModWorkFinished { slot, .. } = event {
+            restore_slot(slot)?;
+        }
+    }
     if !GameWorld::valid_town_slots(&blob.towns, &blob.players)
         || blob.job_requests.len() != blob.towns.len() || blob.farm_requests.len() != blob.towns.len() {
         return Err(lang::tr("sim.save.invalid_town_slots").into());

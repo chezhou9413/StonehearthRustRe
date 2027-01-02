@@ -382,39 +382,30 @@ pub fn draw_citizen_character_sheet(
                             .on_hover_text(tr.description());
                     }
                 }
-                2 => equipment::draw(ui, tex, assets, world, c, ui_state, actions),
-                4 => crate::ui_jobs::perks::abilities(ui, tex, assets, world, c),
+                2 | 3 => equipment::draw(ui, tex, assets, world, c, ui_state, actions),
+                4 => {
+                    use crate::ui_mods::map::{Picker, fishing};
+                    if c.owner == world.viewer && fishing::available(world, c) {
+                        let (used, limit) = world.fish_trap_slots(c.owner);
+                        let label = lang::trf("ui.hud.trap_command", &[format_args!("{used}"), format_args!("{limit}")]);
+                        let hint = if c.job_level == 0 { "ui.hud.trap_level" }
+                            else if used >= limit { "ui.hud.trap_limit" } else { "ui.hud.trap_bank" };
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.add_enabled(c.job_level > 0 && used < limit, egui::Button::new(label)).clicked() {
+                                actions.mod_picker = Picker::new(fishing::ACTION.into(), "point", c.id.into());
+                                ui_state.character_sheet_citizen_id = None;
+                                actions.clicked_ui = true;
+                                actions.small_click = true;
+                            }
+                            ui.label(RichText::new(lang::tr(hint)).size(14.0));
+                        });
+                        ui.add_space(8.0);
+                    }
+                    crate::ui_jobs::perks::abilities(ui, tex, assets, world, c);
+                }
                 5 => appeal::draw(ui, tex, assets, c),
                 6 => titles::draw(ui, world, c, actions),
-                _ => {
-                    ui.label(RichText::new(lang::tr("ui.character_sheet.distribution_work")).size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
-                    crate::ui_jobs::personal_orders(ui, tex, assets, world, c, actions);
-                    if let Some(id) = c.working_for && let Some(p) = world.players.iter().find(|p| p.player_id == id) {
-                        ui.label(lang::trf("ui.character_sheet.i_m_towns_work", &[format_args!("{}", p.display_name), format_args!("{}", p.town_name)]));
-                    }
-                    ui.add_space(10.0);
-                    if c.carrying_voxels > 0 && let Some(id) = c.carrying {
-                        ui.label(lang::trf("ui.character_sheet.handheld_rest_blocks", &[format_args!("{}", world.resources.get(id).display_name),
-                            format_args!("{}", c.carrying_voxels)]));
-                    }
-                    ui.label(lang::trf("ui.character_sheet.pack_weight", &[format_args!("{}", c.carry_weight(world)), format_args!("{}", c.carry_capacity(world))]));
-                    for (label, items) in [(lang::tr("ui.character_sheet.workshops_delivered"), &c.craft_pack), (lang::tr("ui.character_sheet.personal_backpack"), &c.backpack)] {
-                        if items.is_empty() { continue; }
-                        ui.label(RichText::new(lang::trf("ui.character_sheet.item", &[format_args!("{label}"), format_args!("{}", items.len())])).size(14.5).strong().color(Color32::from_rgb(255, 224, 128)));
-                        for it in items {
-                            let def = world.resources.get(it.resource_id());
-                            if it.build_voxels > 0 {
-                                ui.label(lang::trf("ui.character_sheet.rest_blocks", &[format_args!("{}", def.display_name), format_args!("{}", it.build_voxels)]));
-                            } else {
-                                let text = crate::ui_hud::item::description(it.quality, world.maker_name(it.maker));
-                                ui.label(format!("• {} ×{} · {text}", def.display_name, it.stacks_left));
-                            }
-                        }
-                    }
-                    if c.backpack.is_empty() && c.craft_pack.is_empty() {
-                        ui.weak(lang::tr("ui.character_sheet.backpack_empty"));
-                    }
-                }
+                _ => {}
                 });
             });
         });

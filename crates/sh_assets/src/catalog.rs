@@ -88,10 +88,15 @@ impl EntityCatalog {
             let model_origin = if in_mesh {
                 glam::Quat::from_rotation_y(-furn.model_yaw) * furn.model_origin
             } else { furn.model_origin };
+            //祝福前后的纪念碑共用原版名称和图标，在放置目录里标清形态。
+            let display_name = if def.uri.strip_suffix(":blessed").and_then(|base| resources.find(base))
+                .is_some_and(|id| resources.get(id).display_name == def.display_name) {
+                lang::trf("ui.hud.blessed_fixture", &[format_args!("{}", def.display_name)])
+            } else { def.display_name.clone() };
             entries.push(CatalogEntry {
                 resource_id: Some(def.id),
                 uri: def.uri.clone(),
-                display_name: def.display_name.clone(),
+                display_name,
                 category: cat,
                 qb_path: furn.placed_qb.clone(),
                 icon_path: def.icon_path.clone(),

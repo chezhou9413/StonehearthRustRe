@@ -78,7 +78,7 @@ pub(super) fn begin(world: &mut GameWorld, index: usize) {
     for (i, start) in guests {
         if goals.is_empty() { break; }
         if !world.topology.are_connected(start, root) { continue; }
-        let Some(path) = world.site_path(start, &goals) else { continue };
+        let Some(path) = world.site_path(owner, start, &goals) else { continue };
         let goal = path.last().copied().unwrap_or(start);
         goals.retain(|p| *p != goal);
         crate::survival_tasks::drop_held_item_now(world, i);

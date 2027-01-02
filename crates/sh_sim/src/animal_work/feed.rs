@@ -114,7 +114,7 @@ fn feed_route(world: &GameWorld, p: &PastureZone, start: IVec3, budget: &mut usi
         .map(|g| p.feed_surface(&world.terrain, g)).collect();
     *budget -= 1;
     //货源可能在屋内或楼层间，返程沿连通分块寻路。
-    world.site_path(start, &goals)
+    world.site_path(p.owner, start, &goals)
 }
 
 //先面向货源播放拾取动作，确认牧场需求、预约货源和返程路线都有效后再领料。

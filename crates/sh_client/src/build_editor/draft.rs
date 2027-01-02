@@ -37,6 +37,7 @@ pub struct BuildingDraft {
     pub selected_structure: Option<u32>,
     //下标与当前草图的配件顺序对应，按倒序删除不会影响尚待处理的配件。
     pub selected_fixtures: BTreeSet<usize>,
+    pub fixture_conflicts: Option<BTreeSet<usize>>,
     pub(super) layout: Layout,
     pub(super) selected_walls: Vec<usize>,
     pub(super) block_faces: HashMap<u32, super::blocks::BlockFace>,
@@ -73,6 +74,7 @@ impl Default for BuildingDraft {
             roof_cfg: RoofConfig::default(),
             selected_structure: None,
             selected_fixtures: BTreeSet::new(),
+            fixture_conflicts: None,
             layout: Layout::default(),
             selected_walls: Vec::new(),
             block_faces: HashMap::new(),
@@ -248,6 +250,7 @@ impl BuildingDraft {
             selected_others: self.selected_others.clone(),
             selected_structure: self.selected_structure, hide_roof: self.hide_roof, view: self.view,
             selected_fixtures: self.selected_fixtures.clone(), fixture_quality: self.fixture_quality,
+            fixture_conflicts: self.fixture_conflicts.clone(),
             portal_uri: self.portal_uri.clone(), portal_tab: self.portal_tab,
             roof_cfg: self.roof_cfg.clone(), block_height: self.block_height, block_kind: self.block_kind,
             wall_facing: self.wall_facing,
@@ -321,6 +324,7 @@ impl BuildingDraft {
 
     //交付成功后结束当前设计，撤销不能把已经落地的建筑叠回草图。
     pub fn finish_design(&mut self) {
+        self.fixture_conflicts = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.select_part(None);

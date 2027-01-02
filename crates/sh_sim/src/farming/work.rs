@@ -218,7 +218,7 @@ pub(crate) fn reroute(world: &mut GameWorld, i: usize, budget: &mut usize) {
     let goals = super::dispatch::reachable_stands(world, start, cell);
     if !goals.is_empty() {
         *budget -= 1;
-        if let Some(path) = crate::pathfinder::work_path(world, start, &goals) {
+        if let Some(path) = crate::pathfinder::work_path(world, Some(world.citizens[i].owner), start, &goals) {
             world.citizens[i].path = path.into();
             return;
         }

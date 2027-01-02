@@ -437,8 +437,8 @@ impl CampaignState {
 //旗帜加成按所属城镇计算。
 impl crate::town::TownState {
     //巧思之旗把道路移速增益从两成提高到六成。
-    pub fn road_speed_bonus_mult(&self) -> f32 {
-        if self.has_banner(TownBannerBuff::Cunning) { 3.0 } else { 1.0 }
+    pub fn road_speed(&self) -> f32 {
+        if self.has_banner(TownBannerBuff::Cunning) { 1.6 } else { 1.2 }
     }
 
     //活力之旗将作物和树木生长时间缩短四分之一。

@@ -374,13 +374,13 @@ impl ReceivingStands {
     }
 
     //普通退料直接查询本批已有的站位表，跨层和远距离任务仍使用工地通道与分层寻路。
-    fn route(&self, world: &GameWorld, start: IVec3) -> Option<Vec<IVec3>> {
+    fn route(&self, world: &GameWorld, owner: u8, start: IVec3) -> Option<Vec<IVec3>> {
         let (lo, hi) = self.bounds;
         if self.goals.len() > 16 && lo.y >= start.y - 1 && hi.y <= start.y + 1 {
-            return crate::pathfinder::receiving_path(world, start, self.bounds, &self.goals,
+            return crate::pathfinder::receiving_path(world, owner, start, self.bounds, &self.goals,
                 |cell| self.slots.contains_key(&cell));
         }
-        world.site_path(start, &self.goals)
+        world.site_path(owner, start, &self.goals)
     }
 }
 
@@ -463,7 +463,7 @@ pub(crate) fn reroute_cargo(world: &mut GameWorld, carriers: &[(usize, ResourceI
         .map(|&(idx, kind)| {
             let stands = &targets[&(world.citizens[idx].work_player(), kind)];
             let _resident = sh_assets::profile::citizen(world.citizens[idx].id, "sim.hauling.we_re_looking_way_out");
-            stands.route(world, world.citizens[idx].cell_pos())
+            stands.route(world, world.citizens[idx].owner, world.citizens[idx].cell_pos())
         })
         .collect();
     *budget -= requests.len();

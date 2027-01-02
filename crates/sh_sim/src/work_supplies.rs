@@ -174,7 +174,7 @@ fn begin(
     };
     let camp_path = if account && let Some((_, goals)) = camp_pickup(world, owner)
         && world.topology.any_connected(start, &goals) {
-        let path = world.site_path(start, &goals);
+        let path = world.site_path(world.citizens[i].owner, start, &goals);
         //营地通路刚被堵住时，改去找实物也要占用一次寻路预算。
         if path.is_none() {
             if *budget == 0 { return; }
@@ -286,7 +286,7 @@ pub(crate) fn advance(world: &mut GameWorld, i: usize, mut trip: WorkTrip, budge
     let Some(edge) = contact else {
         if *budget == 0 { return; }
         *budget -= 1;
-        let Some((stand, path)) = stations::route(world, site, kind, cell) else {
+        let Some((stand, path)) = stations::route(world, world.citizens[i].owner, site, kind, cell) else {
             interrupt_citizen_task(world, i, true);
             return;
         };

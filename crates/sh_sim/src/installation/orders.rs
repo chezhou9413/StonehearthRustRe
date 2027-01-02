@@ -156,9 +156,9 @@ impl GameWorld {
             .map(|c| c.cell_pos()).filter(|&p| self.topology.any_connected(p, pickup) && self.topology.any_connected(p, &stands))
             .min_by_key(|&p| (p - cell).length_squared());
         let reachable = nearest.is_some_and(|start| {
-            let Some(path) = crate::pathfinder::work_path(self, start, pickup) else { return false };
+            let Some(path) = crate::pathfinder::work_path(self, Some(owner), start, pickup) else { return false };
             let from = path.last().copied().unwrap_or(start);
-            stands.contains(&from) || crate::pathfinder::work_path(self, from, &stands).is_some()
+            stands.contains(&from) || crate::pathfinder::work_path(self, Some(owner), from, &stands).is_some()
         });
         Some(DeliveryPreview { reachable, missing })
     }

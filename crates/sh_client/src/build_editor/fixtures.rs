@@ -1,5 +1,5 @@
 use sh_assets::i18n as lang;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use glam::IVec3;
 use sh_assets::{building_template::BlueprintFixture, defs::ResourceCatalog, vanilla::{fixtures::{WindowFrame, wall_rotation}, items::FurnitureSpec}};
 use sh_sim::{VoxelRayHit, VoxelWorld};
@@ -28,9 +28,17 @@ pub(crate) fn check_geometry(voxels: &HashMap<IVec3, DraftVoxel>, fixtures: &[Bl
     check_fixture_overlap(fixtures, catalog)
 }
 
-//沿横轴扫描原始方盒，贴边允许相邻，同一件家具的多个方盒可以相交。
+//普通草图禁止配件重叠，带冲突导入的图纸需要标记每一对重叠的配件。
 pub(super) fn check_fixture_overlap<'a>(fixtures: impl IntoIterator<Item = &'a BlueprintFixture>,
     catalog: &ResourceCatalog) -> Result<(), &'static str> {
+    if overlapping_fixtures(fixtures, catalog).is_empty() { Ok(()) }
+    else { Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors")) }
+}
+
+//沿横轴扫描原始方盒，贴边允许相邻，同一件家具的多个方盒可以相交。
+fn overlapping_fixtures<'a>(fixtures: impl IntoIterator<Item = &'a BlueprintFixture>,
+    catalog: &ResourceCatalog) -> BTreeSet<usize> {
+    let mut conflicts = BTreeSet::new();
     let mut regions = Vec::new();
     for (i, f) in fixtures.into_iter().enumerate() {
         let Some(spec) = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref()) else { continue };
@@ -43,11 +51,11 @@ pub(super) fn check_fixture_overlap<'a>(fixtures: impl IntoIterator<Item = &'a B
             if a.x >= hi.x { break; }
             if y == other_y && spec.shares_floor(other) { continue; }
             if i != j && a.cmplt(hi).all() && b.cmpgt(lo).all() {
-                return Err(lang::tr("client.build_editor.overlay_spare_parts_existing_doors"));
+                conflicts.extend([i, j]);
             }
         }
     }
-    Ok(())
+    conflicts
 }
 
 //门窗占开口内部，普通配件按实际接触面检查背板或底面。
@@ -77,6 +85,25 @@ fn flip_door(f: &mut BlueprintFixture, spec: &FurnitureSpec) {
 }
 
 impl BuildingDraft {
+    //只重查带冲突导入的图纸，移动、拆除、撤销和补墙后按新占格更新标记。
+    pub fn refresh_conflicts(&mut self, world: &sh_sim::GameWorld) {
+        let Some(conflicts) = &mut self.fixture_conflicts else { return };
+        let catalog = &world.resources;
+        let windows: Vec<_> = self.fixtures.iter().filter_map(|f| f.window_frame(catalog)).collect();
+        *conflicts = overlapping_fixtures(&self.fixtures, catalog);
+        for (i, f) in self.fixtures.iter().enumerate() {
+            let spec = catalog.find(&f.uri).and_then(|id| catalog.get(id).meta.furniture.as_ref());
+            if spec.is_none_or(|s| check_fixture(&self.voxels, f, s, &world.terrain, &windows).is_err()) {
+                conflicts.insert(i);
+            }
+        }
+    }
+
+    //预览和正式下单都不允许带着标红配件开工。
+    pub fn has_fixture_conflicts(&self) -> bool {
+        self.fixture_conflicts.as_ref().is_some_and(|set| !set.is_empty())
+    }
+
     //从实际命中的楼板或墙面计算摆放点，悬停与落笔使用相同的旋转、支撑和占用规则。
     pub fn fixture_at(&self, hit: VoxelRayHit, uri: &str, rotation: i32,
                       world: &sh_sim::GameWorld, replacing: Option<u32>) -> Result<BlueprintFixture, &'static str> {

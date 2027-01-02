@@ -232,17 +232,31 @@ pub fn build_site_mesh(site: &ConstructionSite, hidden: &std::collections::HashS
     build_colored_voxel_mesh(&cells, rows)
 }
 
-//平面预览只画底层，便于对齐地基。剖视只去掉屋面，整栋的碰撞校验和下单仍使用原图。
-pub fn build_template_mesh(bp: &sh_assets::building_template::CompiledBlueprint, view: crate::terrain_vision::BuildingVision) -> MeshData {
+//手砌屋面在导入图纸中只有方块标记，剖视沿首层上方的楼板或墙顶切开。
+fn block_roof_ceiling(bp: &sh_assets::building_template::CompiledBlueprint) -> i32 {
+    use sh_assets::building_template::BuildVoxelKind as Kind;
+    if bp.voxels.iter().any(|v| v.kind == Kind::Roof) { return i32::MAX; }
+    let Some(base) = bp.voxels.iter().filter(|v| matches!(v.kind, Kind::Floor | Kind::Road)).map(|v| v.local.y).min()
+        else { return i32::MAX };
+    let Some(top) = bp.voxels.iter().filter(|v| matches!(v.kind, Kind::Wall | Kind::Column)).map(|v| v.local.y).max()
+        else { return i32::MAX };
+    bp.voxels.iter().filter(|v| matches!(v.kind, Kind::Floor | Kind::Road) && v.local.y > base + 1)
+        .map(|v| v.local.y).min().unwrap_or(top + 1)
+}
+
+//平面预览只画底层，剖视只影响网格，碰撞和下单仍使用原图。
+pub fn build_template_mesh(bp: &sh_assets::building_template::CompiledBlueprint, view: crate::terrain_vision::BuildingVision) -> (MeshData, i32) {
     use crate::terrain_vision::BuildingVision;
     use sh_assets::building_template::BuildVoxelKind;
     let bottom = bp.voxels.iter().map(|v| v.local.y).min();
+    let ceiling = if view == BuildingVision::Xray { block_roof_ceiling(bp) } else { i32::MAX };
     let hide_roof = view == BuildingVision::Xray && bp.voxels.iter().any(|v| v.kind != BuildVoxelKind::Roof);
     let cells: Vec<_> = bp.voxels.iter().filter(|v| {
         if view == BuildingVision::Flat { Some(v.local.y) == bottom }
-        else { !hide_roof || v.kind != BuildVoxelKind::Roof }
+        else { v.local.y < ceiling && (!hide_roof || v.kind != BuildVoxelKind::Roof) }
     }).map(|v| (v.local, v.color)).collect();
-    build_colored_voxel_mesh(&cells, ..)
+    let fixture_ceiling = if view == BuildingVision::Flat { i32::MIN } else { ceiling };
+    (build_colored_voxel_mesh(&cells, ..), fixture_ceiling)
 }
 
 //按当前可见楼层生成草图外表面，隐藏屋顶时保留室内结构。

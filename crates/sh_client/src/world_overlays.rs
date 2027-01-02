@@ -110,6 +110,7 @@ pub fn draw_world_overlays(
     camera: &OrbitCamera,
     motion: &RenderMotion,
     cut: &MiningCut,
+    buildings: &crate::terrain_vision::BuildingCut,
     selected: Option<SelectedTarget>,
 ) {
     let screen = ctx.screen_rect();
@@ -483,7 +484,9 @@ pub fn draw_world_overlays(
             continue;
         }
         if let Some(bin) = fuel && world.terrain_visible(f.pos)
-            && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 1.2, screen)
+            && buildings.fixture_visible(f, assets.catalog.get(&f.uri)) && models.entity_mesh(&f.uri).is_some()
+            && !world.dismantling_fixture(f)
+            && let Some(anchor) = project_to_screen(vp, f.work_surface(&world.resources) + Vec3::Y * 0.45, screen)
             && screen.contains(anchor) {
             let rule = &world.resources.fuels[&bin.station];
             let batches = bin.units(rule) / u32::from(rule.per_use);
@@ -493,7 +496,7 @@ pub fn draw_world_overlays(
                 let (label, color) = if empty { (lang::tr("ui.hud.fuel_shortage").to_owned(), Color32::LIGHT_RED) }
                     else { (lang::trf("ui.hud.fuel_batches_left", &[format_args!("{batches}")]), Color32::GOLD) };
                 let galley = painter.layout_no_wrap(label, crate::ui_game_skin::control_font(14.0), color);
-                let center = if empty { anchor - egui::vec2(0.0, 28.0) } else { anchor };
+                let center = if empty { anchor - egui::vec2(0.0, 24.0) } else { anchor };
                 let r = Rect::from_center_size(center, galley.size());
                 painter.rect_filled(r.expand2(egui::vec2(5.0, 2.0)), 2.0, Color32::from_black_alpha(220));
                 painter.galley(r.min, galley, color);

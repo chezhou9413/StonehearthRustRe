@@ -20,7 +20,7 @@ fn vacate_site_furniture(world: &mut GameWorld, site_id: u32) {
 
 impl GameWorld {
     //已进入拆除流程的建筑不再接受床位和座位预约。
-    pub(crate) fn dismantling_fixture(&self, f: &crate::building::PlacedFurniture) -> bool {
+    pub fn dismantling_fixture(&self, f: &crate::building::PlacedFurniture) -> bool {
         f.building_id.and_then(|id| self.building(id)).is_some_and(|site| site.phase == ConstructionPhase::Demolishing)
     }
 

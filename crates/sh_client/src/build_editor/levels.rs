@@ -14,7 +14,7 @@ impl BuildingDraft {
         let Some(base) = self.base_ground_y else { return levels };
         let mut tops = HashMap::<u32, i32>::new();
         for (p, v) in &self.voxels {
-            if v.kind == Kind::Floor {
+            if v.kind == Kind::Floor || v.kind == Kind::Road && self.fixture_conflicts.is_some() {
                 levels.insert(p.y - base);
             } else if v.kind == Kind::Column {
                 let top = p.y + 1 - base;
@@ -65,9 +65,11 @@ impl BuildingDraft {
             mode.visible(previous, p, v.kind, v.wall) != mode.visible(camera, p, v.kind, v.wall));
     }
 
-    //只有编辑器的分层开关裁去上层。建筑透视只切墙和屋顶，保留各层楼板。
+    //无屋面标记的冲突图纸在透视时按当前楼层切开，便于找到被上层挡住的配件。
     pub fn ceiling(&self) -> i32 {
-        if !self.hide_roof { return i32::MAX; }
+        if !self.hide_roof && !(self.view.0 == BuildingVision::Xray && self.fixture_conflicts.is_some() && self.roofs.is_empty()) {
+            return i32::MAX;
+        }
         let Some(base) = self.base_ground_y else { return i32::MAX };
         self.levels().range(self.floor_offset + 1..).next().map_or(i32::MAX, |y| base + y)
     }

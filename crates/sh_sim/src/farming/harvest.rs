@@ -116,7 +116,7 @@ fn another_field(world: &mut GameWorld, i: usize, budget: &mut usize) -> bool {
         return work::begin(world, i, idx, kind, amount, Vec::new());
     }
     *budget -= 1;
-    let Some(path) = work_path(world, start, &goals) else {
+    let Some(path) = work_path(world, Some(world.citizens[i].owner), start, &goals) else {
         let cell = world.farm_plots[idx].cell;
         world.cooldowns.mark_failed(FailureCooldowns::pack_cell(3, cell), world.tick_count);
         return false;

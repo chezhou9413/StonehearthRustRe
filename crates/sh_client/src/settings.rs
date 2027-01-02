@@ -104,6 +104,14 @@ impl GraphicsSettings {
     }
 }
 
+//属性方案沿用原来的数组格式，完整方案还记录特性的稳定标识。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RosterPresetMember {
+    Stats([u8; 3]),
+    Full { stats: [u8; 3], traits: Vec<String> },
+}
+
 //保存在项目根目录 settings.json 中的游戏设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,7 +149,7 @@ pub struct GameSettings {
     pub default_colony_scale: usize,
     pub autosave_enabled: bool,
     pub auto_rescue: bool,
-    pub roster_presets: [Vec<[u8; 3]>; 4],
+    pub roster_presets: [Vec<RosterPresetMember>; 4],
     pub population_limit: Option<usize>,
     pub ace: sh_sim::quests::TownPreferences,
     pub load_paused: bool,

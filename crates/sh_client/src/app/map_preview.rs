@@ -45,7 +45,7 @@ impl RunningState {
             marks.door_facing(p.as_vec3() + lo, p.as_vec3() + hi, f.rotation_deg, false);
         };
         if self.tool == ToolMode::PlaceTemplate && let Some(t) = self.template_preview.as_ref().and_then(|p| p.drawing()) {
-            for f in t.fixtures { mark_door(marks, f, t.origin); }
+            for (_, f) in t.visible_fixtures() { mark_door(marks, f, t.origin); }
             return;
         }
         if !self.ui_state.editing_draft(self.tool, self.selected) { return; }

@@ -182,7 +182,7 @@ fn search(world: &mut GameWorld, i: usize, wait: f32, dt: f32, budget: &mut usiz
     let warehouse = storage::choose(world, i).and_then(|(selected, slot, target)| {
         *budget -= 1;
         let goals = destination_stands(world, slot, target);
-        if let Some(path) = world.site_path(start, &goals) {
+        if let Some(path) = world.site_path(world.citizens[i].owner, start, &goals) {
             return Some((CraftDelivery::Storage(slot), path, selected));
         }
         world.cooldowns.mark_failed(FailureCooldowns::pack_cell(10, target), world.tick_count);

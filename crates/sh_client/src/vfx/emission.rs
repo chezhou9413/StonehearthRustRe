@@ -152,8 +152,8 @@ impl ParticleSystem {
             let rotation = if angles == Vec3::ZERO { facing } else {
                 facing * Quat::from_euler(glam::EulerRot::XYZ, angles.x, angles.y, angles.z)
             };
-            let offset = facing * sample_xyz(&def.translation, t, axis_rand)
-                + rotation * origin_point(def.origin, sample);
+            //偏心挂点随发射器旋转，已经发出的水滴保持出生时的位置。
+            let offset = rotation * (sample_xyz(&def.translation, t, axis_rand) + origin_point(def.origin, sample));
             let theta = def.angle_deg.sample(t, axis_rand[0]).to_radians();
             let dir = if theta == 0.0 { rotation * Vec3::NEG_Z } else {
                 let (sin, cos) = theta.sin_cos();

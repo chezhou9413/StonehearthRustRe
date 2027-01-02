@@ -16,6 +16,7 @@ use crate::ui_game_skin::control_font;
 use crate::ui_hud::item::{self, quality_color};
 use crate::ui_shell_kit::{paint_icon_contain, paint_outlined_text, sh_green_button};
 
+mod backpack;
 mod picker;
 
 const SLOTS: [GearSlot; GearSlot::COUNT] = GearSlot::ALL;
@@ -308,11 +309,16 @@ pub(super) fn draw(
     if editable {
         ui.label(RichText::new(lang::tr("ui.character_sheet.gear_hint")).size(13.0).color(SECTION_GOLD));
     }
-    let col_w = ((total_w - CARD_GAP_X) * 0.5).floor();
+    let pack_width = (total_w * 0.28).floor();
+    let col_w = ((total_w - pack_width - 12.0 - CARD_GAP_X) * 0.5).floor();
     let slots = SLOTS.into_iter().filter(|slot| world.uses_gear_slot(c, *slot));
     let rows = slots.clone().count().div_ceil(2) as f32;
-    let grid_h = CARD_HEIGHT * rows + CARD_GAP_Y * (rows - 1.0);
+    let grid_h = (CARD_HEIGHT * rows + CARD_GAP_Y * (rows - 1.0)).max(144.0);
     let (grid_r, _) = ui.allocate_exact_size(vec2(total_w, grid_h), Sense::hover());
+    let pack = grid_r.with_min_x(grid_r.right() - pack_width);
+    crate::ui_shell_kit::sh_clipped_child(ui, pack, |ui| {
+        egui::ScrollArea::vertical().id_salt(("backpack", c.id)).show(ui, |ui| backpack::draw(ui, tex, assets, world, c));
+    });
 
     for (idx, slot) in slots.enumerate() {
         let col = (idx % 2) as f32;
@@ -380,6 +386,13 @@ pub(super) fn draw(
     }
 
     ui.add_space(12.0);
+    ui.label(RichText::new(lang::tr("ui.character_sheet.distribution_work")).size(14.5).strong().color(SECTION_GOLD));
+    crate::ui_jobs::personal_orders(ui, tex, assets, world, c, actions);
+    if let Some(id) = c.working_for && let Some(p) = world.players.iter().find(|p| p.player_id == id) {
+        ui.label(lang::trf("ui.character_sheet.i_m_towns_work", &[format_args!("{}", p.display_name), format_args!("{}", p.town_name)]));
+    }
+
+    ui.add_space(10.0);
     ui.label(RichText::new(t("ui.sheet.race")).size(14.0).strong().color(SECTION_GOLD));
     ui.horizontal_wrapped(|ui| {
         for r in assets.vanilla.races.choices() {

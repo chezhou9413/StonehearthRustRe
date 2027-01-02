@@ -1335,10 +1335,10 @@ impl VoxelWorld {
 
     //仅在可走格读取地表代价，涉水时再检查水深。
     #[inline]
-    pub(crate) fn walk_costs(&self, p: IVec3) -> Option<(u8, u8)> {
+    pub(crate) fn walk_costs(&self, p: IVec3, road_costs: (u8, u8)) -> Option<(u8, u8)> {
         let (chunk, [x, y, z]) = self.stand_at(p)?;
         let road = self.has_roads() && chunk.nav_local(x, y, z) & NAV_ROAD != 0;
-        let (straight, diagonal) = if road { (8, 11) } else { (10, 14) };
+        let (straight, diagonal) = if road { road_costs } else { (10, 14) };
         if chunk.get_local(x, y, z).is_water() {
             if self.is_shallow_water_stand(p.x, p.y, p.z) { return Some((straight + 28, diagonal + 36)); }
             return Some((straight + 55, diagonal + 70));

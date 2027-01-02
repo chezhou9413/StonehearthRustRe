@@ -61,10 +61,17 @@ pub enum CampPreview {
 //模板中的结构与配件分开绘制，仅含配件的蓝图没有结构网格。
 pub struct TemplateGhost<'a> {
     pub bp: &'a sh_assets::building_template::CompiledBlueprint,
-    pub fixtures: &'a [sh_assets::building_template::BlueprintFixture],
+    pub fixture_ceiling: i32,
     pub mesh: Option<&'a GpuMesh>,
     pub origin: IVec3,
     pub valid: bool,
+}
+
+impl TemplateGhost<'_> {
+    //按结构的切面筛掉楼上配件，保留图纸原下标用于标记冲突。
+    pub(crate) fn visible_fixtures(&self) -> impl Iterator<Item = (usize, &sh_assets::building_template::BlueprintFixture)> {
+        self.bp.fixtures.iter().enumerate().filter(|(_, f)| f.local_pos.y < self.fixture_ceiling)
+    }
 }
 
 //任务专仓只在加载扩展并接取实物委托后请求模型。
@@ -1108,24 +1115,28 @@ impl VulkanRenderer {
             if let Some(mesh) = template.mesh {
                 blueprint = Some((mesh, Mat4::from_translation(template.origin.as_vec3()), tint));
             }
-            for fx in template.fixtures {
+            for (index, fx) in template.visible_fixtures() {
                 let pos = (template.origin + fx.local_pos).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                 if let Some(mesh) = models.entity_mesh(&fx.uri) {
                     let mat = planned_transform(&fx.uri, pos, (fx.rotation_deg as f32).to_radians());
                     designed.push_pair(mesh, models.entity_translucent_mesh(&fx.uri), mat,
-                        if template.valid { design_tint(&fx.uri) } else { tint });
+                        if template.bp.meta.fixture_conflicts.binary_search(&index).is_ok() { [2.4, 0.09, 0.06, 0.0] }
+                        else if template.valid { design_tint(&fx.uri) } else { tint });
                 }
             }
         }
         if let Some(draft) = draft {
             let ceiling = if draft.fixtures.is_empty() { i32::MAX } else { draft.ceiling() };
-            for fixture in &draft.fixtures {
+            for (index, fixture) in draft.fixtures.iter().enumerate() {
                 if !draft.visible_fixture(fixture, ceiling) { continue; }
                 let pos = fixture.local_pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
                 if !main_frustum.intersects_sphere(pos, 3.0) { continue; }
                 let mat = planned_transform(&fixture.uri, pos, (fixture.rotation_deg as f32).to_radians());
                 if let Some(mesh) = models.entity_mesh(&fixture.uri) {
-                    designed.push_pair(mesh, models.entity_translucent_mesh(&fixture.uri), mat, design_tint(&fixture.uri));
+                    let tint = if draft.fixture_conflicts.as_ref().is_some_and(|set| set.contains(&index)) {
+                        [2.4, 0.09, 0.06, 0.0]
+                    } else { design_tint(&fixture.uri) };
+                    designed.push_pair(mesh, models.entity_translucent_mesh(&fixture.uri), mat, tint);
                 }
             }
         }

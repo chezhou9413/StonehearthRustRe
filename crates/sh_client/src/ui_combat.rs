@@ -98,70 +98,50 @@ pub fn draw_original_party_editor(
                 }
             }
 
-            //显示小队战旗和撤员指令。
+            //第一行发布战旗，第二行管理现有命令和队员。
             let cmd_y = tab_y + 44.0;
-            let cmd_r = Rect::from_min_size(Pos2::new(win_r.left() + 18.0, cmd_y), Vec2::new(win_r.width() - 36.0, 44.0));
+            let cmd_r = Rect::from_min_size(Pos2::new(win_r.left() + 18.0, cmd_y), Vec2::new(win_r.width() - 36.0, 80.0));
             paint_gui_well(ui.painter(), ctx, tex, assets, cmd_r);
-            sh_clipped_child(ui, cmd_r.shrink(6.0), |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(ic) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/unit_frame/images/defend_location.png") {
-                        ui_icon_contain(ui, &ic, Vec2::splat(22.0));
-                    }
-                    if ui.button(t("ui.party.defend")).clicked() {
-                        *tool = ToolMode::PartyDefend;
-                        ui_state.show_party_editor = false;
-                        actions.select_target = Some(crate::ui::SelectedTarget::Party(p_idx as u8));
-                        actions.submenu_select = true;
-                    }
-                    if let Some(ic) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png") {
-                        ui_icon_contain(ui, &ic, Vec2::splat(22.0));
-                    }
-                    if ui.button(t("ui.party.attack")).clicked() {
-                        ui_state.selected_party_idx = p_idx as u8;
-                        ui_state.ordering_citizen = None;
-                        *tool = ToolMode::PartyAttack;
-                        ui_state.show_party_editor = false;
-                        actions.select_target = Some(crate::ui::SelectedTarget::Party(p_idx as u8));
-                        actions.submenu_select = true;
-                    }
-                    if let Some(ic) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/unit_frame/images/move_to_icon.png") {
-                        ui_icon_contain(ui, &ic, Vec2::splat(22.0));
-                    }
-                    if ui.button(lang::tr("ui.combat.flags")).clicked() {
-                        *tool = ToolMode::PartyMove;
-                        ui_state.show_party_editor = false;
-                        actions.select_target = Some(crate::ui::SelectedTarget::Party(p_idx as u8));
-                        actions.submenu_select = true;
-                    }
-                    if let Some(ic) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/unit_frame/images/cancel_order.png") {
-                        ui_icon_contain(ui, &ic, Vec2::splat(20.0));
-                    }
-                    if ui.button(t("ui.party.clear_order")).clicked() {
-                        actions.player_commands.push(PlayerCommand::SetPartyOrder {
-                            party_idx: p_idx as u8,
-                            citizen_id: None, target_id: None,
-                            order_kind: 0,
-                            target_pos: [0.0; 3],
-                        });
-                        actions.small_click = true;
-                    }
-                    if ui.button(lang::tr("ui.combat.remove_all")).clicked() {
-                        for c in world.citizens.iter().filter(|c| c.owner == world.viewer && c.party == Some(p_idx as u8)) {
-                            actions.player_commands.push(PlayerCommand::AssignPartyMember {
-                                citizen_id: c.id,
-                                party_idx: None,
-                            });
-                        }
-                        actions.small_click = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(t("ui.party.summon_raid")).clicked() {
-                            actions.player_commands.push(PlayerCommand::SummonRaidWave);
-                            actions.clicked_ui = true;
-                        }
-                    });
+            let inner = cmd_r.shrink(6.0);
+            let width = (inner.width() - 16.0) / 3.0;
+            let mut command = |index: usize, label: &str, icon: &str| {
+                let offset = Vec2::new((index % 3) as f32 * (width + 8.0), (index / 3) as f32 * 38.0);
+                let rect = Rect::from_min_size(inner.min + offset, Vec2::new(width, 30.0));
+                let text = RichText::new(label).size(14.0);
+                let button = if !icon.is_empty() && let Some(ic) = tex.get_or_load_icon(ctx, assets, icon) {
+                    egui::Button::image_and_text((ic.id(), Vec2::splat(20.0)), text)
+                } else { egui::Button::new(text) };
+                ui.put(rect, button.truncate()).on_hover_text(label).clicked()
+            };
+            for (index, (label, icon, mode)) in [
+                (t("ui.party.defend"), "stonehearth/ui/game/unit_frame/images/defend_location.png", ToolMode::PartyDefend),
+                (t("ui.party.attack"), "stonehearth/ui/game/unit_frame/images/attack_entity_or_place.png", ToolMode::PartyAttack),
+                (lang::tr("ui.combat.flags").to_owned(), "stonehearth/ui/game/unit_frame/images/move_to_icon.png", ToolMode::PartyMove),
+            ].into_iter().enumerate() {
+                if command(index, &label, icon) {
+                    *tool = mode;
+                    ui_state.show_party_editor = false;
+                    actions.select_target = Some(crate::ui::SelectedTarget::Party(p_idx as u8));
+                    actions.submenu_select = true;
+                }
+            }
+            if command(3, &t("ui.party.clear_order"), "stonehearth/ui/game/unit_frame/images/cancel_order.png") {
+                actions.player_commands.push(PlayerCommand::SetPartyOrder {
+                    party_idx: p_idx as u8,
+                    citizen_id: None, target_id: None, order_kind: 0, target_pos: [0.0; 3],
                 });
-            });
+                actions.small_click = true;
+            }
+            if command(4, lang::tr("ui.combat.remove_all"), "") {
+                for c in world.citizens.iter().filter(|c| c.owner == world.viewer && c.party == Some(p_idx as u8)) {
+                    actions.player_commands.push(PlayerCommand::AssignPartyMember { citizen_id: c.id, party_idx: None });
+                }
+                actions.small_click = true;
+            }
+            if command(5, &t("ui.party.summon_raid"), "") {
+                actions.player_commands.push(PlayerCommand::SummonRaidWave);
+                actions.clicked_ui = true;
+            }
 
             // 左右双栏：左=本小队成员（含血条/装备/移除），右=待编组战斗或普通居民（点击一键加入）
             let cols_y = cmd_r.bottom() + 10.0;
@@ -184,12 +164,11 @@ pub fn draw_original_party_editor(
                             if let Some(ic) = tex.get_or_load_icon(ctx, assets, world.job_icon(c)) {
                                 ui_icon_contain(ui, &ic, Vec2::splat(24.0));
                             }
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{} · {} Lv.{} (HP {:.0}/{:.0})", c.name, world.job_label(c), c.job_level, c.hp, c.max_hp))
-                                        .size(12.5)
-                                        .color(Color32::WHITE),
-                                );
+                            let available = ui.available_width() - 62.0 - ui.spacing().item_spacing.x;
+                            ui.allocate_ui_with_layout(Vec2::new(available, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                let name = format!("{} · {} Lv.{} (HP {:.0}/{:.0})", c.name, world.job_label(c), c.job_level, c.hp, c.max_hp);
+                                ui.label(RichText::new(&name).size(13.0).color(Color32::WHITE)).on_hover_text(name);
                                 if let Some((order, target)) = world.town(c.owner).orders.personal_order(c.id) {
                                     let label = if matches!(order, sh_sim::PartyOrder::Attack(_)) && target.is_some() {
                                         lang::tr("ui.combat.lock_attack")
@@ -211,7 +190,7 @@ pub fn draw_original_party_editor(
                                 ui.label(RichText::new(lang::trf("ui.combat.equipment", &[format_args!("{wp}"), format_args!("{ar}")])).size(11.0).color(Color32::from_rgb(174, 214, 182)));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button(t("ui.party.remove")).clicked() {
+                                if ui.add_sized([62.0, 24.0], egui::Button::new(RichText::new(t("ui.party.remove")).size(13.0))).clicked() {
                                     actions.player_commands.push(PlayerCommand::AssignPartyMember {
                                         citizen_id: c.id,
                                         party_idx: None,
@@ -242,11 +221,11 @@ pub fn draw_original_party_editor(
                                 .and_then(|pi| world.town(world.viewer).parties.get(pi as usize))
                                 .map(|p| format!(" [{}]", p.name))
                                 .unwrap_or_default();
-                            ui.label(
-                                RichText::new(format!("{} ({} Lv.{}){cur_party}", c.name, world.job_label(c), c.job_level))
-                                    .size(12.0)
-                                    .color(if c.job.is_combat() { Color32::from_rgb(255, 224, 134) } else { Color32::from_rgb(204, 200, 190) }),
-                            );
+                            let name = format!("{} ({} Lv.{}){cur_party}", c.name, world.job_label(c), c.job_level);
+                            let color = if c.job.is_combat() { Color32::from_rgb(255, 224, 134) } else { Color32::from_rgb(204, 200, 190) };
+                            let available = ui.available_width() - 62.0 - ui.spacing().item_spacing.x;
+                            ui.add_sized([available, 24.0], egui::Label::new(RichText::new(&name).size(13.0).color(color)).truncate())
+                                .on_hover_text(name);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let br = ui.allocate_exact_size(Vec2::new(62.0, 24.0), Sense::hover()).0;
                                 if sh_green_button(ui, ctx, tex, assets, br, &t("ui.party.add"), 11.5, 0.72).clicked() {
@@ -262,15 +241,5 @@ pub fn draw_original_party_editor(
                 });
             });
 
-            // 小队徽章装饰（保持原生纵横比不拉伸）
-            if let Some(ban) = tex.get_or_load_icon(ctx, assets, "stonehearth/ui/game/party_editor/images/party_banner.png") {
-                let pc = party.color_rgb;
-                paint_icon_contain(
-                    ui.painter(),
-                    Rect::from_min_size(win_r.min + Vec2::new(20.0, 11.0), Vec2::new(20.0, 30.0)),
-                    &ban,
-                    Color32::from_rgb(pc[0], pc[1], pc[2]),
-                );
-            }
         });
 }

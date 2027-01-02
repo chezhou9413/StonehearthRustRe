@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::IVec3;
-use ironvoxel::{CHUNK_SIZE, CHUNK_VOLUME, ChunkGrid, cell_index, navigation::Navigation};
+use ironvoxel::{CHUNK_SIZE, CHUNK_VOLUME, ChunkGrid, cell_index};
 use rayon::prelude::*;
 
 use crate::voxel_world::VoxelWorld;

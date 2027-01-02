@@ -1,21 +1,21 @@
-# Stonehearth Rust Playtest 0.1.30 for Windows x64 · Seven-mod edition
+# Stonehearth Rust Playtest 0.1.31 for Windows x64 · Seven-mod edition
 
-If you received a combined distribution ZIP, extract it to an empty folder first. Run the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-win64-Setup.exe) to install or update the client and dedicated server. The optional seven-mod bundle is unchanged from 0.1.29. If you already have it, only the installer is needed.
+If you received a combined distribution ZIP, extract it to an empty folder first. Run the [Windows installer](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.31/StonehearthRustRe-0.1.31-win64-Setup.exe) to install or update the client and dedicated server. The optional seven-mod bundle is unchanged from 0.1.29 and 0.1.30. If you already have it, only the installer is needed.
 
-The [seven-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.30/StonehearthRustRe-0.1.30-7Mods-DragonRider-Orbital-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully, Dragon Rider with the Windroost Isles map, and Orbital Support (sh_orbital). To check the files, run `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe, .\*.md` in PowerShell and compare the hashes with the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.30) or the `SHA256SUMS.txt` included in the combined ZIP.
+The [seven-mod bundle](https://github.com/chezhou9413/StonehearthRustRe/releases/download/v0.1.31/StonehearthRustRe-0.1.31-7Mods-DragonRider-Orbital-win64.zip) includes ACE, Extra Map Options, Firefly Clan, Reedfolk of Reedwick, Prepare Carefully, Dragon Rider with the Windroost Isles map, and Orbital Support (sh_orbital). To check the files, run `Get-FileHash -Algorithm SHA256 .\*.zip, .\*.exe, .\*.md` in PowerShell and compare the hashes with the [release page](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.31) or the `SHA256SUMS.txt` included in the combined ZIP.
 
 Install Stonehearth first. The playtest reads models, audio, dictionaries and building templates from your local game. Keep both installations in separate folders.
 
 ## Install or update
 
-To upgrade, run the 0.1.30 installer and choose **Update**. Update hosts, clients and dedicated servers together.
+To upgrade, run the 0.1.31 installer and choose **Update**. Update hosts, clients and dedicated servers together.
 
-1. Close the game and dedicated server and back up the entire `saves` folder. **Versions 0.1.29 and later use the terrain generation rules from 0.1.27. Buildings in towns created with 0.1.28 may no longer line up with the terrain. Start a new town in 0.1.30 or keep playing the old town with [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) and its matching mods.** This build still uses save format 15. Start a new town when upgrading from 0.1.25 or earlier. To back up or share a town, copy its `.shsave` file and matching `.regions` folder together.
+1. Close the game and dedicated server and back up the entire `saves` folder. **Versions 0.1.29 and later use the terrain generation rules from 0.1.27. Buildings in towns created with 0.1.28 may no longer line up with the terrain. Start a new town in 0.1.31 or keep playing the old town with [0.1.28](https://github.com/chezhou9413/StonehearthRustRe/releases/tag/v0.1.28) and its matching mods.** This build still uses save format 15. Start a new town when upgrading from 0.1.25 or earlier. To back up or share a town, copy its `.shsave` file and matching `.regions` folder together.
 2. Run the Windows setup program and select English. When asked for Stonehearth, choose the folder containing `mods\stonehearth.smod`. In Steam you can find it by choosing **Manage → Browse local files**.
 3. Choose a separate folder for the playtest. For an existing installation, confirm the location and use **Update** or **Repair**. Setup preserves saves, settings, mods and trust preferences.
 4. Open **Stonehearth Rust Playtest** from the Start menu. To change languages, go to **Settings → System → Language**, select a language and confirm. Updates keep your existing language preference. If the menus are in Chinese, choose **设置 → 系统 → 界面语言 → English** and confirm.
 
-If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.30/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
+If the game cannot locate Stonehearth, check `asset_paths.json` next to `StonehearthRustRe.exe`. Follow [the example configuration](https://github.com/chezhou9413/StonehearthRustRe/blob/v0.1.31/asset_paths.example.json) and set `game_assets` to the folder containing `mods/stonehearth.smod`.
 
 The Windows installer includes [Chinese Translation](https://steamcommunity.com/sharedfiles/filedetails/?id=1359505430) by law. The game reads only its Simplified Chinese dictionaries. Personal dictionaries in `locales` still take priority.
 
@@ -35,7 +35,7 @@ When importing a blueprint, the game looks for nearby space on the same floor fo
 - Designate a finished building as barracks to station up to three idle soldiers indoors in peacetime. Select a soldier or party and click the town icon on the combat bar to return to the banner. Use a defend order to keep soldiers at a distant post.
 - Use seed packets or eligible loose seeds in the field crop picker. With ACE, ten loose golden gourd seeds unlock the crop directly. You can also Shift-click loose seeds in town inventory or a container. Farmer level and field type requirements still apply.
 - With ACE or another mod that provides native fungi, up to three wild mushrooms grow each morning on explored land 18–64 blocks from camp that gatherers can reach. Growth stops when nine are available nearby.
-- Blacksmiths gain 8% smithing speed per level. Items in hand and in the hauling pack share a weight limit. See the hearthling's attributes and backpack tabs for the bonus and current load.
+- Blacksmiths gain 8% smithing speed per level. Items in hand and in the hauling pack share a weight limit. Check the Attributes tab for the bonus and the Equipment tab for the backpack and current load.
 - Click a missing craftable item in a delivery quest to open the workshop beside the checklist. Drag the checklist by its title bar or click another item to switch recipes.
 - Select a loose item and click the loot icon with a red cross in the lower-left panel to cancel hauling for that item. Click the loot icon again or select it with **Loot Items** to resume.
 
@@ -83,6 +83,6 @@ Setup preserves installed mods. **If you have the six-mod bundle from 0.1.26 thr
 
 ## Multiplayer
 
-Use the same 0.1.30 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 52 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
+Use the same 0.1.31 build, mod bundle and load order on every computer, including dedicated servers. This build uses network protocol 52 and mod API level 14. Configure DLL trust on each computer. For a dedicated server, save the configuration in the client first, close it, then run `sh_server.exe --language en`.
 
 Client-hosted rooms support 2 to 16 players including the host. A dedicated server has no configured online limit by default (`--max-players 0`). Use `--max-players 16` to allow up to 16 players online. Each world has 255 player town IDs in addition to the server town. Offline towns keep their IDs. Reconnect with your original name to return to your town.

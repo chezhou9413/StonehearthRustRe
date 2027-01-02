@@ -198,8 +198,11 @@ impl MiningCut {
                             while bits != 0 {
                                 let lx = bits.trailing_zeros() as i32;
                                 let p = origin + IVec3::new(lx, ly, lz);
-                                samples[((p.y * size + p.z) * size + p.x) as usize] =
-                                    VoxelMaterial::Air;
+                                //切面上的待挖矿石保留原色，已开采的格子仍由真实地形决定。
+                                let mat = &mut samples[((p.y * size + p.z) * size + p.x) as usize];
+                                if !(view && self.clip_height() == Some(base.y + p.y - 1) && mat.is_ore()) {
+                                    *mat = VoxelMaterial::Air;
+                                }
                                 bits &= bits - 1;
                             }
                         }

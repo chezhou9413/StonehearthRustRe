@@ -82,7 +82,7 @@ impl GameWorld {
     }
 
     //只在需要新路径时枚举外围落脚格，让寻路器一次选出可达的墙边或入口。
-    pub(super) fn siege_path(&self, camp: &EnemyCamp, part: usize, start: IVec3, area: AttackArea) -> Option<Vec<IVec3>> {
+    pub(super) fn siege_path(&self, owner: u8, camp: &EnemyCamp, part: usize, start: IVec3, area: AttackArea) -> Option<Vec<IVec3>> {
         let data = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.camp_needs_battle_data");
         let mut goals = Vec::new();
         let mut consider = |x, z| {
@@ -116,6 +116,6 @@ impl GameWorld {
             perimeter(base, base + IVec3::ONE);
         }
         if goals.is_empty() { return None; }
-        work_path(self, start, &goals)
+        work_path(self, Some(owner), start, &goals)
     }
 }

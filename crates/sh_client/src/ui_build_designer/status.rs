@@ -160,7 +160,8 @@ pub(super) fn draw(
     };
     let can_edit = selected_site.filter(|s| s.owner == owner && s.editable() && (state.site_edit.is_none() || state.revising_site(s.id)));
     let revising = state.site_edit.is_some() && selected_site.is_none() && *tool != ToolMode::PlaceTemplate;
-    let can_plan = selected_site.is_none() && !revising && *tool != ToolMode::PlaceTemplate
+    let blocked = state.active_draft.has_fixture_conflicts();
+    let can_plan = selected_site.is_none() && !revising && !blocked && *tool != ToolMode::PlaceTemplate
         && !state.active_draft.is_empty() && issue.is_none();
     let ink = Color32::from_rgb(47, 55, 57);
     layout.status_area(ctx, panels, |ui| {
@@ -215,7 +216,7 @@ pub(super) fn draw(
                     actions.sfx.push(crate::audio::SfxKind::BuildRotate);
                 }
             } else {
-                let can_build = !state.active_draft.is_empty() && *tool != ToolMode::PlaceTemplate;
+                let can_build = !blocked && !state.active_draft.is_empty() && *tool != ToolMode::PlaceTemplate;
                 let label = if *tool == ToolMode::PlaceTemplate { lang::tr("ui.build_designer.organisation") }
                     else if remodel_counts.is_some() { lang::tr("ui.build_designer.start_remodel") }
                     else { lang::tr("ui.build_designer.start_building") };
@@ -296,6 +297,8 @@ pub(super) fn draw(
                 let height = if template_sunk == Some(true) { lang::tr("ui.build_designer.take_down") } else { lang::tr("ui.build_designer.above_surface") };
                 format!("{height} · {}", layout.settings.rotation_hint())
             })
+        } else if blocked {
+            lang::tr("ui.build_designer.resolve_conflicts").into()
         } else {
             state.active_draft.feedback.clone().unwrap_or_else(|| {
                 tool.tip().map_or(lang::tr("ui.build_designer.select_template_draw_sketches_bottom"), |(title, _)| title).into()
@@ -305,7 +308,7 @@ pub(super) fn draw(
             else if paired { 152.0 }
             else if issue.is_some() || team.is_some() || work_help.is_some() { 174.0 } else { 254.0 };
         let info_rect = block(24.0, 32.0, info_width, 21.0);
-        let info_ink = if pasture || issue.is_some() || work_help.is_some() || revising && state.active_draft.feedback.is_some() {
+        let info_ink = if blocked || pasture || issue.is_some() || work_help.is_some() || revising && state.active_draft.feedback.is_some() {
             Color32::from_rgb(161, 42, 21)
         } else { ink };
         super::list_text(ui, info_rect, &info, 13.0, info_ink);

@@ -6,7 +6,7 @@ use super::super::{aid, recovery, recovery_bed};
 pub(in crate::survival_tasks) fn send_rescuer(world: &mut GameWorld, i: usize, j: usize, cells: &[(glam::IVec3, u32)], manual: bool) -> bool {
     //先从实际下床格试算路线，床身有碰撞，不能拿躺卧位置作为寻路起点。
     let Some(start) = world.departure_cell(i) else { return false; };
-    let Some(path) = super::approach_path(world, start, cells) else { return false };
+    let Some(path) = super::approach_path(world, world.citizens[i].owner, start, cells) else { return false };
     let approach = path.last().copied().unwrap_or(start);
     let Some((bed_id, dest_cell, _)) = super::destination(world, i, j, approach) else { return false };
     let target_citizen_id = world.citizens[j].id;

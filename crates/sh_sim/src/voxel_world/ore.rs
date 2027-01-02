@@ -6,6 +6,12 @@ use super::{FEATURE_BLOCK_SIZE, MAP_TILE, VanillaWorldBlueprint, VoxelMaterial, 
 use super::vanilla_gen::TILES_X;
 
 impl VoxelMaterial {
+    //水平剖面保留原生矿脉和由地层目录分配的矿石。
+    pub fn is_ore(self) -> bool {
+        matches!(self, Self::CopperVein | Self::TinVein | Self::IronVein | Self::SilverVein | Self::GoldVein | Self::CoalVein)
+            || self.mineral_index().is_some()
+    }
+
     //采矿结算和指针提示共用同一个矿种标识。
     pub fn ore_key(self, catalog: &Landmarks) -> Option<&str> {
         Some(match self {

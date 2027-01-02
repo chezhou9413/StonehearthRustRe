@@ -134,9 +134,13 @@ impl RunningState {
             ToolMode::MoveFurniture(id) => self.world.furniture.iter().find(|f| f.id == id).map(|f| f.uri.as_str()),
             _ => None,
         }.and_then(|uri| self.world.resources.find(uri)).is_some_and(|kind| self.world.floats_on_water(kind));
+        let cut = &self.renderer.mining_cut;
         let mut hit = self.world.terrain.raycast_visible(origin, dir, self.camera.far,
-            |cell| self.renderer.mining_cut.hidden_for_pointer(cell, subtract)
-                || !float && self.world.terrain.get(cell.x, cell.y, cell.z).is_water(),
+            |cell| {
+                let material = self.world.terrain.get(cell.x, cell.y, cell.z);
+                let exposed_ore = cut.clip_height() == Some(cell.y) && material.is_ore();
+                cut.hidden_for_pointer(cell, subtract || exposed_ore) || !float && material.is_water()
+            },
             |cell| self.renderer.building_cut.hidden(&self.world, cell));
         //浮空梯没有可点击的墙面，直接拾取可见梯节，沿原梯方向补到地面。
         if self.tool == ToolMode::BuildLadder {

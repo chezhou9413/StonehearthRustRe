@@ -118,6 +118,8 @@ pub(super) fn step_arrivals(world: &mut GameWorld) {
                     let n = 1 + world.next_rand_u32() as usize % (capacity - active);
                     let next = next_arrival(world);
                     let schedule = &mut world.town_mut(owner).visits;
+                    //同一批只在首位旅客实际抵达时发一份通知。
+                    schedule.announced = false;
                     schedule.remaining = n as u8;
                     schedule.groups = (schedule.groups + 1).min(29);
                     schedule.next_at = next;

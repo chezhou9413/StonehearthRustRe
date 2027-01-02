@@ -86,7 +86,7 @@ impl GameWorld {
                 .filter_map(|b| score(b.item, b.quality).map(|s| (s, b.item))).min();
             let (kind, pickup, path) = if let Some((_, id)) = opened {
                 let goals = reachable_stands(self, start, self.farm_plots[plot_idx].cell);
-                let Some(path) = self.site_path(start, &goals) else { continue };
+                let Some(path) = self.site_path(owner, start, &goals) else { continue };
                 (id, None, path)
             } else {
                 let Some((source, id, _, _, path)) = work_supplies::route_preferred(self, i, owner, None, false, score)
@@ -142,7 +142,7 @@ impl FertilizeWork {
             }
             *budget -= 1;
             let goals = reachable_stands(w, feet, cell);
-            let Some(path) = w.site_path(feet, &goals) else { return interrupt_citizen_task(w, i, false) };
+            let Some(path) = w.site_path(owner, feet, &goals) else { return interrupt_citizen_task(w, i, false) };
             let Some(bag) = work_supplies::take_unit(w, source, self.kind, who) else { return interrupt_citizen_task(w, i, false) };
             let c = &mut w.citizens[i];
             crate::hauling::hold(c, bag);

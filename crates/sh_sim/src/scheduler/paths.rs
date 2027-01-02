@@ -40,10 +40,11 @@ pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<O
         let _resident = if profile::enabled() {
             profile::citizen(world.citizens[worker].id, "sim.scheduler.sending_people_find_way_out")
         } else { None };
+        let owner = world.citizens[worker].owner;
         match query {
-            Search::Site(start, goals) => world.site_path(start, goals),
-            Search::Any(start, goals) => work_path(world, start, goals),
-            Search::March(start, goal) => crate::pathfinder::march_path(world, start, &[goal]),
+            Search::Site(start, goals) => world.site_path(owner, start, goals),
+            Search::Any(start, goals) => work_path(world, Some(owner), start, goals),
+            Search::March(start, goal) => crate::pathfinder::march_path(world, owner, start, &[goal]),
             Search::Single(start, goal) => find_path(&world.terrain, start, goal),
         }
     };
@@ -62,7 +63,7 @@ pub(super) fn resolve(world: &GameWorld, pending: &[PendingAssignment]) -> Vec<O
             *path = Some(Vec::new());
             continue;
         };
-        let original = *first.entry(query).or_insert(i);
+        let original = *first.entry((world.citizens[job.worker()].owner, query)).or_insert(i);
         if original != i {
             repeated.push((i, original));
             continue;

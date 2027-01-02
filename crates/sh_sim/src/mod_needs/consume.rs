@@ -77,7 +77,7 @@ impl GameWorld {
             self.cooldowns.mark_failed(FailureCooldowns::pack_id(15 + u8::from(urgent), who), self.tick_count);
             return false;
         };
-        let Some(path) = self.site_path(start, &goals) else {
+        let Some(path) = self.site_path(owner, start, &goals) else {
             self.cooldowns.mark_failed(FailureCooldowns::pack_id(8, target), self.tick_count);
             return false;
         };

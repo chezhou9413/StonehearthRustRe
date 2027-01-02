@@ -528,7 +528,7 @@ impl GameWorld {
                 let path = if let (Some(area), Some((camp, part))) = (attack, structure) {
                     //先找射程内有视线的站位。远途或正面受阻时沿建筑各面寻找可达的进攻位置。
                     area.path(self, start, destination, false)
-                        .or_else(|| self.siege_path(camp, part, start, area))
+                        .or_else(|| self.siege_path(self.citizens[i].owner, camp, part, start, area))
                 } else if let Some(area) = attack
                     && self.terrain.is_walkable(start.x, start.y, start.z)
                     && area.can_attack(&self.terrain, start.as_vec3() + Vec3::new(0.5, 0.0, 0.5), destination) {
@@ -537,14 +537,14 @@ impl GameWorld {
                 } else if let Some(area) = attack {
                     area.path(self, start, destination, false)
                 } else if self.topology.are_connected(start, goal) {
-                    crate::pathfinder::march_path(self, start, &[goal])
+                    crate::pathfinder::march_path(self, self.citizens[i].owner, start, &[goal])
                 } else if marching {
                     //旗帜格被家具或后建的墙占用时，只允许走到到达半径内的可达邻格。
                     let radius_sq = self.resources.vanilla.as_ref().expect_text("sim.world_gameplay.march_requires_rules_engagement").constants.battle.arrival_sq;
                     let mut goals = crate::scheduler::adjacent_preferred_cells(&self.terrain, goal);
                     goals.retain(|&cell| self.topology.are_connected(start, cell)
                         && (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance_squared(destination) <= radius_sq);
-                    crate::pathfinder::march_path(self, start, &goals)
+                    crate::pathfinder::march_path(self, self.citizens[i].owner, start, &goals)
                 } else { None };
                 let c = &mut self.citizens[i];
                 if let Some(path) = path {

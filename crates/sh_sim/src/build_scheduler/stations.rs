@@ -135,7 +135,7 @@ pub(crate) fn contact(world: &GameWorld, index: usize, kind: BuildWorkKind, feet
 }
 
 //用一次多目标寻路选择当前可到达的工位，保留原来的砌块或配件预约。
-pub(crate) fn route(world: &GameWorld, index: usize, kind: BuildWorkKind, start: IVec3) -> Option<(IVec3, Vec<IVec3>)> {
+pub(crate) fn route(world: &GameWorld, owner: u8, index: usize, kind: BuildWorkKind, start: IVec3) -> Option<(IVec3, Vec<IVec3>)> {
     let site = &world.buildings[index];
     let goals = match kind {
         BuildWorkKind::DigFoundation { idx, .. } => world.mining_stand_goals(site.excavation[idx].cell),
@@ -156,6 +156,6 @@ pub(crate) fn route(world: &GameWorld, index: usize, kind: BuildWorkKind, start:
         _ => return None,
     };
     if goals.is_empty() { return None; }
-    let path = world.site_path(start, &goals)?;
+    let path = world.site_path(owner, start, &goals)?;
     Some((path.last().copied().unwrap_or(start), path))
 }

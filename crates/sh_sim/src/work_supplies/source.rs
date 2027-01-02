@@ -154,7 +154,7 @@ fn route_matching(
         false
     });
     let (_, source, kind, goals, id, voxels, grade) = best?;
-    let Some(path) = world.site_path(start, &goals) else {
+    let Some(path) = world.site_path(world.citizens[i].owner, start, &goals) else {
         world
             .cooldowns
             .mark_failed(FailureCooldowns::pack_id(8, id), world.tick_count);

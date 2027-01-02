@@ -5,7 +5,7 @@ use glam::{IVec2, IVec3};
 use super::{ConstructionPhase, ConstructionSite, VoxelWorld, collect_exterior_ground_cells};
 use crate::entity::Citizen;
 use crate::nav::TopologyRegions;
-use crate::pathfinder::{FastSet, find_build_path, find_path_to_any};
+use crate::pathfinder::{FastSet, find_build_path, work_path};
 use crate::voxel_world::{CHUNK_SIZE, NAV_BUILT_SOLID, NAV_SCAFFOLD};
 
 mod routes;
@@ -77,7 +77,7 @@ pub(super) fn ground(t: &VoxelWorld, x: i32, z: i32) -> Option<IVec3> {
 
 impl crate::GameWorld {
     //跨层取料、送料和撤离先沿工地通道接到低层，再为短途部分寻找实际交接位置。
-    pub(crate) fn site_path(&self, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
+    pub(crate) fn site_path(&self, owner: u8, start: IVec3, goals: &[IVec3]) -> Option<Vec<IVec3>> {
         let _timing = sh_assets::profile::function(concat!(module_path!(), "::site_path"));
         let t = &self.terrain;
         let dy = goals.iter().map(|p| p.y - start.y).min_by_key(|d| d.abs())?;
@@ -100,20 +100,20 @@ impl crate::GameWorld {
                 let routes = site.plan.retreat.routes.get_or_init(|| site.exit_routes(t));
                 if dy < 0 {
                     if let Some(mut leg) = routes.descent(t, start, start.y + dy)
-                        && let Some(path) = find_path_to_any(t, *leg.last()?, goals) {
+                        && let Some(path) = work_path(self, Some(owner), *leg.last()?, goals) {
                         leg.remove(0);
                         leg.extend(path);
                         return Some(leg);
                     }
                 } else if let Some(mut leg) = goals.iter().filter(|p| p.y > start.y)
                     .find_map(|&p| routes.descent(t, p, start.y))
-                    && let Some(mut path) = find_path_to_any(t, start, &[leg.pop()?]) {
+                    && let Some(mut path) = work_path(self, Some(owner), start, &[leg.pop()?]) {
                     path.extend(leg.into_iter().rev());
                     return Some(path);
                 }
             }
         }
-        find_build_path(self, start, goals)
+        find_build_path(self, owner, start, goals)
     }
 }
 

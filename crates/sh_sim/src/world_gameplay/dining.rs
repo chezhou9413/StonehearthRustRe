@@ -74,7 +74,7 @@ pub(crate) fn find_seat(world: &mut GameWorld, i: usize) -> Option<u32> {
         chairs.sort_unstable();
         //首选餐椅的路径受阻后，剩余座位合并寻路，同一站位优先选择排序靠前的椅子。
         let seats = chairs.into_iter().map(|(_, id, idx)| (id, world.installation_stands(&world.furniture[idx])));
-        if let Some((id, path)) = crate::survival_tasks::needs_path(world, start, seats)
+        if let Some((id, path)) = crate::survival_tasks::needs_path(world, c.owner, start, seats)
             && path.len() <= world.resources.meal_rules().behavior.chair_radius as usize * 2 {
             world.citizens[i].path = path.into();
             return Some(id);

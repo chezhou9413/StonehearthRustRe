@@ -36,10 +36,10 @@ pub(super) fn approach_cells(world: &GameWorld, patient: IVec3) -> Vec<(IVec3, u
 }
 
 //同一伤员的候选站位只计算一次，工人只寻向自己能到达的那一组。
-fn approach_path(world: &GameWorld, start: IVec3, cells: &[(IVec3, u32)]) -> Option<Vec<IVec3>> {
+fn approach_path(world: &GameWorld, owner: u8, start: IVec3, cells: &[(IVec3, u32)]) -> Option<Vec<IVec3>> {
     let region = world.topology.region_of(start);
     let goals: Vec<_> = cells.iter().filter_map(|&(p, r)| (region == 0 || region == r).then_some(p)).collect();
-    world.site_path(start, &goals)
+    world.site_path(owner, start, &goals)
 }
 
 //优先专床和公床，紧急时借用空床。已经在营地休养的人只在有床时搬动。
@@ -118,7 +118,7 @@ pub(crate) fn reroute_rescue(world: &mut GameWorld, i: usize) {
             let start = world.citizens[i].cell_pos();
             release_bed(world, i, bed_id);
             let cells = approach_cells(world, world.citizens[j].cell_pos());
-            if let Some(path) = approach_path(world, start, &cells)
+            if let Some(path) = approach_path(world, world.citizens[i].owner, start, &cells)
                 && let Some((bed_id, dest_cell, _)) = destination(world, i, j, path.last().copied().unwrap_or(start))
             {
                 if let Some(id) = bed_id {

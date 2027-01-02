@@ -256,7 +256,7 @@ impl VulkanRenderer {
             for (uri, _) in &p.variants { if !request(models, uri) { break; } }
         }
         if let Some(t) = template {
-            for fx in t.fixtures {
+            for (_, fx) in t.visible_fixtures() {
                 if !request(models, &fx.uri) { break; }
             }
         }

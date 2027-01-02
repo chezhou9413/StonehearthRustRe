@@ -62,7 +62,7 @@ impl GameWorld {
         if *budget == 0 { return false; }
         *budget -= 1;
         let start = self.citizens[i].cell_pos();
-        let Some(path) = work_path(self, start, goals) else {
+        let Some(path) = work_path(self, Some(self.citizens[i].owner), start, goals) else {
             interrupt_citizen_task(self, i, true);
             return false;
         };

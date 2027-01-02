@@ -36,6 +36,8 @@ pub(super) fn preview(state: &mut RunningState) -> (Option<FurniturePreview>, Op
             (format!("{title}\n{reason}"), Color32::LIGHT_RED)
         } else if state.pending_blueprint.is_some() {
             (lang::trf("client.app.waiting_confirmation_owner", &[format_args!("{title}")]), attention)
+        } else if !bp.meta.fixture_conflicts.is_empty() && bp.design.is_some() {
+            (format!("{title}\n{}", lang::tr("ui.build_designer.edit_conflicts")), attention)
         } else if ui.template_pasture {
             (format!("{title}\n{}", lang::tr("sim.blueprint_site.pasture_warning")), Color32::LIGHT_RED)
         } else if ui.template_adjusted {

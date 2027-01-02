@@ -197,7 +197,7 @@ pub(super) fn begin_pickup(world: &mut GameWorld, i: usize, job: JobId, id: u32,
         Some(_) if *budget == 0 => return true,
         Some(goals) => {
             *budget -= 1;
-            world.site_path(start, &goals)
+            world.site_path(owner, start, &goals)
         }
         None => None,
     };

@@ -2085,6 +2085,7 @@ fn tick_and_render(
                 &state.camera,
                 &state.motion,
                 &state.renderer.mining_cut,
+                &state.renderer.building_cut,
                 state.selected,
             );
         }
@@ -2795,6 +2796,7 @@ fn tick_and_render(
         state.ui_state.active_draft.update_view(mode, eye);
         if let Some(preview) = &mut state.ui_state.draft_preview { preview.update_view(mode, eye); }
         let showing = state.ui_state.draft_preview.as_mut().unwrap_or(&mut state.ui_state.active_draft);
+        if showing.mesh_dirty { showing.refresh_conflicts(&state.world); }
         state.renderer.sync_draft_mesh(showing);
     }
     let mesh_ms = mesh_start.elapsed().as_secs_f32() * 1000.0;

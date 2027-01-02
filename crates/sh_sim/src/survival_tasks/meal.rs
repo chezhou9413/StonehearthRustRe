@@ -129,7 +129,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
         let source = container.map(|(idx, q)| (world.furniture[idx].id, q));
         ((cell, ground, source, kind), goals)
     });
-    let mut chosen = super::needs_path(world, start, meals)
+    let mut chosen = super::needs_path(world, owner, start, meals)
         .map(|((cell, ground, source, kind), path)| (cell, ground, source, Some(kind), path));
     if chosen.is_none() {
         //营地口粮按实际余量扣除已在途的取餐人数，避免多人争抢最后一份。
@@ -146,7 +146,7 @@ pub(crate) fn try_begin_eat(world: &mut GameWorld, i: usize) -> bool {
             let camp = world.meal_camp_cell(owner);
             let goals = adjacent_or_self_cells(&world.terrain, camp);
             if world.topology.any_connected(start, &goals)
-                && let Some(path) = world.site_path(start, &goals)
+                && let Some(path) = world.site_path(owner, start, &goals)
             {
                 chosen = Some((camp, None, None, None, path));
             }
